@@ -27,7 +27,9 @@ import { SHARE_READS, createSharedCommands } from './shared.js';
 import { partById, featuresOf, worldOf, makePart, addPart, updatePart, removePart, partDependents, setParent, copyPart, unlinkPart, importParts, sceneOf, contentOf, descendantsOf, ancestorsOf, childrenOf, setPartColor, paintFaces, appearanceOf } from '../doc/parts.js';
 import { PALETTE, colorFrom } from './colors.js';
 import * as Mat from '../core/mat.js';
-import { sizeOf, between, total } from './measure3d.js';
+import { sizeOf, between, total, axisOf } from './measure3d.js';
+import { JOINT_TYPES, UNIT, addJoint, removeJoint, driveJoint, jointProblem, axisInSpace, valueText, rangeText } from '../doc/joints.js';
+import { descriptionProblem, MAX_DESCRIPTION } from '../doc/features.js';
 import { faceRefFrom, edgeRefFrom, topoOfBody } from '../doc/refs.js';
 import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
@@ -74,6 +76,9 @@ const SHAPES_ARG = {
     'Rectangles and circles get driving dimensions and are located from the origin; the others are pinned where given ("fix": false leaves one free). Any shape may have "construction": true. Ends that meet are joined.',
   items: { type: 'object' },
 };
+const DESCRIPTION_ARG = (what) =>
+  str(`What ${what} is, what it is for and why it is made so, in plain words, as a comment in code says it: for whoever works on the model next, a person or an agent (get_state gives it). At most ${MAX_DESCRIPTION} characters; "" takes it away.`);
+const LIMIT_ARG = (which) => ({ type: ['number', 'null'], description: `How far it may go ${which === 'min' ? 'the other way' : 'its own way'}: degrees for revolute, mm for slider, from where it stood when the joint was made (0). null: no limit. Left out: as it is (none, for a new joint).` });
 const tool = (name, description, properties = {}, required = []) => ({
   name,
   description,
@@ -99,6 +104,11 @@ export const TOOLS = [
   tool('get_document', 'The whole project as JSON: exactly what Save writes to a .corecad file.'),
   tool('load_document', 'Replaces the open project with a document in the .corecad format (as get_document returns). The history of undo steps starts over.', { document: { type: 'object', description: 'The project.' } }, ['document']),
   tool('new_document', 'Starts an empty project. The open one is replaced (it stays in the browser only if it was saved).', { name: str('The project\'s name.') }),
+  tool(
+    'edit_document',
+    'Renames the open project, or gives it its description: what the model is, what it is for, how it is used and how its parts are organised. It is the first thing whoever works on the model next reads (get_state gives it), a person or an agent: as the comment at the top of a program is.',
+    { name: str('A new name.'), description: DESCRIPTION_ARG('the project') }
+  ),
   tool('get_sketch', 'One sketch in full: its lines, circles, arcs and points with coordinates and the ids of their points, its dimensions and constraints with their ids, its degrees of freedom (0 = fully constrained), and its closed regions (what extrude can use).', { sketch: SKETCH_ARG }),
   tool('list_faces', 'The faces of a body (or of every body): index, kind (plane, cylinder, …), centre, area, the outward normal of flat faces, radius of round ones, and which side of the body a flat face is ("top", …). Coordinates are in space, where the part stands.', { body: BODY_ARG, part: PART_ARG }),
   tool('list_edges', 'The edges of a body (or of every body) that can be filleted or chamfered: index, kind, end points, middle, length, the two faces it lies between. Optionally only those matching a description. Coordinates are in space.', { body: BODY_ARG, part: PART_ARG, edges: EDGES_ARG }),
@@ -177,10 +187,11 @@ export const TOOLS = [
   tool('chamfer', 'Bevels edges of a body by a distance.', { edges: EDGES_ARG, distance: numb('Millimetres.') }, ['edges', 'distance']),
   tool(
     'edit_feature',
-    'Changes a feature\'s parameters, name or suppression; the features after it are rebuilt. Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
+    'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
     {
       id: str('The feature\'s id, such as "f3"; or "this": the feature the person has selected in the history, or the one that made the face or edge they have selected or point at (the wall or the rim of a hole, say).'),
       name: str('A new name.'),
+      description: DESCRIPTION_ARG('this step of the history (a sketch, an extrusion, a fillet, a combine)'),
       suppressed: bool('true: leave the feature out of the model without deleting it.'),
       distance: numb('mm'), through_all: bool('through everything'), distance2: numb('mm, the other way; 0: none'),
       operation: str('new, join, cut or intersect', { enum: ['new', 'join', 'cut', 'intersect'] }), flip: bool('reverse the direction'),
@@ -219,6 +230,33 @@ export const TOOLS = [
     }
   ),
   tool(
+    'add_joint',
+    'Gives a part a joint: the one way it can move where it stands, as a piece of a mechanism does, relative to what it stands under (its parent; space when it has none). "revolute" turns it about an axis: a door on its hinge, a lid, a lever, a wheel. "slider" slides it along an axis: a button, a piston, a drawer. The axis is taken from the model: the axis of a hole, a pin or a circular edge; the line of a straight edge (the edge a door hangs on); the normal of a flat face through its middle (a button\'s top); or the part\'s own x, y or z through its origin. Where the part stands now is 0 of the joint, and stays its position and rotation: edit_joint moves it from there ("value") within its limits. A part has one joint; what stands under it moves with it, so a part that turns and slides turns in a group that slides. The person drags it in the page. Answers the part, with its joint (the axis in space, "along": the way that counts as positive).',
+    {
+      part: PART_ARG,
+      type: str('"revolute" (turns about the axis, as a right-handed screw does with "along": a positive value turns it counter-clockwise seen with the axis coming towards you) or "slider" (moves along it).', { enum: JOINT_TYPES }),
+      axis: {
+        description:
+          '"x", "y" or "z": the part\'s own axis through its origin (as its sketches are). Or a face or an edge: "this" (the one the person has selected, or else points at), { "face": index } or { "edge": index } from list_faces and list_edges, or a side name such as "top" (its flat face furthest that way): of the part itself, unless "part" or "body" says whose (the frame a door hangs on, the cylinder a piston runs in). A round face or a circular edge gives its axis, a straight edge its line (from its first end to its other), a flat face its outward normal through its middle.',
+      },
+      flip: bool('The other way along the axis counts as positive.'),
+      min: LIMIT_ARG('min'),
+      max: LIMIT_ARG('max'),
+    },
+    ['type', 'axis']
+  ),
+  tool(
+    'edit_joint',
+    'Moves a part on its joint ("value": it turns or slides, and what stands under it with it), or changes how far it may go. Nothing is rebuilt unless a combine depends on where it stands. A value outside the limits is refused, with them.',
+    {
+      part: PART_ARG,
+      value: numb('Where it stands on its joint: degrees for revolute, mm for slider, from where it stood when the joint was made (0); positive is the way get_state says ("along").'),
+      min: LIMIT_ARG('min'),
+      max: LIMIT_ARG('max'),
+    }
+  ),
+  tool('delete_joint', 'Takes a part\'s joint off. The part stays where it stands now: its position and rotation become those.', { part: PART_ARG }),
+  tool(
     'copy_part',
     'Copies a part with everything under it. A copy of its own has its own history, free to change. linked: true makes a linked copy instead: it shows the original in another place and changes with it (make as many as needed; unlink_part makes one independent). The copy stands where the original stands, under what it stands under, and becomes the current part: move_part places it.',
     { part: PART_ARG, linked: bool('A linked copy.') }
@@ -233,7 +271,7 @@ export const TOOLS = [
     },
     ['color']
   ),
-  tool('edit_part', 'Renames a part, or hides or shows it (with everything under it). Hidden parts are not exported.', { part: PART_ARG, name: str('A new name.'), hidden: bool('true hides it, false shows it.') }),
+  tool('edit_part', 'Renames a part or a group, gives it its description, or hides or shows it (with everything under it). Hidden parts are not exported.', { part: PART_ARG, name: str('A new name.'), description: DESCRIPTION_ARG('the part (or group)'), hidden: bool('true hides it, false shows it.') }),
   tool('unlink_part', 'Turns a linked copy into a part of its own, with its own history, in the same place. A linked import (import with a link): it becomes the project\'s own, to change, and no longer follows its file.', { part: PART_ARG }),
   tool('delete_part', 'Deletes a part with its history and everything under it. If linked copies or combine features elsewhere use it, say with_dependents to delete those too, or the command lists them and changes nothing.', { part: PART_ARG, with_dependents: bool('Also delete the linked copies and combine features that use it.') }),
   tool('delete_feature', 'Deletes a feature. If others are built on it they must go too: say so with with_dependents, or the command lists them and changes nothing.', { id: str('The feature\'s id; or "this", as for edit_feature.'), with_dependents: bool('Also delete what is built on it.') }, ['id']),
@@ -660,8 +698,8 @@ export function createCommands(app) {
     return {
       selected: c.selected.map(hitRow),
       pointed: c.pointed ? { ...hitRow(c.pointed), seconds_ago: round(c.pointed.ms / 1000, 1), mouse_in_view: c.pointed.over } : null,
-      part: part ? { id: part.id, name: part.name } : null,
-      feature: f ? { id: f.id, type: f.type, name: f.name, part: f.part } : null,
+      part: part ? { id: part.id, name: part.name, ...(part.description ? { description: part.description } : {}) } : null,
+      feature: f ? { id: f.id, type: f.type, name: f.name, part: f.part, ...(f.description ? { description: f.description } : {}) } : null,
       ...(c.dimension ? { dimension: dimensionRow(c.dimension) } : {}),
     };
   }
@@ -687,6 +725,43 @@ export function createCommands(app) {
     return [...v];
   };
   const parentFrom = (ref) => (ref === undefined || ref === null || ref === '' ? null : partOf(ref).id);
+  /** A description as it is kept: text, or undefined for none. */
+  function descriptionFrom(v) {
+    if (v === null || v === '') return undefined;
+    if (typeof v !== 'string') throw Error('"description" is text.');
+    const why = descriptionProblem(v.trim());
+    if (why) throw Error(why);
+    return v.trim() || undefined;
+  }
+  const described_ = (x, v) => {
+    const { description: _, ...rest } = x,
+      text = descriptionFrom(v);
+    return text ? { ...rest, description: text } : rest;
+  };
+  /** The line a joint of part `p` turns about or slides along, in the part's own frame: { at, axis, from }. */
+  function jointAxis(p, ref) {
+    if (typeof ref === 'string' && ['x', 'y', 'z'].includes(ref.toLowerCase())) {
+      const k = 'xyz'.indexOf(ref.toLowerCase());
+      return { at: [0, 0, 0], axis: [0, 1, 2].map((i) => +(i === k)), from: `its own ${ref.toUpperCase()} axis` };
+    }
+    const own = ref && typeof ref === 'object' && !Array.isArray(ref) && ref.part === undefined && ref.body === undefined;
+    if (p.group && (own || (typeof ref === 'string' && SIDE_NAMES.includes(ref))))
+      throw Error(`${p.name} is a group and has no faces of its own: say whose face or edge the axis is with "part" (a part in it, or the one it hangs on).`);
+    const scoped = typeof ref === 'string' && !theirWord(ref) && SIDE_NAMES.includes(ref) ? { side: ref, part: p.id } : own ? { ...ref, part: p.id } : ref;
+    if (scoped === undefined || scoped === null || (typeof scoped === 'string' && !theirWord(scoped)))
+      throw Error('"axis" is "x", "y" or "z", or a face or an edge: "this", { "face": index }, { "edge": index }, or a side name such as "top".');
+    const picks = picksFrom(scoped);
+    if (picks.length !== 1) throw Error(`${picks.length} faces and edges are selected: the axis is one of them. Ask the person to select only the hole, the pin or the edge it turns about.`);
+    const line = axisOf(picks[0]);
+    if (!line) throw Error(`That ${picks[0].kind} gives no axis (it is neither round about one, nor straight, nor flat): choose a hole, a pin, a circular or straight edge, or a flat face.`);
+    const inv = Mat.invert(worldOf(doc()).get(p.id));
+    return { at: Mat.point(inv, line.p), axis: Mat.dir(inv, line.dir), from: line.from };
+  }
+  const limitFrom = (v, k) => {
+    if (v === null || v === undefined) return v;
+    if (!Number.isFinite(v)) throw Error(`"${k}" is a number, or null for no limit.`);
+    return v;
+  };
 
   /** Resolves with the store's state once the kernel has answered the latest request. */
   function settled(timeout = 180000) {
@@ -759,6 +834,7 @@ export function createCommands(app) {
       return {
         id: p.id,
         name: p.name,
+        ...(p.description ? { description: p.description } : {}),
         kind: p.source ? 'linked import' : p.group ? 'group' : p.link ? 'linked copy' : fs.length ? 'part' : 'empty',
         ...(p.link ? { copy_of: p.link } : {}),
         ...(p.source ? { from_file: shared?.sourceRow(p) ?? { file: p.source.name, version: p.source.version } } : {}),
@@ -767,6 +843,7 @@ export function createCommands(app) {
         parent: p.parent ?? null,
         position: round(p.pos),
         rotation: round(p.rot),
+        ...(p.joint ? { joint: jointRow(d, p) } : {}),
         ...(p.hidden ? { hidden: true } : {}),
         ...(p.color ? { color: p.color } : {}),
         ...(p.paint?.length ? { painted_faces: p.paint.length } : {}),
@@ -776,6 +853,21 @@ export function createCommands(app) {
         ...(box ? { box: round(box) } : {}),
       };
     });
+  }
+  /** A part's joint as get_state shows it: where its axis is in space and how far it has moved. */
+  function jointRow(d, p) {
+    const j = p.joint,
+      { through, along } = axisInSpace(d, p);
+    return {
+      type: j.type,
+      value: round(j.value),
+      unit: UNIT[j.type],
+      ...(j.min !== undefined ? { min: round(j.min) } : {}),
+      ...(j.max !== undefined ? { max: round(j.max) } : {}),
+      through: round(through),
+      along: round(along),
+      moves: `${j.type === 'revolute' ? 'turns about' : 'slides along'} the line through "through" along "along"${rangeText(j) ? ', ' + rangeText(j) : ''}; at ${valueText(j)} now. position and rotation are where it stands at 0.`,
+    };
   }
   const partOutcome = (pid, more = {}) => ({ part: partRows().find((x) => x.id === pid) ?? null, ...more, problems: problems(), bodies: bodyRows() });
 
@@ -864,13 +956,14 @@ export function createCommands(app) {
     const st = store.state;
     return {
       project: st.doc.meta.name,
+      ...(st.doc.meta.description ? { description: st.doc.meta.description } : {}),
       app: appInfo(),
       units: 'mm',
       parts: partRows(),
       current_part: app.currentPart() ?? null,
       features: st.doc.features.map((f) => {
         const r = resultOf(f.id);
-        return { id: f.id, part: f.part, type: f.type, name: f.name, status: r?.status ?? 'unknown', ...(r?.message ? { message: r.message } : {}), ...summary(f) };
+        return { id: f.id, part: f.part, type: f.type, name: f.name, ...(f.description ? { description: f.description } : {}), status: r?.status ?? 'unknown', ...(r?.message ? { message: r.message } : {}), ...summary(f) };
       }),
       bodies: bodyRows(),
       drawings: Drawing.drawingsOf(st.doc).map((d) => ({ id: d.id, name: d.name, part: d.part, sheet: d.sheet, scale: Drawing.scaleText(d.scale), ...(Drawing.sheetsOf(d) > 1 ? { sheets: Drawing.sheetsOf(d) } : {}), views: d.views.length, dimensions: d.dims.length })),
@@ -1494,6 +1587,19 @@ export function createCommands(app) {
       app.shown(null);
       return stateInfo();
     },
+    async edit_document(a) {
+      free();
+      await settled();
+      if (a.name === undefined && a.description === undefined) throw Error('Give a name or a description.');
+      let meta = { ...doc().meta };
+      if (a.name !== undefined) {
+        if (!String(a.name).trim()) throw Error('A project needs a name.');
+        meta.name = String(a.name).trim();
+      }
+      if (a.description !== undefined) meta = described_(meta, a.description);
+      await commit({ ...doc(), meta }, a.description !== undefined ? 'Describe the project' : 'Rename project', null, null);
+      return { project: meta.name, ...(meta.description ? { description: meta.description } : {}) };
+    },
     async new_document(a) {
       free();
       store.open(createDocument(a.name ? String(a.name) : 'Untitled'));
@@ -1707,12 +1813,19 @@ export function createCommands(app) {
           combine: ['operation', 'with', 'keep'],
           import: [],
         }[f.type] ?? [];
-      const given = Object.keys(a).filter((k) => !['id', 'name', 'suppressed'].includes(k));
+      const given = Object.keys(a).filter((k) => !['id', 'name', 'suppressed', 'description'].includes(k));
       const wrong = given.filter((k) => !allowed.includes(k));
       if (wrong.length)
-        throw Error(`${f.name} is ${f.type === 'extrude' ? 'an' : 'a'} ${f.type}: it has no ${wrong.join(', ')}. It has: ${['name', 'suppressed', ...allowed].join(', ')}.` + (f.type === 'sketch' ? ' Change a sketch with set_dimension, add_to_sketch or remove_from_sketch.' : ''));
-      const next = structuredClone(f);
+        throw Error(`${f.name} is ${f.type === 'extrude' ? 'an' : 'a'} ${f.type}: it has no ${wrong.join(', ')}. It has: ${['name', 'description', 'suppressed', ...allowed].join(', ')}.` + (f.type === 'sketch' ? ' Change a sketch with set_dimension, add_to_sketch or remove_from_sketch.' : ''));
+      let next = structuredClone(f);
       if (a.name !== undefined) next.name = String(a.name);
+      if (a.description !== undefined) next = described_(next, a.description);
+      if (!given.length && a.suppressed === undefined) {
+        // a name or a description changes no geometry: nothing to try first, and a feature that is broken can be named too
+        if (!next.name.trim()) throw Error('A feature needs a name.');
+        await commit(updateFeature(doc(), f.id, () => next), (a.description !== undefined ? 'Describe ' : 'Rename ') + next.name, f.id);
+        return outcome(f.id, next.description ? { description: next.description } : {});
+      }
       if (a.suppressed === true) next.suppressed = true;
       if (a.suppressed === false) delete next.suppressed;
       if (f.type === 'extrude') {
@@ -1784,6 +1897,50 @@ export function createCommands(app) {
       next = updatePart(next, p.id, { pos: vec3(a.position, 'position', cur.pos), rot: vec3(a.rotation, 'rotation', cur.rot) });
       return partChange(next, 'Move ' + p.name, p.id);
     },
+    async add_joint(a) {
+      free();
+      await settled();
+      const p = partOf(a.part);
+      if (p.joint) throw Error(`${p.name} has a joint already (${p.joint.type}): edit_joint moves it and changes its limits; delete_joint takes it off, to give it another.`);
+      if (!JOINT_TYPES.includes(a.type)) throw Error('"type" is "revolute" (it turns about the axis) or "slider" (it slides along it).');
+      const { at, axis, from } = jointAxis(p, a.axis),
+        min = limitFrom(a.min, 'min') ?? undefined,
+        max = limitFrom(a.max, 'max') ?? undefined,
+        joint = { type: a.type, at, axis: a.flip ? axis.map((v) => -v) : axis, value: 0, min, max };
+      if ((min !== undefined && min > 1e-9) || (max !== undefined && max < -1e-9))
+        throw Error(`Where ${p.name} stands now is 0 of its joint, and the limits must take it in: min at most 0, max at least 0 (a door that opens one way: min 0, max 110). To start it elsewhere, edit_joint moves it after.`);
+      const why = jointProblem(joint, p.name);
+      if (why) throw Error(why);
+      return partChange(addJoint(doc(), p.id, joint), `Joint for ${p.name}`, p.id, { axis_from: from });
+    },
+    async edit_joint(a) {
+      free();
+      await settled();
+      const p = partOf(a.part);
+      if (!p.joint) throw Error(`${p.name} has no joint: add_joint gives it one.`);
+      if (a.value === undefined && a.min === undefined && a.max === undefined) throw Error('Give a value (where it stands on its joint), min or max.');
+      const j = { ...p.joint };
+      for (const k of ['min', 'max']) {
+        const v = limitFrom(a[k], k);
+        if (v === null) delete j[k];
+        else if (v !== undefined) j[k] = v;
+      }
+      if (a.value !== undefined) {
+        if (!Number.isFinite(a.value)) throw Error('"value" is a number: degrees for revolute, mm for slider.');
+        j.value = a.value;
+      }
+      const why = jointProblem(j, p.name);
+      if (why) throw Error(why + (a.value === undefined ? ' Give a value inside the new limits with them.' : ''));
+      const next = a.min === undefined && a.max === undefined ? driveJoint(doc(), p.id, j.value) : updatePart(doc(), p.id, { joint: j });
+      return partChange(next, a.value !== undefined ? `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(j)}` : `Limits of ${p.name}`, p.id);
+    },
+    async delete_joint(a) {
+      free();
+      await settled();
+      const p = partOf(a.part);
+      if (!p.joint) throw Error(`${p.name} has no joint.`);
+      return partChange(removeJoint(doc(), p.id), `Take the joint off ${p.name}`, p.id);
+    },
     async copy_part(a) {
       free();
       await settled();
@@ -1816,11 +1973,12 @@ export function createCommands(app) {
       free();
       await settled();
       const p = partOf(a.part);
-      if (a.name === undefined && a.hidden === undefined) throw Error('Give a name, or hidden: true or false.');
+      if (a.name === undefined && a.hidden === undefined && a.description === undefined) throw Error('Give a name, a description, or hidden: true or false.');
       const next = updatePart(doc(), p.id, (x) => {
         const { hidden, ...rest } = x,
-          hide = a.hidden === undefined ? !!hidden : !!a.hidden;
-        return { ...rest, ...(a.name !== undefined ? { name: String(a.name) } : {}), ...(hide ? { hidden: true } : {}) };
+          hide = a.hidden === undefined ? !!hidden : !!a.hidden,
+          out = { ...rest, ...(a.name !== undefined ? { name: String(a.name) } : {}), ...(hide ? { hidden: true } : {}) };
+        return a.description === undefined ? out : described_(out, a.description);
       });
       if (!partById(next, p.id).name.trim()) throw Error('A part needs a name.');
       await commit(next, 'Edit ' + p.name, null, p.id);

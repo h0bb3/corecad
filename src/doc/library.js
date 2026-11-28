@@ -9,6 +9,7 @@
 //
 // Pure functions of the document.
 import { partById, descendantsOf, renameRefs, copyPart, setParent } from './parts.js';
+import { unposed, keepValues } from './joints.js';
 
 /** @typedef {{ link: string, name: string, version: number, parts: Record<string, string>, features: Record<string, string> }} Source
  *  link: a view link to the file (src/share/client.js). parts, features: the file's id -> the id here. */
@@ -27,7 +28,8 @@ const howTo = 'It is changed in that file and brought in with update_import, or 
 /**
  * Why `after` may not follow `before`, or null when it may: something in a linked import changed
  * while the import stayed what it was (the same version of the same file). The import itself may be
- * moved, named, coloured, hidden, taken away, updated or unlinked.
+ * moved, named, coloured, hidden, taken away, updated or unlinked, and what is in it moved on its
+ * joints (a door of a library cabinet opened): that is where it stands, not what it is.
  */
 export function libraryRefusal(before, after) {
   for (const g of before.parts) {
@@ -42,7 +44,7 @@ export function libraryRefusal(before, after) {
     if (gone) return `${partById(before, gone).name} cannot be taken out of ${sourceText(g)}. ${howTo}`;
     for (const id of was) {
       const x = partById(before, id);
-      if (!same(x, partById(after, id))) return `${x.name} is part of ${sourceText(g)}. ${howTo}`;
+      if (!same(unposed(x), unposed(partById(after, id)))) return `${x.name} is part of ${sourceText(g)}. ${howTo}`;
     }
     const inside = new Set(was),
       fa = before.features.filter((f) => inside.has(f.part)),
@@ -152,7 +154,9 @@ export function updateImport(doc, id, other, version, name) {
   const p = placed(without, other, id, g.source);
   const at = without.parts.findIndex((x) => x.id === id);
   const parts = [...without.parts];
-  parts.splice(at, 1, { ...g, source: { ...g.source, name, version, ...p.map } }, ...p.parts);
+  // what was moved on its joint stays where it was moved to, as far as the new version lets it
+  const posed = new Map(doc.parts.filter((x) => old.has(x.id) && x.joint).map((x) => [x.id, x.joint]));
+  parts.splice(at, 1, { ...g, source: { ...g.source, name, version, ...p.map } }, ...keepValues(posed, p.parts));
   return {
     doc: { ...without, seq: p.seq, pseq: p.pseq, parts, features: [...without.features, ...p.features], bodies: { ...without.bodies, ...p.bodies } },
     kept: other.parts.filter((x) => old.has(g.source.parts[x.id])).length,

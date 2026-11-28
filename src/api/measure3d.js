@@ -193,6 +193,19 @@ function primitive(body, kind, index, point) {
   return { kind: 'point', p: point ?? f.center, name: 'face' };
 }
 
+/**
+ * The line a face or an edge gives a joint to turn about or slide along, in space: the axis of a round
+ * face or of a circular edge, the line of a straight edge (from its first end to its other), the
+ * normal of a flat face through its middle. null for what has none (a ball, a curved edge).
+ * @returns {{ p: number[], dir: number[], from: string } | null}
+ */
+export function axisOf(pick) {
+  const x = primitive(pick.body, pick.kind, pick.index);
+  if (x.kind === 'line') return { p: x.at ?? x.p, dir: x.dir, from: x.name === 'edge' ? 'the line of a straight edge' : `the axis of ${x.name === 'hole' ? 'a hole' : x.name === 'cylinder' ? 'a round face' : 'a ' + x.name}` };
+  if (x.kind === 'plane') return { p: x.at, dir: x.n, from: 'the normal of a flat face, through its middle' };
+  return null;
+}
+
 const degrees = (cosine) => (Math.acos(Math.min(1, Math.max(-1, cosine))) * 180) / Math.PI;
 const onLine = (l, q) => add(l.p, mul(l.dir, dot(sub(q, l.p), l.dir)));
 const onPlane = (pl, q) => sub(q, mul(pl.n, dot(pl.n, q) - pl.d));

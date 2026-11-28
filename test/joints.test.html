@@ -1,0 +1,136 @@
+<!doctype html><meta charset="utf-8"><title>Joints and descriptions</title><script type="module">
+import {test,eq,ok,near,run} from './harness.js';
+import {createDocument,makeFeature,addFeature,updateFeature} from '../src/doc/model.js';
+import {validateDocument,serialize,parse} from '../src/doc/schema.js';
+import {validateFeature} from '../src/doc/features.js';
+import {makePart,addPart,updatePart,partById,copyPart,unlinkPart,setParent,setWorld,worldOf,contentOf,localOf} from '../src/doc/parts.js';
+import {addJoint,removeJoint,driveJoint,jointProblem,validateJoint,axisInSpace,clampValue,rangeText,valueText,unposed,keepValues} from '../src/doc/joints.js';
+import {addImport,updateImport,libraryRefusal} from '../src/doc/library.js';
+import {geometryKey} from '../src/core/hash.js';
+import * as Mat from '../src/core/mat.js';
+
+const pt=(d,id,p)=>Mat.point(worldOf(d).get(id),p).map(v=>+v.toFixed(6));
+/** A frame, and a door that stands under it 10 mm along x, hinged on its own z axis at its left edge. */
+function cabinet(){
+ let d=createDocument('Cabinet');
+ const f=makePart(d,{name:'Frame'});d=addPart(f.doc,f.part);
+ const door=makePart(d,{name:'Door',parent:f.part.id,pos:[10,0,0]});d=addPart(door.doc,door.part);
+ return {d,frame:f.part.id,door:door.part.id};
+}
+
+test('a revolute joint turns its part about its axis, right-handed, and what stands under it with it',()=>{
+ let {d,frame,door}=cabinet();
+ const knob=makePart(d,{name:'Knob',parent:door,pos:[40,0,0]});d=addPart(knob.doc,knob.part);
+ d=addJoint(d,door,{type:'revolute',at:[0,0,0],axis:[0,0,3],min:0,max:110});
+ eq(partById(d,door).joint,{type:'revolute',at:[0,0,0],axis:[0,0,1],value:0,min:0,max:110},'the axis is kept of length 1; at 0 where it was made');
+ eq(pt(d,door,[40,0,0]),[50,0,0],'at 0 the door stands where it stood');
+ d=driveJoint(d,door,90);
+ eq(pt(d,door,[40,0,0]),[10,40,0],'at 90° its far edge has swung round the hinge');
+ eq(pt(d,knob.part.id,[0,0,0]),[10,40,0],'what stands under it goes with it');
+ eq(partById(d,door).pos,[10,0,0],'its position stays where it stands at 0');
+ // the frame moved: the door goes with it, still open
+ d=updatePart(d,frame,{pos:[0,0,100]});
+ eq(pt(d,door,[40,0,0]),[10,40,100]);
+ const ax=axisInSpace(d,partById(d,door));
+ eq([ax.through,ax.along],[[10,0,100],[0,0,1]],'the axis in space does not move as the door turns on it');
+});
+
+test('a slider moves its part along its axis; a part in a group that slides turns in it',()=>{
+ let d=createDocument('Press');
+ const g=makePart(d,{name:'Carriage',group:true});d=addPart(g.doc,g.part);
+ const piston=makePart(d,{name:'Piston',parent:g.part.id,pos:[0,0,5]});d=addPart(piston.doc,piston.part);
+ d=addJoint(d,g.part.id,{type:'slider',at:[0,0,0],axis:[0,0,1],min:-20,max:0});
+ d=addJoint(d,piston.part.id,{type:'revolute',at:[0,0,0],axis:[0,0,1]});
+ d=driveJoint(driveJoint(d,g.part.id,-20),piston.part.id,90);
+ eq(pt(d,piston.part.id,[3,0,0]),[0,3,-15],'down 20 with its group, turned 90 in it');
+ eq(contentOf(d,g.part.id)[1].rel.map(v=>+v.toFixed(6)),Mat.mul(Mat.fromPlacement([0,0,5],[0,0,0]),Mat.turn([0,0,1],90)).map(v=>+v.toFixed(6)),'what a group contains stands as its joints have it');
+});
+
+test('limits: a value outside them is refused with them; a joint is checked when a project is read',()=>{
+ let {d,door}=cabinet();
+ d=addJoint(d,door,{type:'revolute',at:[0,0,0],axis:[0,0,1],min:0,max:110});
+ const j=partById(d,door).joint;
+ eq(jointProblem({...j,value:120},'Door'),'Door turns from 0° to 110°: 120° is outside that.');
+ eq(jointProblem({...j,value:110},'Door'),null);
+ eq(jointProblem({type:'slider',value:3,max:2},'Button'),'Button slides up to 2 mm: 3 mm is outside that.');
+ eq(jointProblem({...j,min:5,max:1,value:3},'Door'),'Door: min (5°) is more than max (1°).');
+ eq([clampValue(j,200),clampValue(j,-3),clampValue({},7)],[110,0,7]);
+ eq([rangeText(j),rangeText({type:'slider',min:-2}),rangeText({type:'slider'})],['from 0° to 110°','from -2 mm on','']);
+ eq(validateDocument(d),[]);
+ eq(validateJoint({joint:{type:'hinge'}},'Door'),['Door: a joint is "revolute" or "slider".']);
+ eq(validateJoint({joint:{...j,axis:[0,0,2]}},'Door'),['Door: a joint needs a point "at" and an axis of length 1, of three numbers each.']);
+ const bad=updatePart(d,door,{joint:{...j,value:200}});
+ eq(validateDocument(bad),['Door turns from 0° to 110°: 200° is outside that.']);
+ eq(parse(serialize(driveJoint(d,door,45))).parts[1].joint.value,45,'a joint is saved and read with its value');
+});
+
+test('taken off, moved under another part, or placed in space: a jointed part stays where it stands',()=>{
+ let {d,frame,door}=cabinet();
+ d=driveJoint(addJoint(d,door,{type:'revolute',at:[0,0,0],axis:[0,0,1]}),door,90);
+ const there=pt(d,door,[40,0,0]);
+ const off=removeJoint(d,door);
+ eq(pt(off,door,[40,0,0]),there,'taken off: it stays open');
+ eq(partById(off,door).joint,undefined);
+ near(partById(off,door).rot[2],90,1e-9,'and its rotation is now the turn it had');
+ const out=setParent(d,door,null);
+ eq(pt(out,door,[40,0,0]),there,'out of its frame: it stays where it is');
+ eq(partById(out,door).joint.value,90,'still at 90 on its joint');
+ const placed=setWorld(d,door,Mat.shift([0,0,50]));
+ eq(pt(placed,door,[0,0,0]),[0,0,50],'setWorld stands it there with its joint as it is');
+ eq(localOf(partById(placed,door)).map(v=>+v.toFixed(6)),Mat.shift([0,0,50]).map(v=>+v.toFixed(6)));
+});
+
+test('copies carry their joint and description; an unlinked copy keeps its own',()=>{
+ let {d,door}=cabinet();
+ d=updatePart(addJoint(d,door,{type:'revolute',at:[0,0,0],axis:[0,0,1],max:90}),door,{description:'The front door; it opens outwards.'});
+ const own=copyPart(d,door),linked=copyPart(d,door,{linked:true});
+ eq(partById(own.doc,own.id).joint,partById(d,door).joint);
+ eq(partById(linked.doc,linked.id).joint,partById(d,door).joint,'ten doors from one door, each hinged');
+ eq(partById(linked.doc,linked.id).description,'The front door; it opens outwards.');
+ let l=driveJoint(linked.doc,linked.id,30);
+ l=updatePart(l,linked.id,{description:'The back door.'});
+ eq(partById(l,door).joint.value,0,'a copy moves on its own joint, not the original\'s');
+ const u=unlinkPart(l,linked.id);
+ eq([partById(u.doc,u.id).joint.value,partById(u.doc,u.id).description],[30,'The back door.']);
+});
+
+test('descriptions: of the project, a part and a feature; kept, checked, and no part of the geometry',()=>{
+ let d=createDocument('Holder');
+ d={...d,meta:{...d.meta,description:'A tablet holder for the kitchen wall.'}};
+ const m=makePart(d,{name:'Plate',description:'The back plate: screwed to the wall.'});d=addPart(m.doc,m.part);
+ const sk=makeFeature(d,'sketch',{part:m.part.id,description:'The outline of the plate.'});d=addFeature(sk.doc,sk.feature);
+ eq(validateDocument(d),[]);
+ const back=parse(serialize(d));
+ eq([back.meta.description,back.parts[0].description,back.features[0].description],['A tablet holder for the kitchen wall.','The back plate: screwed to the wall.','The outline of the plate.']);
+ const ex=makeFeature(d,'extrude',{part:m.part.id,sketch:sk.feature.id,profiles:[{loop:['e1'],at:[0,0]}]}).feature;
+ eq(geometryKey({...ex,description:'Thick enough for M4 screws.'}),geometryKey(ex),'a feature is not rebuilt for its description');
+ const long='x'.repeat(4001);
+ eq(validateFeature({...ex,description:long}).includes('A description is text of at most 4000 characters.'),true);
+ eq(validateDocument(updatePart(d,m.part.id,{description:7})),['Plate: A description is text of at most 4000 characters.']);
+ eq(validateDocument({...d,meta:{...d.meta,description:long}}),['The project: A description is text of at most 4000 characters.']);
+});
+
+test('a linked import: what is in it moves on its joints, and an update leaves it where it was moved to',()=>{
+ const LINK='AAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBB';
+ let lib=createDocument('Cabinets');
+ const body=makePart(lib,{name:'Body'});lib=addPart(body.doc,body.part);
+ const door=makePart(lib,{name:'Door',parent:body.part.id,pos:[10,0,0]});lib=addPart(door.doc,door.part);
+ lib=addJoint(lib,door.part.id,{type:'revolute',at:[0,0,0],axis:[0,0,1],min:0,max:110});
+ let d=createDocument('Kitchen');
+ const imp=addImport(d,lib,{link:LINK,name:'Cabinets',version:1});
+ d=imp.doc;
+ const inside=d.parts.find(p=>p.name==='Door');
+ const opened=driveJoint(d,inside.id,80);
+ eq(libraryRefusal(d,opened),null,'opening the door of a library cabinet is not changing it');
+ ok(/is part of/.test(libraryRefusal(d,updatePart(d,inside.id,{joint:{...inside.joint,max:45}}))),'its limits are the file\'s');
+ ok(/is part of/.test(libraryRefusal(d,updatePart(d,inside.id,{description:'mine'}))),'so is its description');
+ eq(unposed(partById(opened,inside.id)).joint.value,0);
+ // version 2: the door opens to 60 at most
+ const lib2=updatePart(lib,door.part.id,(p)=>({...p,joint:{...p.joint,max:60}}));
+ const up=updateImport(opened,imp.id,lib2,2,'Cabinets');
+ eq(partById(up.doc,inside.id).joint.value,60,'still open, as far as the new version lets it');
+ eq(keepValues(new Map([['o9',{type:'slider',value:3}]]),[{id:'o9',joint:{type:'revolute',value:0}}])[0].joint.value,0,'a joint of another kind starts at 0');
+});
+
+run();
+</script>

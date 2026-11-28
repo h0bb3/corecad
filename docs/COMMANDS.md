@@ -39,8 +39,9 @@ The command set is a toolbox of primitives. It has no shortcuts:
 
 - **A command does one thing, and nothing that another command does is also
   an argument of it.** Making something takes only what the thing cannot be
-  without. Its name is given with `edit_part` or `edit_feature`, its place
-  with `move_part`, what goes into it with the command for that.
+  without. Its name and its description are given with `edit_part` or
+  `edit_feature`, its place with `move_part`, what goes into it with the
+  command for that.
 - **There is one way to say a thing.** A direction is reversed with `flip`,
   not with a negative number; a part is placed by `position` and `rotation`,
   not by an offset from where it is.
@@ -59,6 +60,11 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | a new link instead of one that leaked | `share_link`, then `remove_link` with the old one's id |
 | a thread, a spring | `add_sketch` on a plane the axis lies in, `add_to_sketch` with one tooth (or the wire's outline) and the axis line, `revolve` with a `rise`: one feature for all the turns ([Threads](#threads-revolve-with-a-rise)) |
 | a part in a group | `move_part` with `parent` |
+| a door, a lid, a lever, a wheel | the moving part under what it moves on (`move_part` with `parent`), then `add_joint` with `type: "revolute"` and the axis from a hole, a pin or an edge ([Mechanisms](#mechanisms-joints)) |
+| a button, a piston, a drawer | the same with `type: "slider"` |
+| a part that turns and slides | a group with a slider joint, and the part in it with a revolute one |
+| opening the door, pressing the button | `edit_joint` with `value` |
+| what a thing is and why | `description` with `edit_document`, `edit_part` or `edit_feature` ([Descriptions](#descriptions-what-it-is-and-why)) |
 | taking a group away | `move_part` with `parent` for each part in it, then `delete_part` |
 | moving by an offset | `get_state` for where it is, `move_part` with the new `position` |
 | the project as a file | `get_document` |
@@ -138,6 +144,100 @@ its own place, and may stand under another part and move with it.
   give boxes, centres, normals and sides (`"top"`) in space, where the part
   stands. A sketch's shapes are in its plane's own coordinates, which turn
   with the part.
+
+## Mechanisms: joints
+
+A part can have a **joint**: the one way it moves where it stands, relative to
+what it stands under (its parent; space when it has none). Two kinds, and
+what stands under the part moves with it:
+
+- `"revolute"` turns it about an axis: a door on its hinge, a lid, a lever, a
+  wheel. A positive value turns it as a right-handed screw turns about the
+  axis: counter-clockwise, seen with the axis coming towards you.
+- `"slider"` slides it along an axis: a button, a piston, a drawer.
+
+A part that turns and slides (a piston rod that also turns) is a group with a
+slider joint and the part in it with a revolute one. A mechanism is made by
+putting each moving part under what it moves on (`move_part` with `parent`).
+
+```js
+// a cabinet door, hung on the line of its left front edge, opening outwards up to 110°
+await corecad.run('move_part', { part: 'Door', parent: 'Frame' });
+await corecad.run('add_joint', { part: 'Door', type: 'revolute', axis: { edge: 7 }, flip: true, min: 0, max: 110 });
+// { part: { ..., joint: { type: 'revolute', value: 0, unit: '°', min: 0, max: 110, through: [-30, -24, 40], along: [0, 0, -1], moves: '...' } } }
+// (the edge ran upwards: flip makes a positive turn the one that opens it outwards, about -z)
+await corecad.run('edit_joint', { part: 'Door', value: 90 });     // open
+// a button pressed 3 mm into the top of the frame, along the normal of its own top face
+await corecad.run('add_joint', { part: 'Button', type: 'slider', axis: 'top', min: -3, max: 0 });
+await corecad.run('edit_joint', { part: 'Button', value: -3 });
+```
+
+- **The axis** is taken from the model, as a face or an edge is chosen
+  anywhere: `"this"` (what the person has selected or points at),
+  `{ face: index }`, `{ edge: index }` or a side name such as `"top"`, of the
+  part itself unless `part` or `body` says whose (the frame a door hangs on,
+  the cylinder a piston runs in). A round face or a circular edge gives its
+  axis (a hinge pin, a hole, a bore), a straight edge its line (from its
+  first end to its other), a flat face its outward normal through its
+  middle. Or `"x"`, `"y"` or `"z"`: the part's own axes through its origin.
+  The answer gives the axis in space: `through` a point, `along` the way that
+  counts as positive. `flip` makes the other way positive.
+- **Where it stands.** Where the part stands when the joint is made is 0, and
+  its `position` and `rotation` stay those of 0: `edit_joint { value }` moves
+  it from there, in degrees or millimetres. The axis is the part's own: it
+  goes with the part when `move_part` places it, and does not move as the part
+  moves on it.
+- **Limits**: `min` and `max`, from 0, are how far it may go; they must take
+  in 0 when the joint is made. A value outside them is refused with them;
+  `null` takes a limit away. A wheel has none.
+- `delete_joint` takes the joint off; the part stays where it stands, and its
+  `position` and `rotation` become that. A part has one joint: to change its
+  axis or its kind, take it off and make another.
+- **What follows a joint**: everything that places parts. A combine with a
+  part on a joint follows it (a pin that slides out of the hole it cuts), the
+  view, picking, measuring, export, drawings. A linked copy has its own joint
+  (ten doors from one door); `copy_part` copies the joint, `unlink_part` keeps
+  the copy's.
+- **In a linked import** what is in it can be moved on its joints (a door of a
+  library cabinet opened): that is where it stands, not what it is. Its axis
+  and its limits are the file's. `update_import` leaves it where it was moved
+  to, as far as the new version lets it.
+- Constraints that pull parts together (a face onto a face, an axis onto an
+  axis) are not made: parts are placed with `move_part`, from what
+  `get_state`, `list_faces` and `measure` say. Nor are joints that move
+  together (gears, a crank and its rod): each joint moves alone.
+
+The person has the same in the page: a selected part with a joint shows its
+axis as a chain line and a handle, a ring about the axis or an arrow along it,
+that is dragged to move it (in whole degrees and tenths of a millimetre; Ctrl
+lets go of the steps), and the part's actions have a slider and its number.
+Each move is one undo step. The list shows how far each has moved (⟳ 90°,
+⇕ -3 mm).
+
+## Descriptions: what it is and why
+
+The project, every part and group, and every feature (each step of a
+history) has a **description**: what it is, what it is for, and why it is
+made so, as a comment is in code. It is how whoever works on the model next,
+an agent or a person, knows what it is meant to do: why the wall is 4 mm,
+what the group holds, what the cut is for.
+
+- `edit_document { description }` for the project, `edit_part { description }`
+  for a part or a group, `edit_feature { description }` for a feature: plain
+  text, at most 4000 characters; `""` takes it away. A description is given
+  where the name is given, not when the thing is made. Neither rebuilds
+  anything, and a feature that is broken can be described too.
+- `get_state` gives the project's under `description`, and each part's and
+  feature's in its row; `get_selection` gives those of the part and the
+  feature the person has selected.
+- They go where the thing goes: into copies, imports, linked imports (where
+  they are the file's) and the project file.
+- In the page a person reads them over the actions of what is selected and in
+  the tips of the list, and writes them with **Describe** (a part or a
+  feature) and by clicking the project's name.
+
+The instructions an MCP client reads tell an agent to read them before it
+changes a model, to write one for what it makes, and to keep them true.
 
 ## "This": what the person has clicked or points at
 
@@ -571,6 +671,7 @@ Arguments in brackets are optional.
 | `get_document` | - | The whole project as JSON, as Save writes it. |
 | `load_document` | document | Replaces the open project. |
 | `new_document` | [name] | Starts an empty project. |
+| `edit_document` | [name], [description] | Renames the project, or says what it is and what it is for. |
 | `get_sketch` | [sketch] | One sketch in full: entities with coordinates, dimensions and constraints with ids, degrees of freedom, closed regions. |
 | `list_faces` | [body], [part] | The faces of a body: index, kind, centre, area, normal, and which side a flat face is. |
 | `list_edges` | [body], [part], [edges] | The edges that can be filleted or chamfered, optionally only those matching a description. |
@@ -585,15 +686,18 @@ Arguments in brackets are optional.
 | `import` | format, content or link | Brings a STEP file in as a part of fixed geometry, or the parts of another CoreCAD project with their histories; with a link to a shared file, as a linked import. |
 | `fillet` | edges, radius | Rounds edges. |
 | `chamfer` | edges, distance | Bevels edges. |
-| `edit_feature` | id, and what to change | Changes a feature's parameters, name or suppression. |
+| `edit_feature` | id, and what to change | Changes a feature's parameters, name, description or suppression. |
 | `delete_feature` | id, [with_dependents] | Deletes a feature (and, if asked, what is built on it). |
 | `add_part` | - | An empty part at the origin, for sketches. |
 | `add_group` | - | An empty group at the origin: a container that keeps parts together. |
 | `combine` | [part], with, operation, [keep] | Joins other parts to a part, cuts them out of it, or keeps what they share. |
 | `move_part` | [part], [position], [rotation], [parent] | Places a part: where it stands, how it is turned, what it stands under. |
+| `add_joint` | [part], type, axis, [flip], [min], [max] | A joint: the part turns about (revolute) or slides along (slider) an axis taken from the model, where it stands under its parent. |
+| `edit_joint` | [part], [value], [min], [max] | Moves a part on its joint, or changes its limits. |
+| `delete_joint` | [part] | Takes a joint off; the part stays where it stands. |
 | `copy_part` | [part], [linked] | A copy of its own, or a linked copy that follows the original, where the original stands. |
 | `set_color` | color, [part], [faces] | A colour for a part, or for single faces. |
-| `edit_part` | [part], [name], [hidden] | Renames a part, hides or shows it. |
+| `edit_part` | [part], [name], [description], [hidden] | Renames a part, says what it is and why, hides or shows it. |
 | `unlink_part` | [part] | Turns a linked copy into a part of its own; a linked import into the project's own. |
 | `delete_part` | [part], [with_dependents] | Deletes a part with its history and what is under it. |
 | `undo`, `redo` | - | As the buttons. |
@@ -634,7 +738,8 @@ Where the page has a store ([Shared folders and files](#shared-folders-and-files
 | `remove_link` | link, id | Takes a link off, and the view links made with it. |
 | `update_import` | part, [version] | A linked import to the newest version of its file, or another. |
 
-`edit_feature` takes, for an extrusion: `distance`, `through_all`,
+`edit_feature` takes, for every feature: `name`, `description` and
+`suppressed`; for an extrusion: `distance`, `through_all`,
 `distance2` (0 for none), `operation`, `flip`; for a revolve: `angle`,
 `rise`, `left_handed`, `axis`, `operation`, `flip`; for a fillet: `radius`; for a chamfer:
 `distance`; for a combine: `operation`, `with`, `keep`. For what a person
@@ -650,6 +755,10 @@ page stays half to each side until it is given a `distance2`.
 - `src/api/select.js`: faces and edges by description, where the part
   stands (pure).
 - `src/doc/parts.js`: parts, their hierarchy, copies and what is shown (pure).
+- `src/doc/joints.js`: joints, their limits and where their axes are (pure);
+  `localOf` in `parts.js` applies them. `test/joints.test.html` tests them and
+  descriptions; `tools/e2e_joints.py` goes the whole way, by command and by
+  hand.
 - `src/doc/library.js`: linked imports: made, kept from changes, updated (pure).
 - `src/api/shared.js`: the commands for shared folders; `src/share/`: the
   seals (`crypto.js`), the client of the store (`client.js`), what the page

@@ -29,6 +29,11 @@ export const validEdgeRef = (r) =>
   Number.isFinite(r.hint.length);
 /** The most turns a revolve with a rise may have. */
 export const MAX_TURNS = 100;
+/** The longest description of the project, a part or a feature, in characters. */
+export const MAX_DESCRIPTION = 4000;
+/** Why a description cannot be kept, or null. */
+export const descriptionProblem = (v) =>
+  v === undefined || (typeof v === 'string' && v.length <= MAX_DESCRIPTION) ? null : `A description is text of at most ${MAX_DESCRIPTION} characters.`;
 export function validateFeature(f) {
   const errors = [],
     check = (v, msg) => {
@@ -37,6 +42,7 @@ export function validateFeature(f) {
   if (!f || typeof f.type !== 'string' || typeof f.name !== 'string' || !f.name.trim())
     return ['Feature needs a type and name.'];
   check(f.suppressed === undefined || typeof f.suppressed === 'boolean', 'Suppression must be true or false.');
+  check(!descriptionProblem(f.description), descriptionProblem(f.description));
   switch (f.type) {
     case 'sketch':
       check(

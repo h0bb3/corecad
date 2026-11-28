@@ -13,11 +13,13 @@ const DEFAULT_URL = 'wss://vibedit.app/CoreCAD/ws';
 export const INSTRUCTIONS =
   'CoreCAD is a parametric CAD program open in the user\'s browser tab; these tools work in that tab, on the model the user sees. ' +
   'Units are millimetres, Z is up. Start with get_state. A project is made of parts; each part has its own history of features and its own place. ' +
+  'The project, each part and group and each feature has a description: what it is, what it is for and why it is made so, as comments are in code. Read them in get_state before changing a model; write one for each thing you make (edit_document, edit_part, edit_feature with "description"), and keep them true when you change it: they are how the next agent, or the user, knows what the model is meant to do. ' +
   'There is one way to do each thing, and a solid is made in these steps: add_part (an empty part), add_sketch (an empty sketch on a plane of it, or on a flat face), add_to_sketch (shapes), then extrude or revolve; fillet and chamfer work on its edges. ' +
   'A box is a rectangle extruded, a cylinder a circle extruded, a hole a circle on the face extruded as a cut, a ball a half disc revolved about its straight side. ' +
   'A thread is one tooth revolved with a rise (one feature for all its turns, never a stack of slices): draw the tooth beside the axis line so that it reaches a little into the body, and give revolve a rise and 360 degrees for each turn. ' +
   'A new part stands at the origin: edit_part names it, move_part places it, copy_part repeats it (linked: the copy follows the original), combine joins another part to it or cuts one out of it. ' +
   'add_group makes a container (a place and no shape: moving, turning, hiding, colouring or exporting it does that to what is in it); move_part puts parts into it. ' +
+  'A mechanism is made with joints: put the moving part under what it moves on (move_part with parent), then add_joint: "revolute" turns it about an axis (a door, a lid, a lever, a wheel), "slider" slides it along one (a button, a piston, a drawer), the axis taken from a hole, a pin, an edge or a face; edit_joint moves it within its limits. ' +
   'Everything stays editable: set_dimension changes a sketch, edit_feature a feature, and what is built on it follows. ' +
   'Every change answers with the bodies\' volumes and any problems: read them, and use screenshot to look at the result (set_view turns the camera). ' +
   'A command that cannot be built changes nothing and says why. Changes are undo steps in the user\'s page (undo). ' +

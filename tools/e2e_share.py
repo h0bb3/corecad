@@ -76,7 +76,7 @@ def run(p, port, store_dir):
 
     names = [t['name'] for t in p.js('corecad.tools')]
     assert sorted(names) == sorted(COMMANDS + SHARED), sorted(set(names) ^ set(COMMANDS + SHARED))
-    assert len(names) <= 64, 'a relay before 0.3.0 takes 64 tools'
+    assert 64 < len(names) <= 128, 'relay 0.3.0 takes 128 tools; 0.2.0 took 64, too few with a store: the store needs 0.3.0'
     assert not p.js('document.getElementById("shared-button").hidden')
     step(f'{len(names)} commands with a store: the {len(SHARED)} for shared folders are there, and the Shared button')
 

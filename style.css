@@ -1608,3 +1608,61 @@ main {
 .modal .share-empty {
   margin: 8px 10px;
 }
+/* descriptions: what a thing is and why, as a comment in code */
+.described {
+  flex-basis: 100%;
+  margin: 0 0 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #4f6668;
+  white-space: pre-wrap;
+  max-height: 9em;
+  overflow: auto;
+  cursor: pointer;
+}
+.described:hover {
+  color: #25646b;
+}
+.description-field textarea {
+  width: 100%;
+  font: 12px/1.45 system-ui;
+  resize: vertical;
+  min-height: 90px;
+}
+.modal .hint {
+  margin: -8px 0 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #71888b;
+}
+/* a joint, moved by hand in a part's actions */
+.joint-row {
+  flex-basis: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: #7a4a0c;
+}
+.joint-row input[type='range'] {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  accent-color: #c27a1f;
+}
+.joint-row .joint-free {
+  flex: 1;
+}
+.joint-row .joint-value {
+  flex: none;
+  width: 52px;
+  font-size: 11px;
+  padding: 3px 5px;
+}

@@ -66,6 +66,7 @@ import { sheetToSVG } from './drawing/svg.js';
 import { sheetToPDF } from './drawing/pdf.js';
 import { createSharePage, createShareDialog } from './share/page.js';
 import { importOf, copyBeside } from './doc/library.js';
+import { driveJoint, clampValue, axisInSpace, valueText, rangeText, jointProblem } from './doc/joints.js';
 
 const $ = (s) => document.querySelector(s),
   id = (s) => document.getElementById(s),
@@ -103,6 +104,8 @@ let editor = null,
   modelPress = null,
   selectedPart = null, // the part new sketches go into, and whose actions the browser shows
   mover = null, // { id, base, doc, drag, hot }: a part being placed
+  jointDrag = null, // a part moved on its joint by hand, until it is let go: { id, kind, doc, value, value0, ... }
+  jointHot = false, // the mouse is on the handle of the selected part's joint
   pointed = null, // the face or edge the mouse last rested on (a pick, with `when`): what "this" means to a command
   mouse = null, // where the mouse is over the view, or null when it is elsewhere
   restTimer = 0,
@@ -182,14 +185,27 @@ const view = createViewport(id('viewport'), {
   down: (p, e) => {
     if (editor) editor.down(p, e);
     else if (mover) moveDown(p, e);
-    else if (!grabSection(p, e)) modelPress = p;
+    else if (!grabJoint(p, e) && !grabSection(p, e)) modelPress = p;
   },
   move: (p, e) => {
     if (editor) editor.move(p, e);
     else if (mover) moveDrag(p, e);
     else {
+      if (jointDrag) {
+        dragJoint(p, e);
+        return;
+      }
       if (sectionDrag) {
         dragSection(p, e);
+        return;
+      }
+      const onJoint = overJoint(p);
+      if (onJoint !== jointHot) {
+        jointHot = onJoint;
+        view.dirty();
+      }
+      if (onJoint) {
+        view.canvas.style.cursor = 'grab';
         return;
       }
       const onArrow = overSectionArrow(p);
@@ -229,6 +245,7 @@ const view = createViewport(id('viewport'), {
   up: (p, e) => {
     if (editor) editor.up();
     else if (mover) moveUp();
+    else if (jointDrag) dropJoint();
     else if (sectionDrag) dropSection();
     else if (modelPress && Math.hypot(p[0] - modelPress[0], p[1] - modelPress[1]) < 5)
       modelClick(p, e);
@@ -237,6 +254,7 @@ const view = createViewport(id('viewport'), {
   double: (p, e) => editor?.double(p, e),
   cancel: () => {
     dropSection();
+    if (jointDrag) return cancelJoint();
     return editor ? editor.cancel() : mover && moveUp();
   },
   error: toast,
@@ -270,6 +288,7 @@ view.overlay((ctx) => {
     else {
       if (!draft && bridgeOn()) drawPointed(ctx);
       drawSectionArrow(ctx);
+      drawJoint(ctx);
     }
   }
 });
@@ -725,6 +744,184 @@ function looking() {
     xray: xray && !editor,
   };
 }
+// ------------------------------------------------------------------ joints, moved by hand
+// The selected part's joint has a handle in the view: a ring about its axis (revolute) or an arrow along
+// it (slider). Dragging it moves the part on its joint, within its limits, and letting go keeps it there
+// (one undo step). The part's actions have the same as a slider and a number.
+const JOINT_INK = '#c27a1f',
+  JOINT_PILL = { ink: '#7a4a0c', paper: '#fff4e2' };
+/** The selected part, when it has a joint whose handle is to be shown. */
+function jointPart() {
+  if (editor || draft || mover || openSheet) return null;
+  const p = partById(viewDoc(), selectedPart);
+  return p?.joint ? p : null;
+}
+/** The middle of what a part shows, in space, or null when it shows nothing. */
+function shownMiddle(pid, d) {
+  const W = placementOf(pid, d),
+    bodies = store.state.build?.bodies ?? [],
+    boxes = contentOf(d, pid).flatMap((item) => bodies.filter((b) => b.part === item.from).map((b) => Mat.box(Mat.mul(W, item.rel), b.bbox)));
+  return boxes.length ? [0, 1, 2].map((i) => (Math.min(...boxes.map((b) => b[0][i])) + Math.max(...boxes.map((b) => b[1][i]))) / 2) : null;
+}
+/** Where the handle is on the screen: a ring round the axis where it passes the part (revolute), or an
+ *  arrow along the axis from the part's middle (slider), which goes with it as it slides. */
+function jointHandle() {
+  const p = jointPart();
+  if (!p) return null;
+  const d = viewDoc(),
+    { through, along } = axisInSpace(d, p),
+    middle = shownMiddle(p.id, d) ?? through,
+    onAxis = VM.add(through, VM.mul(along, VM.dot(VM.sub(middle, through), along)));
+  if (p.joint.type === 'revolute') {
+    const ring = { ...gizmoRings(view.view, view.vp, jointDrag?.anchor ?? onAxis, [along], 70)[0], color: JOINT_INK };
+    return { part: p, kind: 'ring', ring, anchor: jointDrag?.anchor ?? onAxis, along };
+  }
+  return { part: p, kind: 'arrow', arrow: { ...gizmoArrows(view.view, view.vp, middle, [along], 70)[0], color: JOINT_INK, label: '' }, anchor: middle, along };
+}
+function overJoint(p) {
+  const h = jointHandle();
+  if (!h) return false;
+  return h.kind === 'ring' ? !!hitRing([h.ring], p[0], p[1]) : hitArrow([h.arrow], p[0], p[1]) >= 0;
+}
+function grabJoint(p, e) {
+  if (e.button !== 0) return false;
+  const h = jointHandle();
+  if (!h || !overJoint(p)) return false;
+  const base = { id: h.part.id, base: store.state.doc, doc: store.state.doc, value: h.part.joint.value, value0: h.part.joint.value, anchor: h.anchor, along: h.along };
+  if (h.kind === 'ring') {
+    const a0 = ringAngle(view.view, view.vp, h.ring, h.anchor, p[0], p[1]);
+    jointDrag = { ...base, kind: 'ring', ring: h.ring, last: a0, turned: 0, down: p, radiusPx: h.ring.radius / view.mmPerPx, tangent: a0 === null ? ringTangent(view.view, view.vp, h.ring, h.anchor, hitRing([h.ring], p[0], p[1]).t) : null, grab: hitRing([h.ring], p[0], p[1]).t };
+  } else {
+    const s0 = alongAxis(view.view, view.vp, h.anchor, h.along, p[0], p[1]);
+    if (s0 === null) return false;
+    jointDrag = { ...base, kind: 'arrow', s0 };
+  }
+  view.canvas.style.cursor = 'grabbing';
+  view.dirty();
+  return true;
+}
+/** Shows the part at `value` on its joint (kept inside its limits), without keeping it yet. */
+function jointTo(value) {
+  const g = jointDrag,
+    j = partById(g.base, g.id).joint;
+  g.value = +clampValue(j, value).toFixed(4);
+  g.doc = driveJoint(g.base, g.id, g.value); // what is on screen until it is let go
+  refreshScene();
+  view.dirty();
+  // the kernel is asked only when a combine depends on where parts stand
+  clearTimeout(previewTimer);
+  if (g.doc.features.some((f) => f.type === 'combine' && !f.suppressed)) previewTimer = setTimeout(() => jointDrag && store.preview(jointDrag.doc, { tag: 'move' }), 130);
+  const field = id('joint-value');
+  if (field) field.value = fmt(g.value, 4);
+}
+function dragJoint(p, e) {
+  const g = jointDrag;
+  if (g.kind === 'ring') {
+    if (g.tangent) g.turned = ((p[0] - g.down[0]) * g.tangent[0] + (p[1] - g.down[1]) * g.tangent[1]) / g.radiusPx;
+    else {
+      const a = ringAngle(view.view, view.vp, g.ring, g.anchor, p[0], p[1]);
+      if (a === null) return;
+      let d = a - g.last;
+      d -= 2 * Math.PI * Math.round(d / (2 * Math.PI)); // the short way round
+      g.turned += d;
+      g.last = a;
+    }
+    const deg = (g.turned * 180) / Math.PI;
+    jointTo(g.value0 + (e.ctrlKey ? deg : Math.round(deg)));
+  } else if (g.kind === 'arrow') {
+    const s = alongAxis(view.view, view.vp, g.anchor, g.along, p[0], p[1]);
+    if (s === null) return;
+    const mm = s - g.s0;
+    jointTo(g.value0 + (e.ctrlKey ? mm : Math.round(mm * 10) / 10));
+  }
+}
+/** Lets go: the part stays where it was moved to, as one undo step. */
+function dropJoint() {
+  const g = jointDrag;
+  if (!g) return;
+  jointDrag = null;
+  clearTimeout(previewTimer);
+  view.canvas.style.cursor = '';
+  const base = g.base,
+    p = partById(base, g.id);
+  if (p && Math.abs(g.value - g.value0) > 1e-9) store.commit(driveJoint(base, g.id, g.value), `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, g.value)}`);
+  else store.cancelPreview();
+  refreshScene();
+  renderBrowser();
+  view.dirty();
+}
+function cancelJoint() {
+  jointDrag = null;
+  clearTimeout(previewTimer);
+  store.cancelPreview();
+  refreshScene();
+  renderBrowser();
+  view.dirty();
+  return true;
+}
+function drawJoint(ctx) {
+  const h = jointHandle();
+  if (!h) return;
+  const hot = jointHot || !!jointDrag,
+    reach = 110 * view.mmPerPx,
+    a = VM.project(view.view, view.vp, VM.add(h.anchor, VM.mul(h.along, -reach))),
+    b = VM.project(view.view, view.vp, VM.add(h.anchor, VM.mul(h.along, reach)));
+  // the axis itself, as a chain line
+  ctx.save();
+  ctx.strokeStyle = JOINT_INK;
+  ctx.globalAlpha = 0.85;
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([10, 3, 2, 3]);
+  ctx.beginPath();
+  ctx.moveTo(a[0], a[1]);
+  ctx.lineTo(b[0], b[1]);
+  ctx.stroke();
+  ctx.restore();
+  const j = h.part.joint,
+    value = jointDrag?.value ?? j.value;
+  if (h.kind === 'ring') {
+    drawRings(ctx, [h.ring], hot ? 0 : -1, jointDrag?.kind === 'ring' ? { axis: 0, from: jointDrag.grab, to: jointDrag.grab + ((value - jointDrag.value0) * Math.PI) / 180 } : null);
+    if (hot) pill(ctx, valueText(j, value) + (rangeText(j) ? `  (${rangeText(j)})` : ''), h.ring.points[18][0], h.ring.points[18][1] - 16, JOINT_PILL);
+  } else {
+    drawArrows(ctx, [h.arrow], hot ? 0 : -1);
+    if (hot) pill(ctx, valueText(j, value) + (rangeText(j) ? `  (${rangeText(j)})` : ''), h.arrow.b[0], h.arrow.b[1] - 22, JOINT_PILL);
+  }
+}
+/** The slider and the number in a jointed part's actions. */
+function jointControls(p) {
+  const j = p.joint,
+    turn = j.type === 'revolute',
+    lo = j.min ?? (turn ? Math.min(-180, j.value) : null),
+    hi = j.max ?? (turn ? Math.max(180, j.value) : null),
+    what = turn ? `Turns about its axis${rangeText(j) ? ', ' + rangeText(j) : ''}` : `Slides along its axis${rangeText(j) ? ', ' + rangeText(j) : ''}`;
+  return `<div class="joint-row" title="${esc(what)}. Drag the ${turn ? 'ring' : 'arrow'} in the view, or this.">${
+    turn ? '⟳ Turned' : '⇕ Slid'
+  }${
+    lo !== null && hi !== null ? `<input type="range" id="joint-range" min="${lo}" max="${hi}" step="${turn ? 1 : 0.1}" value="${j.value}" title="${esc(what)}">` : '<span class="joint-free"></span>'
+  }<input id="joint-value" class="joint-value" value="${esc(fmt(j.value, 4))}" title="Where it stands on its joint, in ${turn ? 'degrees' : 'mm'}: Enter keeps it"><span>${turn ? '°' : 'mm'}</span></div>`;
+}
+/** The slider in the part's actions is moved: the part is shown there, and kept when it is let go. */
+function jointInput(e) {
+  const p = partById(store.state.doc, selectedPart);
+  if (!p?.joint) return;
+  if (e.target.id === 'joint-range') {
+    if (!jointDrag) jointDrag = { id: p.id, kind: 'panel', base: store.state.doc, doc: store.state.doc, value: p.joint.value, value0: p.joint.value };
+    jointTo(Number(e.target.value));
+    if (e.type === 'change') dropJoint();
+  } else if (e.target.id === 'joint-value' && e.type === 'change') {
+    const v = parseNumber(e.target.value);
+    const why = v === null ? 'Enter a number.' : jointProblem({ ...p.joint, value: v }, p.name);
+    if (why) {
+      toast(why);
+      e.target.value = fmt(p.joint.value, 4);
+      return;
+    }
+    if (Math.abs(v - p.joint.value) > 1e-9) store.commit(driveJoint(store.state.doc, p.id, v), `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, v)}`);
+  }
+}
+id('browser-actions').addEventListener('input', jointInput);
+id('browser-actions').addEventListener('change', jointInput);
+
 // ------------------------------------------------------------------ what the person points at
 const bridgeOn = () => {
   try {
@@ -808,6 +1005,8 @@ function viewDoc() {
     ? draftDoc()
     : sketchSession?.newPart
     ? addPart(sketchSession.base, sketchSession.newPart)
+    : jointDrag
+    ? jointDrag.doc
     : store.state.doc;
 }
 const usedParts = () => new Map(Object.entries(store.state.build?.used ?? {}));
@@ -1130,8 +1329,12 @@ let openSheet = null,
 function renderFeatureActions() {
   const f = featureById(store.state.doc, selectedFeature),
     p = f ? null : partById(store.state.doc, selectedPart);
+  const about = (x) =>
+    x.description
+      ? `<p class="described" data-action="${f ? 'rename-feature' : 'rename-part'}" title="What ${esc(x.name)} is and why: click to change it">${esc(x.description)}</p>`
+      : '';
   if (p) {
-    setHTML('browser-actions', `<button data-action="move-part" title="Place ${esc(
+    setHTML('browser-actions', about(p) + (p.joint ? jointControls(p) : '') + `<button data-action="move-part" title="Place ${esc(
       p.name
     )}: position, rotation and parent · M">Move</button><button data-action="copy-part" title="A copy of its own, with its own history, free to change">Copy</button><button data-action="link-part" title="A linked copy: it shows this part in another place and changes with it">Linked copy</button>${
       p.link
@@ -1139,7 +1342,7 @@ function renderFeatureActions() {
         : p.source
         ? `<button data-action="update-import" title="Bring it to the newest version of its file (${esc(p.source.name)})">Update</button><button data-action="unlink-part" title="Make it the project's own, to change: it no longer follows its file">Unlink</button>`
         : ''
-    }<button data-action="rename-part" title="Rename this part">Rename</button>${
+    }<button data-action="rename-part" title="Its name, and what it is, what it is for and why it is made so: what an agent reads before it changes it">Describe</button>${
       p.link ? '' : '<button data-action="new-drawing" title="A drawing of this part for the workshop: views, sizes and a title block, to print as PDF">Drawing</button>'
     }<button data-action="export-part" title="Export this part alone, with what stands under it: 3MF, STL or STEP">Export</button>${
       p.group ? '<button data-action="ungroup" title="Take the group away and leave what is in it where it is">Ungroup</button>' : ''
@@ -1147,9 +1350,9 @@ function renderFeatureActions() {
     return;
   }
   setHTML('browser-actions', f
-    ? `<button data-action="edit-feature" title="Edit ${esc(
+    ? about(f) + `<button data-action="edit-feature" title="Edit ${esc(
         f.name
-      )}">Edit</button><button data-action="rename-feature" title="Rename this feature">Rename</button>${
+      )}">Edit</button><button data-action="rename-feature" title="Its name, and what this step does and why: what an agent reads before it changes it">Describe</button>${
         f.type === 'sketch'
           ? '<button data-action="replane" title="Choose another origin plane or flat face for this sketch">Plane…</button>'
           : ''
@@ -1260,7 +1463,7 @@ function renderBrowser() {
     return `<button class="tree-row ${selectedFeature === f.id ? 'selected' : ''} ${
       r?.status ?? ''
     }" style="--depth:${depth}" data-feature="${f.id}" title="${esc(
-      r?.message ?? f.name + ' · Double-click to edit'
+      (r?.message ?? f.name + ' · Double-click to edit') + (f.description ? '\n\n' + f.description : '')
     )}"><span class="feature-symbol">${symbols[f.type] ?? '◇'}</span><span class="tree-name">${esc(
       f.name
     )}</span><span class="dot"></span></button>`;
@@ -1275,7 +1478,8 @@ function renderBrowser() {
         source = p.link ? partById(doc, p.link) : null,
         inside = p.group ? childrenOf(doc, p.id).length : 0;
       const newer = p.source ? share?.newestOf(p.source.link) : undefined;
-      const note = p.source
+      const moved = p.joint ? `${p.joint.type === 'revolute' ? '⟳' : '⇕'} ${valueText(p.joint)}` : '';
+      const said = p.source
         ? `v${p.source.version} of ${p.source.name}${newer > p.source.version ? ` · v${newer} is out` : ''}`
         : p.group
         ? inside
@@ -1290,6 +1494,7 @@ function renderBrowser() {
           ? 'copy of ' + source.name
           : 'original is gone'
         : '';
+      const note = [said, moved].filter(Boolean).join(' · ');
       return (
         `<div role="button" tabindex="0" draggable="true" class="tree-row part-row ${
           !selectedFeature && selectedPart === p.id ? 'selected' : ''
@@ -1299,7 +1504,7 @@ function renderBrowser() {
           used.has(p.id) ? ' (tool of ' + esc(partById(doc, used.get(p.id))?.name ?? 'a part') + ')' : note ? ' (' + esc(note) + ')' : ''
         } · ${
           p.group ? 'A group: click to select, double-click to place it, drag parts onto it to put them in' : 'Click to select, double-click to place it, drag onto another part to put it under that'
-        }">${
+        }${p.description ? esc('\n\n' + p.description) : ''}">${
           fs.length || inside
             ? `<button class="twist" data-twist="${p.id}" title="${open ? 'Fold away' : 'Show'} ${
                 p.group ? 'what is in this group' : 'the history of this part'
@@ -1387,6 +1592,7 @@ function renderSaveState(state) {
 }
 store.subscribe((state) => {
   id('project-name').textContent = state.doc.meta.name;
+  id('project-name').title = (state.doc.meta.description ? state.doc.meta.description + '\n\n' : '') + 'Click to rename this project and say what it is';
   document.title = state.doc.meta.name + ' — CoreCAD';
   renderSaveState(state);
   if (selectedPart && !partById(viewDoc(), selectedPart)) selectedPart = null;
@@ -1600,14 +1806,19 @@ function showModal(title, body, buttons, handler, wide = false) {
 }
 const cancelButton =
   '<button data-modal="cancel" title="Cancel and close this dialog · Esc">Cancel</button>';
-function textDialog(title, value, onSave) {
+/** A dialog for a name; with `description` (text, or '' for none) also for what the thing is and why. */
+function textDialog(title, value, onSave, description) {
+  const about = description !== undefined;
   showModal(
     title,
-    `<label class="field"><span>Name</span><input id="name-value" title="Enter a name" value="${esc(
-      value
-    )}"></label>`,
-    cancelButton +
-      '<button class="primary" data-modal="save" title="Save this name · Enter">Save</button>',
+    `<label class="field"><span>Name</span><input id="name-value" title="Enter a name" value="${esc(value)}"></label>${
+      about
+        ? `<label class="field description-field"><span>Description</span><textarea id="description-value" rows="6" maxlength="4000" placeholder="What it is, what it is for, why it is made so" title="What it is, what it is for and why it is made so, as a comment in code: whoever works on the model next reads it, a person or an agent">${esc(
+            description
+          )}</textarea></label><p class="hint">Like a comment in code: what it is, what it is for, and why it is made this way. An agent reads it before it changes the model.</p>`
+        : ''
+    }`,
+    cancelButton + '<button class="primary" data-modal="save" title="Save · Enter in the name">Save</button>',
     (action) => {
       if (action === 'save') {
         const value = id('name-value').value.trim();
@@ -1615,12 +1826,17 @@ function textDialog(title, value, onSave) {
           toast('Enter a name.');
           return;
         }
-        onSave(value);
+        onSave(value, about ? id('description-value').value.trim() : undefined);
       }
       closeModal();
     }
   );
 }
+/** `x` with this description, or without one when it is empty. */
+const withDescription = (x, text) => {
+  const { description: _, ...rest } = x;
+  return text ? { ...rest, description: text } : rest;
+};
 function dimensionDialog(source) {
   if (!editor) return;
   let c = structuredClone(source),
@@ -2759,8 +2975,11 @@ const actions = {
   'rename-part': () => {
     const p = partById(store.state.doc, selectedPart);
     if (p)
-      textDialog('Rename part', p.name, (name) =>
-        store.commit(updatePart(store.state.doc, p.id, { name }), 'Rename part')
+      textDialog(
+        'Describe ' + (p.group ? 'the group' : 'the part'),
+        p.name,
+        (name, text) => store.commit(updatePart(store.state.doc, p.id, (x) => withDescription({ ...x, name }, text)), text !== (p.description ?? '') ? 'Describe ' + name : 'Rename part'),
+        p.description ?? ''
       );
   },
   'delete-part': () => {
@@ -2836,11 +3055,12 @@ const actions = {
   },
   redo: () => (editor ? editor.redo() : !draft && !mover && store.redo()),
   'rename-project': () =>
-    textDialog('Rename project', store.state.doc.meta.name, (name) =>
-      store.commit(
-        { ...store.state.doc, meta: { ...store.state.doc.meta, name } },
-        'Rename project'
-      )
+    textDialog(
+      'Describe the project',
+      store.state.doc.meta.name,
+      (name, text) =>
+        store.commit({ ...store.state.doc, meta: withDescription({ ...store.state.doc.meta, name }, text) }, text !== (store.state.doc.meta.description ?? '') ? 'Describe the project' : 'Rename project'),
+      store.state.doc.meta.description ?? ''
     ),
   new: () => {
     if (editor || draft || mover) {
@@ -2918,8 +3138,11 @@ const actions = {
   'rename-feature': () => {
     const f = featureById(store.state.doc, selectedFeature);
     if (f)
-      textDialog('Rename feature', f.name, (name) =>
-        store.commit(updateFeature(store.state.doc, f.id, { name }), 'Rename feature')
+      textDialog(
+        'Describe ' + f.name,
+        f.name,
+        (name, text) => store.commit(updateFeature(store.state.doc, f.id, (x) => withDescription({ ...x, name }, text)), text !== (f.description ?? '') ? 'Describe ' + name : 'Rename feature'),
+        f.description ?? ''
       );
   },
   replane: () => {
@@ -4583,6 +4806,17 @@ window.corecad = {
   },
   get selectedPart() {
     return selectedPart;
+  },
+  /** The handle of the selected part's joint, where to take hold of it on the page: { part, kind, x, y, value }, or null. */
+  get jointHandle() {
+    const h = jointHandle();
+    if (!h) return null;
+    // where to take hold, and where 40° further round (a ring: the way a positive turn goes) or 10 mm further along (an arrow)
+    const r = view.canvas.getBoundingClientRect(),
+      n = h.kind === 'ring' ? Math.round((h.ring.points.length - 1) * 0.12) : 0,
+      at = h.kind === 'ring' ? h.ring.points[n] : [(h.arrow.a[0] + 3 * h.arrow.b[0]) / 4, (h.arrow.a[1] + 3 * h.arrow.b[1]) / 4],
+      ahead = h.kind === 'ring' ? h.ring.points[n + 8] : VM.project(view.view, view.vp, VM.add(h.anchor, VM.mul(h.along, 10 + (3 / 4) * 70 * view.mmPerPx)));
+    return { part: h.part.id, kind: h.kind, x: at[0] + r.left, y: at[1] + r.top, ahead: [ahead[0] + r.left, ahead[1] + r.top], value: jointDrag?.value ?? h.part.joint.value };
   },
   /** The numbers drawn on the model, with where each is on the page: [{ feature, key, text, value, what, x, y, editable }]. */
   get dimensions() {

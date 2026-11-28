@@ -8,10 +8,13 @@
 import * as Mat from '../core/mat.js';
 
 /** @typedef {{ id: string, name: string, parent: string | null, pos: number[], rot: number[],
- *              hidden?: boolean, link?: string, group?: true, color?: string, paint?: Paint[] }} Part
+ *              hidden?: boolean, link?: string, group?: true, color?: string, paint?: Paint[],
+ *              joint?: import('./joints.js').Joint, description?: string }} Part
  *  group: a container: it has a place and holds parts, and never has features of its own.
  *  color: '#rrggbb', the colour of the whole part (of a group: of what is in it that has none of its
- *  own). paint: faces that have a colour of their own. */
+ *  own). paint: faces that have a colour of their own. joint: how it moves where it stands
+ *  (doc/joints.js). description: what it is, what it is for and why it is made so, for whoever
+ *  reads the model next (a person or an agent), as a comment is in code. */
 /** A face with a colour of its own: the face by the labels it carried when it was painted, on the body it was on.
  *  @typedef {{ body: string, labels: string[], color: string }} Paint */
 
@@ -20,7 +23,15 @@ export const COLOR = /^#[0-9a-f]{6}$/i;
 export const partById = (doc, id) => doc.parts.find((p) => p.id === id);
 export const featuresOf = (doc, id) => doc.features.filter((f) => f.part === id);
 export const childrenOf = (doc, id) => doc.parts.filter((p) => (p.parent ?? null) === id);
-export const localOf = (part) => Mat.fromPlacement(part.pos, part.rot);
+/** How a joint moves its part from where it stands at 0, in the part's own frame. */
+export function jointMatrix(j) {
+  if (!j?.value) return Mat.IDENTITY;
+  return j.type === 'slider' ? Mat.shift(j.axis.map((v) => v * j.value)) : Mat.turn(j.axis, j.value, j.at);
+}
+/** Where a part stands in its parent: its placement, and its joint as far as it has moved. */
+export const localOf = (part) => (part.joint?.value ? Mat.mul(Mat.fromPlacement(part.pos, part.rot), jointMatrix(part.joint)) : Mat.fromPlacement(part.pos, part.rot));
+/** The position and rotation that stand a part at `local` in its parent, its joint where it is. */
+export const placementAt = (part, local) => Mat.toPlacement(part.joint?.value ? Mat.mul(local, Mat.invert(jointMatrix(part.joint))) : local);
 
 /** The ids of a part's parent, grandparent, ... (stops at a loop, which validation refuses). */
 export function ancestorsOf(doc, id) {
@@ -170,7 +181,7 @@ export function setParent(doc, id, parent, keepWorld = true) {
   if (keepWorld) {
     const world = worldOf(doc),
       local = parent ? Mat.mul(Mat.invert(world.get(parent)), world.get(id)) : world.get(id);
-    placement = Mat.toPlacement(local);
+    placement = placementAt(part, local);
   }
   return updatePart(doc, id, { parent, ...placement });
 }
@@ -180,7 +191,7 @@ export function setWorld(doc, id, m) {
   const part = partById(doc, id),
     world = worldOf(doc),
     local = part.parent ? Mat.mul(Mat.invert(world.get(part.parent)), m) : m;
-  return updatePart(doc, id, Mat.toPlacement(local));
+  return updatePart(doc, id, placementAt(part, local));
 }
 
 /** Parts that a combine feature (not suppressed, not keeping its tools) uses up: Map tool -> the part using it. */
@@ -377,7 +388,15 @@ export function copyPart(doc, id, { linked = false } = {}) {
   const source = partById(doc, id);
   if (!source) throw Error(`There is no part "${id}".`);
   if (linked || source.link) {
-    const made = makePart(doc, { name: copyName(doc, source.name), parent: source.parent ?? null, pos: [...source.pos], rot: [...source.rot], link: source.link ?? source.id });
+    const made = makePart(doc, {
+      name: copyName(doc, source.name),
+      parent: source.parent ?? null,
+      pos: [...source.pos],
+      rot: [...source.rot],
+      link: source.link ?? source.id,
+      ...(source.joint ? { joint: structuredClone(source.joint) } : {}),
+      ...(source.description ? { description: source.description } : {}),
+    });
     return { doc: addPart(made.doc, made.part), id: made.part.id };
   }
   const ids = [id, ...descendantsOf(doc, id)],
@@ -443,8 +462,18 @@ export function unlinkPart(doc, id) {
   if (!partById(doc, link.link)) throw Error('The part this copy is linked to no longer exists.');
   const copied = copyPart(doc, link.link);
   let next = updatePart(copied.doc, copied.id, (p) => {
-    const { hidden, ...rest } = p;
-    return { ...rest, name: link.name, parent: link.parent ?? null, pos: [...link.pos], rot: [...link.rot], ...(link.hidden ? { hidden: true } : {}) };
+    const { hidden, joint, description, ...rest } = p;
+    // the copy's own joint and description, not the original's
+    return {
+      ...rest,
+      name: link.name,
+      parent: link.parent ?? null,
+      pos: [...link.pos],
+      rot: [...link.rot],
+      ...(link.hidden ? { hidden: true } : {}),
+      ...(link.joint ? { joint: structuredClone(link.joint) } : {}),
+      ...(link.description ? { description: link.description } : {}),
+    };
   });
   // What stood under the link now stands under the copy; other links to the link's source are untouched.
   next = { ...next, parts: next.parts.filter((p) => p.id !== id).map((p) => (p.parent === id ? { ...p, parent: copied.id } : p)) };

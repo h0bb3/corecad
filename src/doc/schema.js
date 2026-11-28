@@ -1,5 +1,6 @@
 import { DocError } from '../core/errors.js';
-import { validateFeature } from './features.js';
+import { validateFeature, descriptionProblem } from './features.js';
+import { validateJoint } from './joints.js';
 import { PART_ID, COLOR } from './parts.js';
 import { validateDrawings } from '../drawing/model.js';
 import { validateSource } from './library.js';
@@ -49,6 +50,7 @@ export function validateDocument(doc) {
     !doc.meta.name.trim()
   )
     return ['The project needs an id and name.'];
+  if (descriptionProblem(doc.meta.description)) return ['The project: ' + descriptionProblem(doc.meta.description)];
   if (!doc.bodies || typeof doc.bodies !== 'object' || Array.isArray(doc.bodies))
     return ['Invalid body settings.'];
   if (!Array.isArray(doc.parts) || !Number.isSafeInteger(doc.pseq) || doc.pseq < 0)
@@ -81,6 +83,8 @@ export function validateDocument(doc) {
     )
       errors.push(`${name}: a painted face needs its body, its labels and a colour written #rrggbb.`);
     errors.push(...validateSource(p, name));
+    errors.push(...validateJoint(p, name));
+    if (descriptionProblem(p.description)) errors.push(`${name}: ${descriptionProblem(p.description)}`);
   }
   for (const p of parts.values()) {
     const name = p.name || p.id;

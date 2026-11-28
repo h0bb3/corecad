@@ -117,7 +117,7 @@ export function ringTangent(view, vp, ring, anchor, t) {
  *  `sweep`: { axis, from, to } in radians: the part of a ring a drag has gone through. */
 export function drawRings(ctx, rings, hot = -1, sweep = null) {
   for (const r of rings) {
-    ctx.strokeStyle = AXIS_COLORS[r.axis];
+    ctx.strokeStyle = r.color ?? AXIS_COLORS[r.axis];
     ctx.globalAlpha = r.axis === hot ? 1 : 0.7;
     ctx.lineWidth = r.axis === hot ? 3.5 : 1.8;
     ctx.beginPath();
@@ -139,7 +139,7 @@ export function drawRings(ctx, rings, hot = -1, sweep = null) {
         b = r.points[Math.min(n, i + 1)];
       return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
     };
-    ctx.strokeStyle = AXIS_COLORS[r.axis];
+    ctx.strokeStyle = r.color ?? AXIS_COLORS[r.axis];
     ctx.lineWidth = 1.2;
     ctx.setLineDash([4, 3]);
     for (const t of [sweep.from, sweep.to]) {
@@ -153,15 +153,16 @@ export function drawRings(ctx, rings, hot = -1, sweep = null) {
   }
 }
 
+/** An arrow or a ring may have a `color` and an arrow a `label` of its own (a joint's handle). */
 export function drawArrows(ctx, arrows, hot = -1) {
-  for (const { axis, a, b } of arrows) {
+  for (const { axis, a, b, color: own, label } of arrows) {
     const ux = b[0] - a[0],
       uy = b[1] - a[1],
       l = Math.hypot(ux, uy);
     if (l < 15) continue;
     const nx = ux / l,
       ny = uy / l,
-      color = AXIS_COLORS[axis];
+      color = own ?? AXIS_COLORS[axis];
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = axis === hot ? 4 : 2.5;
@@ -176,7 +177,7 @@ export function drawArrows(ctx, arrows, hot = -1) {
     ctx.closePath();
     ctx.fill();
     ctx.font = 'bold 11px system-ui';
-    ctx.fillText(NAMES[axis], b[0] + nx * 7 - 3, b[1] + ny * 7 + 4);
+    ctx.fillText(label ?? NAMES[axis], b[0] + nx * 7 - 3, b[1] + ny * 7 + 4);
   }
   if (arrows.length) {
     const a = arrows[0].a;

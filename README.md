@@ -223,6 +223,7 @@ python tools/e2e_api.py
 python tools/e2e_export.py
 python tools/e2e_bridge.py   # the MCP bridge; this one needs Node
 python tools/e2e_share.py    # shared folders, with a store on this computer; Node too
+python tools/e2e_joints.py   # joints and descriptions, by command and by hand
 ```
 
 These need Python 3 and Chrome; `tools/browser.py` uses only Python's standard

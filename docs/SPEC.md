@@ -57,7 +57,7 @@ history of 0.1; everything else in this document holds per part.
 
 The file is format 2: `{format:'corecad', version:2, meta, seq, pseq, parts,
 features, bodies}`. A part is `{id:'oN', name, parent, pos, rot, hidden?,
-link?, group?}`. Every feature has `part`: a part's history is the features with its
+link?, group?, joint?, description?}`. Every feature has `part`: a part's history is the features with its
 id, in document order, built from nothing. Feature ids stay unique in the
 whole project, so face labels are too. A format 1 file is read as one part
 (`doc/schema.js`, `upgrade`); files are always written in format 2.
@@ -68,6 +68,18 @@ part of the geometry: bodies are built and referenced in their part's own
 frame, and the view, the picking, the sketch plane and the export apply the
 placement (`core/mat.js`, `doc/parts.js`). Moving a part rebuilds nothing.
 A sketch on an origin plane lies on that plane of its part.
+
+A joint moves a part from its placement: `{type:'revolute'|'slider', at, axis,
+value, min?, max?}`, with `at` and `axis` (of length 1) in the part's own
+frame, `value` in degrees about the axis (right-handed) or millimetres along
+it. The part stands at `parent · placement · motion(value)`
+(`doc/parts.js`, `localOf`); `pos` and `rot` are where it stands at 0, and the
+axis is fixed in both frames. `min` and `max` bound the value
+(`doc/joints.js`).
+
+`meta.description`, a part's `description` and a feature's `description` are
+plain text (at most 4000 characters): what it is, what it is for and why. A
+feature's is not part of its geometry key: describing it rebuilds nothing.
 
 `revolve` turns closed areas of a sketch about a line of the same sketch:
 `{sketch, profiles, axis, angle, rise, left_handed, flip, operation, targets}`. `axis` is the id
@@ -259,8 +271,8 @@ of the model is a millimetre of the room until it is sized by hand.
 
 Deferred: the brief's “should” tools (2D corner operations, trim, offset, mirror,
 named expressions, projected geometry, a section tool), plus imports,
-sweep, loft, shell, patterns, and joints or mates between parts (parts are
-placed by position and rotation). Revolve and measuring were deferred at first
+sweep, loft, shell, patterns, and mates between parts (parts are placed by
+position and rotation; joints move them about or along an axis, each alone). Revolve and measuring were deferred at first
 and are done since. Arithmetic in number fields
 is evaluated once, not retained as a parametric expression. Desktop mouse/keyboard
 is the primary target. Any remaining limitations belong in `docs/STATUS.md`.

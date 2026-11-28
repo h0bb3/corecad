@@ -7,7 +7,7 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
 
 - [docs/STATUS.md](docs/STATUS.md): where it stands, what is decided, what
   is open for the owner, what is next, and the log of all work.
-- [docs/COMMANDS.md](docs/COMMANDS.md): the 56 commands (64 with shared
+- [docs/COMMANDS.md](docs/COMMANDS.md): the 60 commands (68 with shared
   folders), and the rule of one way to do each thing.
 - [docs/KERNEL_NOTES.md](docs/KERNEL_NOTES.md) before touching the kernel:
   OpenCascade gets several things wrong without saying so (threads, see
@@ -28,10 +28,10 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
 ## Routine
 
 - After any change to a page file: `python tools/stamp.py`.
-- Tests: `python tools/run_tests.py` (178 tests in 21 pages), then
+- Tests: `python tools/run_tests.py` (185 tests in 22 pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`,
   `e2e_api.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
-  `e2e_bridge.py`, `e2e_view.py` and `e2e_share.py`. Set `PYTHONIOENCODING=utf-8`.
+  `e2e_bridge.py`, `e2e_view.py` and `e2e_share.py`; `e2e_joints.py`. Set `PYTHONIOENCODING=utf-8`.
 - After pushing, GitHub Pages publishes in about a minute: poll
   `src/version.js`, then `python tools/e2e_api.py "https://h0bb3.github.io/corecad/?test=1"`
   and `python tools/e2e_bridge.py --live`.
@@ -43,6 +43,12 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
   break backslashes.
 
 ## Open threads
+
+- **Joints and descriptions** (2026-11-28, STATUS.md "Joints and
+  descriptions"): done and tested. Not done: mates that pull parts together,
+  joints that move together (gears, crank and rod), a ball joint, a button
+  that springs back, an animation through a joint's range, joints in the
+  headset.
 
 - **Shared folders** (2026-11-28, STATUS.md "Shared folders and linked
   imports"): built and tested here, waiting for the owner to merge and deploy

@@ -26,6 +26,6 @@ export function geometryKey(f) {
     const { id, type, suppressed, plane, points, entities } = f;
     return canonicalJson({ id, type, suppressed, plane, points, entities });
   }
-  const { name, ui, ...geometry } = f;
+  const { name, ui, description, ...geometry } = f;
   return canonicalJson(geometry);
 }

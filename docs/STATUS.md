@@ -21,6 +21,13 @@ What it does:
 - **Parts**: each with its own history and its own place; groups; copies and
   linked copies; combine (join, cut, intersect) of parts where they stand;
   arrows and rings to move and turn them.
+- **Mechanisms**: a part can have a joint, turning about an axis (a door, a
+  lid, a wheel) or sliding along one (a button, a piston, a drawer) where it
+  stands under its parent, the axis taken from a hole, a pin, an edge or a
+  face, with limits; moved by command or dragged in the view.
+- **Descriptions**: the project, every part and group and every feature says
+  what it is, what it is for and why it is made so, as comments do in code;
+  agents are told to read them first and to write them.
 - **Sizes on the model**: where the mouse rests, between two clicked things,
   and the Dimensions view, where a number is clicked and typed over.
 - **Looking inside**: Section cuts the model open along a plane, with the
@@ -44,9 +51,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 56 commands behind `window.corecad.run` (64 where the page has a store)
+- **For an agent**: 60 commands behind `window.corecad.run` (68 where the page has a store)
   ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 57 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 61 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -60,7 +67,7 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 165 tests in 20 pages (2026-11-28); the kernel pages run
+- `python tools/run_tests.py`: 185 tests in 22 pages (2026-11-28); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -1197,6 +1204,64 @@ the folders page to the CoreCAD tab that opened it (the page posts it to
 h0bb3.github.io; when the window went through the Google sign-in it may not
 know its opener any more, and then the ticket is pasted); two people saving
 the same file in the same second; a project near 16 MB.
+
+## Joints and descriptions (2026-11-28)
+
+The owner asked for simple mechanics in a model (a door that opens, a button
+that is pressed, a piston that moves in and out), and for text in the model
+that tells an agent what it is, what it is for and why it is made so,
+throughout its hierarchy and its history, as comments do in code.
+
+- **A joint** is a part's own: the one way it moves where it stands, relative
+  to what it stands under. `revolute` turns it about an axis, `slider` slides
+  it along one (`src/doc/joints.js`). It is applied where every placement is
+  made (`localOf` in `doc/parts.js`), so the view, picking, measuring,
+  combines, export and drawings all see the part where its joint has it, and
+  what stands under it goes with it. `pos` and `rot` stay where it stands at
+  0; the axis is kept in the part's own frame, so it goes with the part when
+  it is placed. A part that turns and slides is a part that turns in a group
+  that slides: one joint for each part keeps one way to say each motion.
+- **The axis is taken from the model**, as faces and edges are chosen for
+  everything else: a round face or a circular edge gives its axis, a straight
+  edge its line, a flat face its normal through its middle; or the part's own
+  x, y or z (`axisOf` in `api/measure3d.js`). Of the part itself, unless it
+  says whose: the frame a door hangs on.
+- Commands: `add_joint` (type, axis, flip, min, max), `edit_joint` (value,
+  min, max), `delete_joint` (the part stays where it stands). A value outside
+  the limits is refused with them; limits must take in 0 when a joint is made.
+- **In a linked import** a part can be moved on its joint (the door of a
+  library cabinet opened): `libraryRefusal` compares parts without their
+  joint's value, and `updateImport` keeps the values, inside the new limits.
+- **By hand**: the selected part's joint shows its axis as a chain line and a
+  handle (a ring about it, an arrow along it) that is dragged, and a slider in
+  the part's actions; each move is one undo step. The list shows ⟳ 90° or
+  ⇕ -3 mm. Making a joint by hand has no dialog: an agent makes them.
+- **Descriptions**: `meta.description`, and `description` on parts and
+  features, plain text up to 4000 characters. Given where names are given
+  (`edit_document`, new, for the project's name and description; `edit_part`;
+  `edit_feature`, which commits a name or a description without trying the
+  feature first, so a broken feature can be described). Not part of a
+  feature's geometry key: nothing is rebuilt for them. `get_state` and
+  `get_selection` give them; the instructions an MCP client reads tell it to
+  read them before changing a model, to write one for each thing it makes,
+  and to keep them true. In the page: over the actions of the selected part or
+  feature, in the tips of the list, and the **Describe** dialog (it replaced
+  Rename; the project's name opens it too).
+- 60 commands (68 with shared folders). The public relay is 0.2.0 and takes
+  64: enough while shared folders are off, and the pull request in vibedit
+  that brings the store brings 0.3.0, which takes 128.
+- Tests: `test/joints.test.html` (7), `tools/e2e_joints.py` (a cabinet door
+  turned on the line of its edge to 90°, its box checked; a button pressed
+  3 mm along the normal of its top face; a pin that slides out of the hole it
+  cuts, the plate's volume following; taken off and undone; descriptions of
+  the project, a part and a feature; by hand: the slider, the ring dragged
+  40° to exactly 85°, the button's arrow stopped at its limit, the Describe
+  dialog; saved and opened again).
+
+Not done: constraints that pull parts together (a face onto a face), joints
+that move together (gears, a crank and its rod), a ball joint, a button that
+springs back when let go, an animation of a joint through its range, moving
+a joint in the headset.
 
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 

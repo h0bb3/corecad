@@ -1,0 +1,230 @@
+"""Joints and descriptions, the whole way: by command against the real kernel, and by hand in the page.
+
+Run with: python tools/e2e_joints.py [address]. A cabinet whose door turns on the line of its edge,
+a button that is pressed into it, a pin that slides out of the hole it cuts (a combine that follows
+it), and what each is and why, as get_state gives it. Then the same door by hand: its slider in the
+part's actions, its ring dragged in the view, and the Describe dialog. Pictures go to .scratch/.
+"""
+import json
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from browser import Browser, ROOT  # noqa: E402
+
+
+def run(p, url='index.html?test=1'):
+    p.goto(url)
+    p.wait('window.corecadReady && window.corecad && !corecad.busy', timeout=120)
+    shots = ROOT / '.scratch'
+    shots.mkdir(exist_ok=True)
+
+    def call(command, /, **args):
+        r = p.js(f'corecad.run({json.dumps(command)}, {json.dumps(args)})')
+        if not r['ok']:
+            raise AssertionError(f'{command}{args}: {r["error"]}')
+        return r['result']
+
+    def fails(command, pattern, /, **args):
+        r = p.js(f'corecad.run({json.dumps(command)}, {json.dumps(args)})')
+        assert not r['ok'], f'{command}{args} should have failed, gave {str(r)[:200]}'
+        assert pattern.lower() in r['error'].lower(), f'{command}: expected "{pattern}" in "{r["error"]}"'
+        return r['error']
+
+    def near(a, b, tol=0.02, what=''):
+        if isinstance(a, list):
+            assert len(a) == len(b), f'{what}: {a} is not {b}'
+            for x, y in zip(a, b):
+                near(x, y, tol, what)
+            return
+        assert abs(a - b) <= tol, f'{what}: {a} is not {b}'
+
+    def step(text):
+        print('PASS ' + text)
+
+    def part(name):
+        pid = call('add_part')['part']['id']
+        call('edit_part', part=pid, name=name)
+        return pid
+
+    def block(name, size, position=None):
+        pid = part(name)
+        s = call('add_sketch', plane='XY', part=pid)
+        call('add_to_sketch', sketch=s['id'], shapes=[{'type': 'rectangle', 'center': [0, 0], 'width': size[0], 'height': size[1]}])
+        call('extrude', sketch=s['id'], distance=size[2])
+        if position:
+            call('move_part', part=pid, position=position)
+        return pid
+
+    def row(pid):
+        return next(x for x in call('get_state')['parts'] if x['id'] == pid)
+
+    def volume(pid):
+        return sum(b['volume'] for b in call('get_state')['bodies'] if b['part'] == pid)
+
+    # ---- a cabinet, and a door hung on the line of its left front edge
+    frame = block('Frame', [60, 40, 80])
+    door = block('Door', [60, 4, 80], position=[0, -22, 0])
+    call('move_part', part=door, parent=frame)                       # it moves on what it hangs on
+    edges = call('list_edges', part=door, edges={'parallel': 'z'})[0]['edges']
+    hinge = min(edges, key=lambda e: e['middle'][0] + e['middle'][1])  # left and front
+    made = call('add_joint', part=door, type='revolute', axis={'edge': hinge['edge']}, min=0, max=110)
+    j = made['part']['joint']
+    assert made['axis_from'] == 'the line of a straight edge', made['axis_from']
+    if j['along'][2] > 0:                                             # a positive turn is to open it outwards: about -z
+        call('delete_joint', part=door)
+        j = call('add_joint', part=door, type='revolute', axis={'edge': hinge['edge']}, min=0, max=110, flip=True)['part']['joint']
+    near(j['through'][:2], [-30, -24], what='the hinge line')
+    near(j['along'], [0, 0, -1], what='positive opens it outwards')
+    assert (j['type'], j['value'], j['unit'], j['min'], j['max']) == ('revolute', 0, '°', 0, 110), j
+    shut = row(door)['box']
+    near(shut, [[-30, -24, 0], [30, -20, 80]], what='shut')
+    out = call('edit_joint', part=door, value=90)['part']
+    near(out['box'], [[-30, -84, 0], [-26, -24, 80]], what='open at 90°: swung out round its hinge')
+    assert out['position'] == [0, -22, 0] and out['joint']['value'] == 90, 'its position is where it stands shut'
+    fails('edit_joint', 'from 0° to 110°: 120° is outside', part=door, value=120)
+    fails('add_joint', 'has a joint already', part=door, type='slider', axis='z')
+    fails('add_joint', 'limits must take it in', part=frame, type='slider', axis='z', min=5)
+    fails('add_joint', '"revolute"', part=frame, type='hinge', axis='z')
+    fails('edit_joint', 'has no joint', part=frame, value=1)
+    fails('edit_joint', 'give a value inside the new limits', part=door, max=45)
+    assert row(door)['joint']['max'] == 110, 'a refused change changes nothing'
+    call('move_part', part=frame, position=[100, 0, 0])
+    near(row(door)['box'], [[70, -84, 0], [74, -24, 80]], what='the frame moved: the door with it, still open')
+    call('move_part', part=frame, position=[0, 0, 0])
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % door)
+    call('set_view', view='home')
+    p.screenshot(shots / 'joints_door.png')
+    step('a door turns on the line of its edge: 0 where it was made, 90° swung out, refused past its limits; it goes with its frame')
+
+    # ---- a button pressed into the top of the frame, along the normal of its own top face
+    button = block('Button', [10, 10, 5], position=[0, 0, 80])
+    call('move_part', part=button, parent=frame)
+    b = call('add_joint', part=button, type='slider', axis='top', min=-3, max=0)
+    assert b['axis_from'].startswith('the normal of a flat face'), b['axis_from']
+    near(b['part']['joint']['along'], [0, 0, 1], what='the top face looks up')
+    pressed = call('edit_joint', part=button, value=-3)['part']
+    near(pressed['box'], [[-5, -5, 77], [5, 5, 82]], what='pressed 3 mm in')
+    assert pressed['joint']['moves'].startswith('slides along'), pressed['joint']
+    step('a button slides along the normal of its top face, pressed 3 mm in')
+
+    # ---- a pin that slides out of the hole it cuts: the combine follows it
+    plate = block('Plate', [40, 40, 20], position=[200, 0, 0])
+    pin = part('Pin')
+    s = call('add_sketch', plane='XY', part=pin)
+    call('add_to_sketch', sketch=s['id'], shapes=[{'type': 'circle', 'center': [0, 0], 'diameter': 10}])
+    call('extrude', sketch=s['id'], distance=30)
+    call('move_part', part=pin, position=[200, 0, -5])
+    call('combine', part=plate, **{'with': [pin]}, operation='cut', keep=True)
+    near(volume(plate), 32000 - math.pi * 25 * 20, 0.5, 'the pin cuts through the plate')
+    call('add_joint', part=pin, type='slider', axis='z', min=0, max=40)
+    call('edit_joint', part=pin, value=10)
+    near(volume(plate), 32000 - math.pi * 25 * 15, 0.5, '10 up: it cuts the top 15 mm only')
+    call('edit_joint', part=pin, value=40)
+    near(volume(plate), 32000, 0.5, 'out of the plate: no hole')
+    step('a combine follows a part that slides: the hole a pin cuts is as deep as the pin still reaches')
+
+    # ---- taken off: it stays where it stands; undo puts it back
+    gone = call('delete_joint', part=door)['part']
+    assert 'joint' not in gone, gone
+    near(gone['box'], [[-30, -84, 0], [-26, -24, 80]], what='taken off: it stays open')
+    near(gone['rotation'], [0, 0, -90], what='its rotation is the turn it had')
+    call('undo')
+    assert row(door)['joint']['value'] == 90
+    step('a joint taken off leaves the part where it stands; undo gives it back')
+
+    # ---- descriptions: what the project, a part and a step are, and why
+    said = call('edit_document', description='A small cabinet with a door and a button, to try joints.')
+    assert said == {'project': call('get_state')['project'], 'description': 'A small cabinet with a door and a button, to try joints.'}, said
+    call('edit_part', part=frame, description='The body of the cabinet: everything hangs on it.')
+    door_extrude = row(door)['features'][-1]
+    out = call('edit_feature', id=door_extrude, description='4 mm: as thick as the hinge pins are long.')
+    assert out['description'] == '4 mm: as thick as the hinge pins are long.' and out['status'] == 'ok', out
+    st = call('get_state')
+    assert st['description'] == 'A small cabinet with a door and a button, to try joints.'
+    assert next(x for x in st['parts'] if x['id'] == frame)['description'] == 'The body of the cabinet: everything hangs on it.'
+    assert next(f for f in st['features'] if f['id'] == door_extrude)['description'].startswith('4 mm')
+    fails('edit_part', 'at most 4000 characters', part=frame, description='x' * 4001)
+    call('edit_feature', id=door_extrude, description='')
+    assert 'description' not in next(f for f in call('get_state')['features'] if f['id'] == door_extrude)
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % frame)
+    assert call('get_selection')['part']['description'] == 'The body of the cabinet: everything hangs on it.'
+    assert 'everything hangs on it' in p.js('document.querySelector("#browser-actions .described").textContent')
+    step('descriptions of the project, a part and a feature: given, read in get_state and get_selection, shown, taken away')
+
+    # ---- by hand: the door's slider, its ring in the view, the Describe dialog
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % door)
+    p.wait('!!document.getElementById("joint-range")')
+    p.js('''(() => { const r = document.getElementById("joint-range"); r.value = 45;
+              r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true })); })()''')
+    p.wait('corecad.doc.parts.find(x => x.id === "%s").joint.value === 45' % door)
+    undone = call('undo')
+    assert undone['undone'] == 'Turn Door to 45°', undone['undone']
+    call('redo')
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % door)
+    call('set_view', view='top')
+    h = p.js('corecad.jointHandle')
+    assert h and h['part'] == door and h['kind'] == 'ring' and h['value'] == 45, h
+    p.move(h['x'], h['y'])
+    p.drag(h['x'], h['y'], *h['ahead'], steps=20)                   # 40° round the ring, the way a positive turn goes
+    p.wait('!corecad.busy')
+    after = p.js('corecad.doc.parts.find(x => x.id === "%s").joint.value' % door)
+    assert after == 85, f'45° and 40° more by the ring: {after}'
+    assert call('undo')['undone'] == 'Turn Door to 85°', 'a drag is one undo step'
+    assert p.js('corecad.doc.parts.find(x => x.id === "%s").joint.value' % door) == 45
+    call('redo')
+    c, s_ = math.cos(math.radians(85)), math.sin(math.radians(85))   # the door's corners round the hinge at (-30, -24)
+    near(row(door)['box'], [[-30, -24 - 60 * s_, 0], [-30 + 60 * c + 4 * s_, -24 + 4 * c, 80]], 0.01, 'open at 85°')
+    p.screenshot(shots / 'joints_drag.png')
+    # the button's arrow, dragged back out by 2 mm: it slides along its axis, and stops at its limit
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % button)
+    call('set_view', view='front')
+    h = p.js('corecad.jointHandle')
+    assert h and h['kind'] == 'arrow' and h['value'] == -3, h
+    p.move(h['x'], h['y'])
+    p.drag(h['x'], h['y'], h['x'] + (h['ahead'][0] - h['x']) * 0.2, h['y'] + (h['ahead'][1] - h['y']) * 0.2, steps=10)
+    p.wait('!corecad.busy')
+    up = p.js('corecad.doc.parts.find(x => x.id === "%s").joint.value' % button)
+    assert abs(up - -1) <= 0.15, f'up 2 mm: {up}'
+    p.move(h['x'], h['y'] - 30)
+    h = p.js('corecad.jointHandle')
+    p.drag(h['x'], h['y'], *h['ahead'], steps=10)
+    p.wait('!corecad.busy')
+    assert p.js('corecad.doc.parts.find(x => x.id === "%s").joint.value' % button) == 0, 'and no further out than its limit'
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % door)
+    p.click('[data-action="rename-part"]')
+    p.wait('!!document.getElementById("description-value")')
+    p.js('document.getElementById("description-value").value = "The front door. It opens outwards, up to 110°."')
+    p.click('[data-modal="save"]')
+    p.wait('corecad.doc.parts.find(x => x.id === "%s").description === "The front door. It opens outwards, up to 110°."' % door)
+    assert row(door)['name'] == 'Door'
+    assert 'opens outwards' in p.js('document.querySelector("#browser-actions .described").textContent')
+    p.screenshot(shots / 'joints_described.png')
+    step(f'by hand: the slider in the actions, the ring dragged in the view (to {after}°), each one undo step; the Describe dialog')
+
+    # ---- saved and opened again, joints and descriptions are there
+    doc = call('get_document')
+    call('new_document')
+    call('load_document', document=doc)
+    st = call('get_state')
+    assert st['description'].startswith('A small cabinet') and next(x for x in st['parts'] if x['id'] == door)['joint']['value'] == after
+    step('a project keeps its joints, where they stand, and its descriptions')
+
+    errors = p.errors()
+    assert not errors, errors
+    print('ALL JOINT CHECKS PASSED')
+
+
+if __name__ == '__main__':
+    with Browser(size=(1400, 900)) as b:
+        try:
+            run(b.page, sys.argv[1] if len(sys.argv) > 1 else 'index.html?test=1')
+        except Exception as e:
+            b.page.screenshot(ROOT / '.scratch' / 'e2e_joints_failure.png')
+            import traceback
+            where = traceback.extract_tb(e.__traceback__)[-1]
+            print('FAILED:', e or f'line {where.lineno}: {where.line}')
+            for line in b.page.errors():
+                print('  ', line)
+            sys.exit(1)
