@@ -398,7 +398,7 @@ function threadForDrawing(f, state, ctx, sk, regions, axis, targets, body) {
     minor = Math.min(Math.abs(lo), Math.abs(hi)),
     major = Math.max(Math.abs(lo), Math.abs(hi)),
     internal = f.operation === 'cut',
-    thread = { p0: toWorld(sk.frame, at(u0)), p1: toWorld(sk.frame, at(u1)), minor, major, internal };
+    thread = { p0: toWorld(sk.frame, at(u0)), p1: toWorld(sk.frame, at(u1)), minor, major, internal, feature: f.id, pitch: f.rise, left: !!f.left_handed };
   if (internal || f.operation === 'intersect') return { state, result: { thread } };
   // the band the thread fills, turned once about the axis
   const line = (p, q) => ({ kind: 'line', a: p, b: q, entity: 'band' }),

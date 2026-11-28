@@ -7,7 +7,7 @@
 // What is drawn:
 //   { t: 'path', pts: [x0, y0, x1, y1, ...], w: width, dash?: [on, off, ...], fill?: true, closed?: true }
 //   { t: 'text', x, y, text, size, anchor: 'start' | 'middle' | 'end', angle: degrees }
-import { SHEETS, viewAxes, viewName, planeOf, sourceOf, scaleText } from './model.js';
+import { SHEETS, SCALES, viewAxes, viewName, planeOf, sourceOf, scaleText, sheetOfView, sheetsOf } from './model.js';
 import { textWidth } from './font.js';
 import { between } from '../api/measure3d.js';
 import { placedTopo } from '../api/select.js';
@@ -41,7 +41,13 @@ const E = 1e-6;
  * @returns {{ kind: 'linear', a: number[], b: number[], dir: 'horizontal' | 'vertical' | 'aligned', value: number, prefix: string }
  *         | { kind: 'leader', c: number[], r: number, value: number, prefix: string }}
  */
-export function measureOf(dim, picks, ax, look) {
+export function measureOf(dim, picks, ax, look, threads = []) {
+  if (picks.some((p) => p.kind === 'thread')) {
+    if (picks.length !== 1) throw Error('The size of a thread is of the thread alone: give it without "to".');
+    const t = threads.find((x) => x.feature === picks[0].feature);
+    if (!t) throw Error('That thread is no longer in the model, or it is not on this part.');
+    return threadSize(t, ax, look, dim.along);
+  }
   if (picks.length === 2) {
     const m = between(picks[0], picks[1]);
     if (m.angle !== undefined) return angleOf(picks, ax, look);
@@ -66,6 +72,51 @@ export function measureOf(dim, picks, ax, look) {
   if (f.sphere) return { kind: 'leader', c: f.sphere.c, r: f.sphere.r, value: 2 * f.sphere.r, prefix: 'SØ' };
   if (f.plane) throw Error('A flat face has a size each way: give "to" as well (the face across from it), or measure one of its edges.');
   throw Error('That face is neither flat nor round: give two things to measure between.');
+}
+/** The size of a thread: across its major diameter from the side, or with a leader seen along its axis. */
+function threadSize(t, ax, look, along) {
+  const a = sub(t.p1, t.p0),
+    L = len(a);
+  if (!(L > E)) throw Error('That thread has no length.');
+  const u = mul(a, 1 / L),
+    facing = Math.abs(dot(u, ax.n)),
+    thread = { pitch: t.pitch, left: !!t.left };
+  if (facing > 1 - E) {
+    if (along) throw Error(`In the ${look} view that thread is seen along its axis: its size is drawn as it is, without "along".`);
+    return { kind: 'leader', c: t.p0, r: t.major, value: 2 * t.major, prefix: '', thread };
+  }
+  if (facing < E) {
+    const e = unit(cross(u, ax.n)),
+      m = mul(add(t.p0, t.p1), 0.5);
+    return { ...linear(sub(m, mul(e, t.major)), add(m, mul(e, t.major)), 2 * t.major, '', along, ax, look), thread };
+  }
+  throw Error(`In the ${look} view that thread is seen at a slant: its size is drawn in a view that looks along its axis, or from its side.`);
+}
+/**
+ * A thread as ISO 965 names it: M, its nominal (major) diameter, × its pitch; then its tolerance class (6g, 6H)
+ * and LH for a left-hand thread, each after a hyphen.
+ */
+export const threadText = (diameter, { pitch, left }, tolerance) => `M${fmt(diameter)}×${fmt(pitch)}${tolerance ? '-' + tolerance : ''}${left ? '-LH' : ''}`;
+
+/**
+ * The largest scale of ISO 5455 at which the three views of a part that a drawing mostly has (the front, the
+ * top below it, the left to its right) fit the frame of a paper with room round them for their dimensions,
+ * the top view clear of the title block.
+ * @param {number[]} extent  how far the part reaches along x, y and z
+ * @param {string} sheet  the paper (SHEETS)
+ */
+export function fittingScale([W, D, H], sheet) {
+  if (!(W > E || D > E || H > E)) return 1;
+  const [w, h] = SHEETS[sheet],
+    fw = w - MARGIN.left - MARGIN.right,
+    fh = h - MARGIN.top - MARGIN.bottom,
+    room = 20;
+  for (const s of SCALES) {
+    const across = s * (W + D) + 3 * room,
+      up = s * (H + D) + 3 * room;
+    if (across <= fw && up <= fh && (s * W + 2 * room <= fw - TITLE_BLOCK.width || up <= fh - TITLE_BLOCK.height)) return s;
+  }
+  return SCALES.at(-1);
 }
 function round(c, n, r, full, ax, look, along) {
   const facing = Math.abs(dot(n, ax.n));
@@ -121,17 +172,25 @@ export function boundsOf(lines) {
  * @param {Map<string, object[] | null>} o.picks  of each dimension, by its id: what it measures, or null when that is lost
  * @returns {{ size: number[], items: object[], views: { id: string, look: string, box: number[] | null }[], dims: object[] }}
  */
-export function composeSheet({ drawing, names, lines, bodies, picks }) {
+export function composeSheet({ drawing, names, lines, bodies, picks, page = 1 }) {
   const size = SHEETS[drawing.sheet],
     s = drawing.scale,
+    pages = sheetsOf(drawing),
     items = [],
     path = (pts, w, more = {}) => items.push({ t: 'path', pts, w, ...more }),
     text = (x, y, t, size = TEXT, anchor = 'middle', angle = 0) => items.push({ t: 'text', x, y, text: t, size, anchor, angle });
-  frame(size, drawing, names, path, text);
+  const block = frame(size, drawing, names, path, text, page, pages);
   const views = [],
     dims = [],
-    symbols = [];
+    symbols = [],
+    datums = [],
+    frames = [],
+    threads = [],
+    later = [], // each view drawn, for its datums and tolerances
+    feet = [], // where its sizes and symbols are, that those must not cover
+    sheetOfId = (id) => sheetOfView(drawing.views.find((x) => x.id === id) ?? {});
   for (const v of drawing.views) {
+    if (sheetOfView(v) !== page) continue;
     const own = lines.get(v.id),
       detail = v.look === 'detail' ? v.detail : null,
       sv = detail ? detail.scale : s, // a detail has a scale of its own
@@ -168,26 +227,41 @@ export function composeSheet({ drawing, names, lines, bodies, picks }) {
       if (detail) segs = segs.flatMap((g) => clipped(g, v.at, R));
       for (const g of segs) path(g, WIDTH.smooth);
     }
-    if (v.look === 'section') text((box[0] + box[2]) / 2, box[1] - 9, `SECTION ${v.section.letter}-${v.section.letter}`, 5);
+    // a section or a detail made from a view on another sheet says where that view is
+    const from = (v.section ?? v.detail)?.of,
+      away = from && sheetOfId(from) !== page ? sheetOfId(from) : null;
+    if (v.look === 'section') text((box[0] + box[2]) / 2, box[1] - 9, `SECTION ${v.section.letter}-${v.section.letter}${away ? `, CUT ON SHEET ${away}` : ''}`, 5);
     if (detail) {
       path(circlePts(v.at, R), WIDTH.thin, { closed: true });
-      text(v.at[0], box[1] - 9, `DETAIL ${detail.letter} (${scaleText(sv)})`, 5);
+      text(v.at[0], box[1] - 9, `DETAIL ${detail.letter} (${scaleText(sv)})${away ? `, FROM SHEET ${away}` : ''}`, 5);
     } else {
       centreLines(bodies, ax, S, sv, path, source.look === 'section' ? planeOf(drawing, source) : null);
-      for (const t of own.threads ?? []) threadLines(t, ax, S, sv, path);
+      for (const t of own.threads ?? []) {
+        const at = threadLines(t, ax, S, sv, path);
+        if (at && t.feature) threads.push({ view: v.id, feature: t.feature, ...at });
+      }
     }
     // where the sections cut from this view lie: a chain line with thick ends, arrows the way they look, and the letter
-    for (const x of drawing.views.filter((x) => x.look === 'section' && x.section.of === v.id)) cuttingLine(planeOf(drawing, x), x.section, ax, c, v, sv, box, path, text);
+    for (const x of drawing.views.filter((x) => x.look === 'section' && x.section.of === v.id))
+      cuttingLine(planeOf(drawing, x), x.section, ax, c, v, sv, box, path, text, sheetOfView(x) !== page ? sheetOfView(x) : null);
     // what the details of this view enlarge: a thin circle with the letter
     for (const x of drawing.views.filter((x) => x.look === 'detail' && x.detail.of === v.id)) {
       const C = S2(x.detail.centre),
-        r = x.detail.radius * sv;
+        r = x.detail.radius * sv,
+        L = [C[0] + (r + 2) * Math.SQRT1_2 + 1.5, C[1] + (r + 2) * Math.SQRT1_2];
       path(circlePts(C, r), WIDTH.thin, { closed: true });
-      text(C[0] + (r + 2) * Math.SQRT1_2 + 1.5, C[1] + (r + 2) * Math.SQRT1_2, x.detail.letter, 5);
+      text(L[0], L[1], x.detail.letter, 5);
+      if (sheetOfView(x) !== page) text(L[0], L[1] - 4, `SHEET ${sheetOfView(x)}`, 2.5);
     }
     // the dimensions of this view, each further out than the one before it on its side
     const levels = { top: 0, bottom: 0, left: 0, right: 0, aligned: 0, angle: 0 },
-      mid = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+      mid = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2],
+      cuts = drawing.views.filter((x) => x.look === 'section' && x.section.of === v.id).map((x) => x.section.cut);
+    // the sizes on a side that a cutting line runs out to start a step further out, past its letter
+    if (cuts.includes('vertical')) levels.top = levels.bottom = 1;
+    if (cuts.includes('horizontal')) levels.left = levels.right = 1;
+    const
+      drawn = new Map(); // where each dimension of this view is drawn, for the datums and tolerances on it
     for (const m of drawing.dims.filter((m) => m.view === v.id)) {
       const ps = picks.get(m.id);
       if (!ps) {
@@ -196,18 +270,20 @@ export function composeSheet({ drawing, names, lines, bodies, picks }) {
       }
       let g;
       try {
-        g = measureOf(m, ps, ax, viewName(v));
+        g = measureOf(m, ps, ax, viewName(v), own.threads ?? []);
       } catch (e) {
         dims.push({ id: m.id, view: v.id, problem: String(e.message) });
         continue;
       }
-      const label = withTolerance(g.kind === 'angle' ? fmt(g.value) + '°' : g.prefix + fmt(g.value), m.tolerance),
+      const label = g.thread ? threadText(g.value, g.thread, m.tolerance) : withTolerance(g.kind === 'angle' ? fmt(g.value) + '°' : g.prefix + fmt(g.value), m.tolerance),
         at =
           g.kind === 'leader'
             ? leader(S(g.c), g.r * sv, mid, label, path, text)
             : g.kind === 'angle'
             ? angleDim(S2(g.vertex), g.u1, g.u2, g.reach * sv, levels.angle++, label, path, text)
             : linearDim(S(g.a), S(g.b), g.dir, box, mid, levels, label, path, text);
+      drawn.set(m.id, { kind: g.kind, at, width: textWidth(label, TEXT) });
+      feet.push(...(at.foot ?? [textBox(at, textWidth(label, TEXT), at.angle)]));
       dims.push({ id: m.id, view: v.id, value: +g.value.toFixed(4), text: label, at: at.map((x) => +x.toFixed(3)), angle: at.angle, width: +textWidth(label, TEXT).toFixed(3) });
     }
     // surface symbols on the faces of this view
@@ -225,10 +301,263 @@ export function composeSheet({ drawing, names, lines, bodies, picks }) {
         B = S(seg.b),
         n2 = [dot(seg.n, ax.x), dot(seg.n, ax.y)],
         at = surfaceSymbol([(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], n2, sym.value, sym.process, path, text);
+      feet.push(...at.foot);
       symbols.push({ id: sym.id, view: v.id, text: sym.value, at: at.map((x) => +x.toFixed(3)) });
     }
+    // datums and geometric tolerances are placed when every view of the sheet is drawn, clear of what is there
+    later.push({ v, ax, S, box, levels, mid, drawn });
   }
-  return { size, items, views, dims, symbols };
+  // what is on the paper that a datum or a tolerance frame must not cover
+  const hit = (a, b) => a[0] < b[2] - 1e-6 && b[0] < a[2] - 1e-6 && a[1] < b[3] - 1e-6 && b[1] < a[3] - 1e-6,
+    taken = [block, ...feet];
+  // datums (ISO 5459) and geometric tolerances (ISO 1101): on a face, out along its normal past the dimensions on
+  // that side; on a dimension, in line with an end of its dimension line, or after the number of a leader; each
+  // further out, a step at a time, until it is clear of the sizes, the symbols, the other views and what is placed
+  for (const { v, ax, S, box, levels, mid, drawn } of later) {
+    const others = views.filter((o) => o.id !== v.id && o.box).map((o) => o.box),
+      onFace = new Map(),
+      marks = [...(drawing.datums ?? []).filter((x) => x.view === v.id).map((x) => ({ x, datum: true })), ...(drawing.frames ?? []).filter((x) => x.view === v.id).map((x) => ({ x, datum: false }))];
+    for (const { x, datum } of marks) {
+      const list = datum ? datums : frames,
+        row = datum ? { id: x.id, view: v.id, letter: x.letter } : { id: x.id, view: v.id, characteristic: x.characteristic, value: x.value, datums: x.datums };
+      try {
+        let plan;
+        if (x.on.dim) {
+          const dm = drawn.get(x.on.dim);
+          if (!dm) throw Error(`The dimension it is on (${x.on.dim}) is not drawn.`);
+          if (dm.kind === 'angle') throw Error('An angle is not a size of a feature: put it on a face, or on the size of a hole, a pin or between two faces.');
+          plan = (k) => (datum ? datumOnDim(dm, x.letter, k) : frameOnDim(dm, x, k));
+        } else {
+          const ps = picks.get(x.id);
+          if (!ps) throw Error('The face it was on is no longer in the model.');
+          const seg = faceLine(ps[0], ax, viewName(v)),
+            A = S(seg.a),
+            B = S(seg.b),
+            key = JSON.stringify(x.on),
+            j = onFace.get(key) ?? 0;
+          onFace.set(key, j + 1);
+          const M = [A[0] + (B[0] - A[0]) * FEET[j % FEET.length], A[1] + (B[1] - A[1]) * FEET[j % FEET.length]];
+          let n = seg.n ? [dot(seg.n, ax.x), dot(seg.n, ax.y)] : [A[1] - B[1], B[0] - A[0]];
+          const l = Math.hypot(n[0], n[1]) || 1;
+          n = [n[0] / l, n[1] / l];
+          if (!seg.n && n[0] * (M[0] - mid[0]) + n[1] * (M[1] - mid[1]) < 0) n = [-n[0], -n[1]];
+          const side = n[1] > 0.7 ? 'top' : n[1] < -0.7 ? 'bottom' : n[0] > 0.7 ? 'right' : n[0] < -0.7 ? 'left' : null,
+            beyond = side ? FIRST + STEP * levels[side] + 2 : 10,
+            target = { top: box[3] + beyond, bottom: box[1] - beyond, right: box[2] + beyond, left: box[0] - beyond }[side],
+            out = Math.max(6, side ? (side === 'top' || side === 'bottom' ? (target - M[1]) / n[1] : (target - M[0]) / n[0]) : beyond);
+          plan = (k) => (datum ? datumMark(M, n, out, x.letter, k) : frameOnFace(M, n, out, x, k));
+        }
+        const blockers = [...taken, ...others];
+        let best = null;
+        for (let k = 0; k <= 24; k++) {
+          const p = plan(k),
+            n = (p.cover ?? [p.box]).filter((c) => blockers.some((t) => hit(t, c))).length;
+          if (!best || n < best.n) best = { p, n };
+          if (!n) break;
+        }
+        const got = best.p;
+        got.draw(path, text);
+        taken.push(got.box);
+        list.push({ ...row, box: got.box.map((q) => +q.toFixed(3)) });
+      } catch (e) {
+        list.push({ ...row, problem: String(e.message) });
+      }
+    }
+  }
+  // what each view reaches over: past the frame, onto the title block, onto another view
+  const inner = [MARGIN.left, MARGIN.bottom, size[0] - MARGIN.right, size[1] - MARGIN.top];
+  for (const sv of views) {
+    if (!sv.box) continue;
+    const c = [];
+    if (sv.box[0] < inner[0] - 1e-6 || sv.box[1] < inner[1] - 1e-6 || sv.box[2] > inner[2] + 1e-6 || sv.box[3] > inner[3] + 1e-6) c.push('frame');
+    if (hit(sv.box, block)) c.push('title block');
+    for (const o of views) if (o !== sv && o.box && hit(sv.box, o.box)) c.push(o.id);
+    if (c.length) sv.crosses = c;
+  }
+  // a frame or a datum that refers to a datum the drawing does not have
+  const letters = new Set((drawing.datums ?? []).map((a) => a.letter));
+  for (const g of frames) {
+    const missing = (g.datums ?? []).filter((l) => !letters.has(l));
+    if (!g.problem && missing.length) g.problem = `There is no datum ${missing.join(', ')} on this drawing: add_datum names one.`;
+  }
+  return { size, page, pages, items, views, dims, symbols, datums, frames, threads, block };
+}
+/** Where along a face line its datums and tolerance frames stand, one after another. */
+const FEET = [0.3, 0.7, 0.15, 0.85, 0.5];
+const FRAME_H = 7,
+  MARK_W = 0.35;
+/**
+ * A tolerance frame (ISO 1101): the symbol of its characteristic, its value, its datums, in cells 7 high.
+ * `A` is the middle of the side it hangs from: 'left' (it grows to the right), 'right', 'bottom' (it stands on A), 'top'.
+ */
+function frameCells(A, side, g) {
+  const cell = (t) => Math.max(FRAME_H, textWidth(t, TEXT) + 3),
+    widths = [FRAME_H, cell(g.value), ...g.datums.map(cell)],
+    W = widths.reduce((a, b) => a + b, 0),
+    x0 = side === 'left' ? A[0] : side === 'right' ? A[0] - W : A[0] - W / 2,
+    y0 = side === 'bottom' ? A[1] : side === 'top' ? A[1] - FRAME_H : A[1] - FRAME_H / 2;
+  return { widths, box: [x0, y0, x0 + W, y0 + FRAME_H] };
+}
+function toleranceFrame(A, side, g, path, text) {
+  const {
+    widths,
+    box: [x0, y0, x1],
+  } = frameCells(A, side, g);
+  path([x0, y0, x1, y0, x1, y0 + FRAME_H, x0, y0 + FRAME_H], MARK_W, { closed: true });
+  let x = x0;
+  widths.forEach((w, i) => {
+    if (i) path([x, y0, x, y0 + FRAME_H], MARK_W);
+    if (i === 1) text(x + w / 2, y0 + 2.25, g.value, TEXT);
+    if (i > 1) text(x + w / 2, y0 + 2.25, g.datums[i - 2], TEXT);
+    x += w;
+  });
+  characteristicSymbol(g.characteristic, [x0 + FRAME_H / 2, y0 + FRAME_H / 2], path);
+}
+// Datums and frames are placed as plans: where one would stand `k` steps further out than its first place (its
+// box), and what draws it there; composeSheet takes the first that is clear.
+/** A frame on a face: a leader from it with an arrow on the face, out along the face's normal, then the frame. */
+function frameOnFace(M, n, out, g, k) {
+  const Q = [M[0] + n[0] * (out + 8 * k), M[1] + n[1] * (out + 8 * k)];
+  if (Math.abs(n[0]) > 0.7) {
+    const side = n[0] > 0 ? 'left' : 'right';
+    return {
+      box: frameCells(Q, side, g).box,
+      draw: (path, text) => {
+        arrow(M, [-n[0], -n[1]], path);
+        path([...M, ...Q], WIDTH.thin);
+        toleranceFrame(Q, side, g, path, text);
+      },
+    };
+  }
+  const way = n[0] < -0.3 ? -1 : 1,
+    R = [Q[0] + way * 3, Q[1]],
+    side = way > 0 ? 'left' : 'right';
+  return {
+    box: frameCells(R, side, g).box,
+    draw: (path, text) => {
+      arrow(M, [-n[0], -n[1]], path);
+      path([...M, ...Q, ...R], WIDTH.thin);
+      toleranceFrame(R, side, g, path, text);
+    },
+  };
+}
+/** A frame on a dimension (on what it sizes): in line with the end of its dimension line, or after a leader's number (then under it). */
+function frameOnDim(dm, g, k) {
+  const a = dm.at;
+  if (dm.kind === 'leader') {
+    const A = [a.end[0] + a.sx, a.knee[1] - FRAME_H * k],
+      side = a.sx > 0 ? 'left' : 'right';
+    return { box: frameCells(A, side, g).box, draw: (path, text) => toleranceFrame(A, side, g, path, text) };
+  }
+  // first the other end from a datum on the same dimension (the far end, unless the number stands past the
+  // start), then the other; each a step further out
+  const first = (a.datumEnd ?? (a.beyond === 'P' ? 'Q' : 'P')) === 'P' ? 'Q' : 'P',
+    which = k % 2 ? (first === 'Q' ? 'P' : 'Q') : first,
+    atQ = which === 'Q',
+    end = atQ ? a.Q : a.P,
+    d = atQ ? a.u : [-a.u[0], -a.u[1]],
+    past = (a.beyond === which ? ARROW + 6 + dm.width : 0) + 2 + 8 * Math.floor(k / 2),
+    X = [end[0] + d[0] * past, end[1] + d[1] * past],
+    side = Math.abs(d[0]) >= Math.abs(d[1]) ? (d[0] > 0 ? 'left' : 'right') : d[1] > 0 ? 'bottom' : 'top',
+    box = frameCells(X, side, g).box;
+  return {
+    box,
+    cover: [box, segBox(end, X, 0.2)],
+    draw: (path, text) => {
+      path([...end, ...X], WIDTH.thin);
+      toleranceFrame(X, side, g, path, text);
+    },
+  };
+}
+/**
+ * A datum (ISO 5459): a filled triangle with its base on the feature, and a line from it to a square with the
+ * letter. `F` is where the triangle stands, `n` the way out from it, `out` how far the square is.
+ */
+function datumMark(F, n, out, letter, k, then = null) {
+  const t = [-n[1], n[0]],
+    tip = [F[0] + n[0] * 3, F[1] + n[1] * 3],
+    B = [F[0] + n[0] * (out + 8 * k), F[1] + n[1] * (out + 8 * k)],
+    m = FRAME_H / 2 / Math.max(Math.abs(n[0]), Math.abs(n[1])),
+    C = [B[0] + n[0] * m, B[1] + n[1] * m],
+    h = FRAME_H / 2,
+    box = [C[0] - h, C[1] - h, C[0] + h, C[1] + h];
+  return {
+    box,
+    cover: [box, segBox(tip, B, 0.2)],
+    draw: (path, text) => {
+      then?.();
+      path([F[0] + t[0] * 1.75, F[1] + t[1] * 1.75, F[0] - t[0] * 1.75, F[1] - t[1] * 1.75, ...tip], WIDTH.thin, { fill: true, closed: true });
+      path([...tip, ...B], WIDTH.thin);
+      path([C[0] - h, C[1] - h, C[0] + h, C[1] - h, C[0] + h, C[1] + h, C[0] - h, C[1] + h], MARK_W, { closed: true });
+      text(C[0], C[1] - 1.25, letter, TEXT);
+    },
+  };
+}
+/** A datum on a dimension (on the axis or the middle plane of what it sizes): in line with the start of its line (the end, when the number stands past the start), or under a leader's number. */
+function datumOnDim(dm, letter, k) {
+  const a = dm.at;
+  if (dm.kind === 'leader') return datumMark([a.knee[0] + a.sx * (1 + dm.width / 2), a.knee[1]], [0, -1], 5, letter, k);
+  // the start of the line (the end, when the number stands past the start), then the other end; a frame on the same dimension takes the other
+  const first = a.beyond === 'P' ? 'Q' : 'P',
+    which = k % 2 ? (first === 'Q' ? 'P' : 'Q') : first,
+    atQ = which === 'Q';
+  return datumMark(atQ ? a.Q : a.P, atQ ? a.u : [-a.u[0], -a.u[1]], 6, letter, Math.floor(k / 2), () => (a.datumEnd = which));
+}
+/** The symbol of a geometric characteristic (ISO 1101), drawn in a cell round c. */
+function characteristicSymbol(kind, [x, y], path) {
+  const line = (...pts) => path(pts, MARK_W),
+    ring = (r, cx = x, cy = y) => path(circlePts([cx, cy], r, 40), MARK_W, { closed: true }),
+    slant = (cx, cy, h) => line(cx - h * 0.5, cy - h * 0.866, cx + h * 0.5, cy + h * 0.866);
+  switch (kind) {
+    case 'straightness':
+      return line(x - 2.6, y, x + 2.6, y);
+    case 'flatness':
+      return path([x - 2.8, y - 1.3, x + 1.6, y - 1.3, x + 2.8, y + 1.3, x - 1.6, y + 1.3], MARK_W, { closed: true });
+    case 'circularity':
+      return ring(2.3);
+    case 'cylindricity': {
+      ring(1.7);
+      for (const o of [-1.7, 1.7]) line(x + o * 0.866 - 1.4, y - o * 0.5 - 2.4, x + o * 0.866 + 1.4, y - o * 0.5 + 2.4);
+      return;
+    }
+    case 'line_profile':
+    case 'surface_profile': {
+      const pts = [];
+      for (let i = 0; i <= 24; i++) pts.push(x + 2.5 * Math.cos((Math.PI * i) / 24), y - 1.2 + 2.5 * Math.sin((Math.PI * i) / 24));
+      path(pts, MARK_W, kind === 'surface_profile' ? { closed: true } : {});
+      return;
+    }
+    case 'parallelism':
+      slant(x - 1, y, 2.8);
+      return slant(x + 1, y, 2.8);
+    case 'perpendicularity':
+      line(x - 2.6, y - 2.2, x + 2.6, y - 2.2);
+      return line(x, y - 2.2, x, y + 2.6);
+    case 'angularity':
+      return line(x + 2.6, y - 2.2, x - 2.6, y - 2.2, x + 2.2, y + 2.2);
+    case 'position':
+      ring(1.7);
+      line(x - 2.8, y, x + 2.8, y);
+      return line(x, y - 2.8, x, y + 2.8);
+    case 'concentricity':
+      ring(1.1);
+      return ring(2.4);
+    case 'symmetry':
+      line(x - 1.6, y + 1.6, x + 1.6, y + 1.6);
+      line(x - 2.8, y, x + 2.8, y);
+      return line(x - 1.6, y - 1.6, x + 1.6, y - 1.6);
+    case 'circular_runout':
+      line(x - 1.6, y - 2.6, x + 0.4, y + 0.87);
+      return arrow([x + 1.4, y + 2.6], [0.5, 0.866], path, 2, 1.2);
+    case 'total_runout': {
+      line(x - 2.6, y - 2.4, x - 0.2, y - 2.4);
+      for (const o of [-2.6, -0.2]) {
+        line(x + o, y - 2.4, x + o + 1.8, y + 0.72);
+        arrow([x + o + 2.8, y + 2.45], [0.5, 0.866], path, 2, 1.2);
+      }
+      return;
+    }
+  }
 }
 
 /**
@@ -239,7 +568,7 @@ export function composeSheet({ drawing, names, lines, bodies, picks }) {
 function threadLines(t, ax, S, s, path) {
   const a = sub(t.p1, t.p0),
     L = len(a);
-  if (!(L > E)) return;
+  if (!(L > E)) return null;
   const u = mul(a, 1 / L),
     r = t.internal ? t.major : t.minor,
     facing = Math.abs(dot(u, ax.n));
@@ -251,10 +580,15 @@ function threadLines(t, ax, S, s, path) {
       pts.push(C[0] + r * s * Math.cos(q), C[1] + r * s * Math.sin(q));
     }
     path(pts, WIDTH.thin);
-  } else if (facing < E) {
-    const e = mul(unit(cross(u, ax.n)), r);
-    for (const side of [e, mul(e, -1)]) path([...S(add(t.p0, side)), ...S(add(t.p1, side))], WIDTH.thin);
+    // what a click finds: the circles at the crests and the roots
+    return { circles: [t.minor, t.major].map((x) => ({ c: C, r: x * s })) };
   }
+  if (facing < E) {
+    const e = unit(cross(u, ax.n));
+    for (const side of [mul(e, r), mul(e, -r)]) path([...S(add(t.p0, side)), ...S(add(t.p1, side))], WIDTH.thin);
+    return { lines: [t.minor, t.major, -t.minor, -t.major].map((x) => [S(add(t.p0, mul(e, x))), S(add(t.p1, mul(e, x)))]) };
+  }
+  return null;
 }
 /** The pieces of a polyline [x0, y0, ...] that lie inside a circle. */
 export function clipped(pl, c, r) {
@@ -305,6 +639,15 @@ function faceLine(pick, ax, look) {
     throw Error(`That edge is not a straight line lying flat in the ${look} view.`);
   }
   const f = topo.faces[pick.index];
+  if (f.cyl && Math.abs(dot(unit(f.cyl.dir), ax.n)) < E) {
+    // a round face seen from its side: its outline above the axis (or right of it, when the axis stands upright)
+    const dir = unit(f.cyl.dir),
+      along = facePoints(pick.body, pick.index).map((p) => dot(p, dir));
+    let e = unit(cross(dir, ax.n));
+    if (dot(e, ax.y) < -E || (Math.abs(dot(e, ax.y)) <= E && dot(e, ax.x) < 0)) e = mul(e, -1);
+    const on = (t) => add(add(f.cyl.p, mul(dir, t - dot(f.cyl.p, dir))), mul(e, f.cyl.r));
+    return { a: on(Math.min(...along)), b: on(Math.max(...along)), n: e };
+  }
   if (!f.plane || Math.abs(dot(f.plane.n, ax.n)) > E) throw Error(`That face is not seen from its side in the ${look} view, as a line: choose a flat face that is.`);
   const e = unit(cross(ax.n, f.plane.n)),
     pts = facePoints(pick.body, pick.index);
@@ -392,9 +735,11 @@ function surfaceSymbol(M, n2, value, process, path, text) {
   path([L[0], L[1], T[0], T[1], Rr[0], Rr[1], Rr[0] + w + 2, Rr[1]], WIDTH.thin);
   if (process === 'removal') path([L[0], L[1], T[0] + h / Math.sqrt(3), T[1] + h], WIDTH.thin);
   if (process === 'no_removal') path(circlePts([T[0] + 0.2, T[1] + h * 0.62], h * 0.36, 24), WIDTH.thin, { closed: true });
-  const at = [Rr[0] + 1 + w / 2, Rr[1] - 3.2];
+  const at = [Rr[0] + 1 + w / 2, Rr[1] - 3.2],
+    foot = [[L[0] - 0.5, T[1] - 0.5, Rr[0] + w + 2.5, Rr[1] + 0.5]];
   if (value) text(Rr[0] + 1, Rr[1] - 3.2, value, 3, 'start');
-  return Object.assign(at, { angle: 0 });
+  if (n[1] <= 0.7) foot.push(segBox(M, [M[0] + n[0] * 9, M[1] + n[1] * 9]));
+  return Object.assign(at, { angle: 0, foot });
 }
 
 /**
@@ -421,7 +766,7 @@ export function hatched(loops, gap) {
   return out;
 }
 /** On a view, where a section of it is cut: a thin chain line across, thick at its ends, arrows the way the section looks, its letter. */
-function cuttingLine(plane, section, ax, c, v, s, box, path, text) {
+function cuttingLine(plane, section, ax, c, v, s, box, path, text, elsewhere = null) {
   // where the plane crosses this view: a line across it (a horizontal cut) or up it
   const point = [0, 0, 0];
   point[plane.axis] = section.through;
@@ -442,17 +787,19 @@ function cuttingLine(plane, section, ax, c, v, s, box, path, text) {
     const tip = [end[0] + look[0] * 8, end[1] + look[1] * 8];
     path([...end, ...tip], WIDTH.thin);
     arrow(tip, look, path);
-    text(tip[0] + e[0] * out * 3 + look[0] * 2, tip[1] + e[1] * out * 3 + look[1] * 2 - 2, section.letter, 5);
+    const L = [tip[0] + e[0] * out * 3 + look[0] * 2, tip[1] + e[1] * out * 3 + look[1] * 2 - 2];
+    text(L[0], L[1], section.letter, 5);
+    if (elsewhere) text(L[0], L[1] - 4, `SHEET ${elsewhere}`, 2.5);
   }
 }
 /** A number with its tolerance: a fit (H7) right after it, a deviation (±0.1, +0.2/-0) after a space. */
 export const withTolerance = (label, tolerance) => (!tolerance ? label : /^[A-Za-z]/.test(tolerance) ? label + tolerance : `${label} ${tolerance}`);
 
 /** A filled arrow head with its tip at p, pointing along d. */
-function arrow(p, d, path) {
+function arrow(p, d, path, long = ARROW, wide = ARROW_W) {
   const n = [-d[1], d[0]],
-    back = [p[0] - d[0] * ARROW, p[1] - d[1] * ARROW];
-  path([p[0], p[1], back[0] + (n[0] * ARROW_W) / 2, back[1] + (n[1] * ARROW_W) / 2, back[0] - (n[0] * ARROW_W) / 2, back[1] - (n[1] * ARROW_W) / 2], WIDTH.thin, { fill: true, closed: true });
+    back = [p[0] - d[0] * long, p[1] - d[1] * long];
+  path([p[0], p[1], back[0] + (n[0] * wide) / 2, back[1] + (n[1] * wide) / 2, back[0] - (n[0] * wide) / 2, back[1] - (n[1] * wide) / 2], WIDTH.thin, { fill: true, closed: true });
 }
 const u2 = (a, b) => {
   const d = [b[0] - a[0], b[1] - a[1]],
@@ -516,15 +863,17 @@ function linearDim(A, B, dir, box, mid, levels, label, path, text) {
   if (angle <= -90.001) angle += 180;
   const up = [-Math.sin((angle * Math.PI) / 180), Math.cos((angle * Math.PI) / 180)],
     w = textWidth(label, TEXT);
-  let at = [(P[0] + Q[0]) / 2 + up[0] * 1, (P[1] + Q[1]) / 2 + up[1] * 1];
+  let at = [(P[0] + Q[0]) / 2 + up[0] * 1, (P[1] + Q[1]) / 2 + up[1] * 1],
+    beyond = null;
   if (w > length - 2) {
     // it does not fit between the arrows: beside the end of the line
     const far = (Q[0] - P[0]) * Math.cos((angle * Math.PI) / 180) + (Q[1] - P[1]) * Math.sin((angle * Math.PI) / 180) >= 0 ? Q : P,
       r = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)];
     at = [far[0] + r[0] * (ARROW + 4 + w / 2) + up[0], far[1] + r[1] * (ARROW + 4 + w / 2) + up[1]];
+    beyond = far === Q ? 'Q' : 'P';
   }
   text(at[0], at[1], label, TEXT, 'middle', angle);
-  return Object.assign(at, { angle });
+  return Object.assign(at, { angle, P, Q, u, beyond, foot: [segBox(P, Q), segBox(A, P), segBox(B, Q), textBox(at, w, angle)] });
 }
 /** A diameter or radius seen round: a leader from the circle out to the number. */
 function leader(C, r, mid, label, path, text) {
@@ -539,7 +888,23 @@ function leader(C, r, mid, label, path, text) {
   path([tip[0], tip[1], knee[0], knee[1], end[0], end[1]], WIDTH.thin);
   arrow(tip, [-u[0], -u[1]], path);
   text(knee[0] + sx * (1 + w / 2), knee[1] + 1, label, TEXT, 'middle', 0);
-  return Object.assign([knee[0] + sx * (1 + w / 2), knee[1] + 1], { angle: 0 });
+  const at = [knee[0] + sx * (1 + w / 2), knee[1] + 1];
+  return Object.assign(at, { angle: 0, knee, end, sx, foot: [segBox(tip, knee), segBox(knee, end), textBox(at, w, 0)] });
+}
+/** What a line covers on the paper, a little round it. */
+const segBox = (p, q, pad = 0.4) => [Math.min(p[0], q[0]) - pad, Math.min(p[1], q[1]) - pad, Math.max(p[0], q[0]) + pad, Math.max(p[1], q[1]) + pad];
+/** What a text covers: `at` the middle of its foot, `w` wide, turned by `angle` degrees. */
+function textBox(at, w, angle = 0) {
+  const a = (angle * Math.PI) / 180,
+    c = Math.cos(a),
+    s = Math.sin(a),
+    pts = [
+      [-w / 2, -0.6],
+      [w / 2, -0.6],
+      [w / 2, TEXT * 0.9],
+      [-w / 2, TEXT * 0.9],
+    ].map(([u, v]) => [at[0] + u * c - v * s, at[1] + u * s + v * c]);
+  return [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 }
 
 /** Chain lines through the middle of what is round: a cross on a circle seen round, the axis of a hole or a pin seen from its side. */
@@ -582,7 +947,7 @@ function centreLines(bodies, ax, S, s, path, cut = null) {
 
 /** The frame round the paper, the title block in its lower right corner (the fields of ISO 7200), and the
  *  notes above it. */
-function frame([w, h], drawing, names, path, text) {
+function frame([w, h], drawing, names, path, text, page = 1, pages = 1) {
   const x0 = MARGIN.left,
     y0 = MARGIN.bottom,
     x1 = w - MARGIN.right,
@@ -609,7 +974,7 @@ function frame([w, h], drawing, names, path, text) {
   cell(0.3, 0.4, 0, 'UNITS', 'mm');
   cell(0.4, 0.55, 0, 'PROJECTION', '');
   firstAngle(at(0.475), rows[0] + 3, path);
-  cell(0.55, 0.68, 0, 'SHEET', '1/1');
+  cell(0.55, 0.68, 0, 'SHEET', `${page}/${pages}`);
   cell(0.68, 1, 0, 'MADE WITH', 'CoreCAD');
   cell(0, 0.4, 1, 'DRAWING NO.', f.number);
   const revisions = drawing.revisions ?? [];
@@ -624,14 +989,14 @@ function frame([w, h], drawing, names, path, text) {
   cell(0.4, 0.7, 4, 'GENERAL TOLERANCES', f.tolerances);
   cell(0.7, 1, 4, 'SURFACE', f.finish);
   // the notes, above the title block, numbered
-  const notes = (f.notes ?? '')
+  const notes = (page === 1 ? f.notes ?? '' : '')
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
     .flatMap((l, i) => wrapped(`${i + 1}. ${l}`, W - 2, 3));
   // the revision table on the title block: its heads at the bottom, the newest row at the top
   let top = rows.at(-1);
-  if (revisions.length) {
+  if (revisions.length && page === 1) {
     const cols = [0, 0.08, 0.66, 0.84, 1],
       row = (y, values, size) => {
         path([bx, y + 5, x1, y + 5], WIDTH.thin);
@@ -652,7 +1017,10 @@ function frame([w, h], drawing, names, path, text) {
       y += 4.5;
     }
     text(bx + 1, y, 'NOTES', 2.5, 'start');
+    top = y + 3;
   }
+  // what the title block, its revision table and the notes fill
+  return [bx, y0, x1, top];
 }
 /** A text in lines no wider than a width, broken between words. */
 function wrapped(t, width, size) {

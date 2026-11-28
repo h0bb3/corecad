@@ -8,7 +8,8 @@ import {faceRefFrom} from '../src/doc/refs.js';
 import {findRegions,profileRefFrom} from '../src/sketch/profiles.js';
 import {sk,circle} from './fixtures/sketches.js';
 import * as D from '../src/drawing/model.js';
-import {composeSheet,measureOf,boundsOf,withTolerance,hatched,clipped} from '../src/drawing/layout.js';
+import {composeSheet,measureOf,boundsOf,withTolerance,hatched,clipped,fittingScale,threadText} from '../src/drawing/layout.js';
+const FIRST_DIM=10;
 import {clickables,thingAt} from '../src/drawing/pick.js';
 import {createDrawings} from '../src/drawing/make.js';
 import {sheetToPDF} from '../src/drawing/pdf.js';
@@ -198,6 +199,83 @@ test('the sheet as a PDF at its true size, and as SVG',async()=>{
  eq(dom.documentElement.getAttribute('width'),'297mm');ok([...dom.querySelectorAll('text')].some(t=>t.textContent==='Ø8'));
  // and it can be drawn: as a picture
  const img=new Image();img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);await img.decode();ok(img.width>0);
+});
+test('the scale a new drawing starts at: the largest of ISO 5455 at which three views fit',()=>{
+ eq(D.SCALES,[50,20,10,5,2,1,0.5,0.2,0.1,0.05,0.02,0.01]);
+ eq(fittingScale([60,40,10],'A4'),1,'a plate: 1:1, as 2:1 would put the top view on the title block');
+ eq(fittingScale([10,5,5],'A4'),5);eq(fittingScale([500,300,200],'A4'),0.1);eq(fittingScale([500,300,200],'A1'),0.5);eq(fittingScale([0,0,0],'A4'),1);
+});
+test('a drawing of several sheets: views on each, a section on another sheet than its view, a PDF of two pages',async()=>{
+ const {d:d0,p,build}=await plate();let {doc}=D.addDrawing(d0,p,'2026-11-28');let f,t,s;
+ doc=D.editDrawing(doc,'d1',{sheets:2});eq(D.drawingById(doc,'d1').sheets,2);eq(D.editDrawing(doc,'d1',{sheets:1}).drawings[0].sheets,undefined,'one sheet is said by saying nothing');
+ ({doc,view:f}=D.addView(doc,'d1','front',[110,150]));({doc,view:t}=D.addView(doc,'d1','top',[110,100],2));eq([f.sheet,t.sheet],[undefined,2]);
+ ({doc,view:s}=D.addSectionView(doc,'d1',{of:f.id,cut:'horizontal',through:5,at:[200,100],sheet:2}));
+ doc=D.addRevision(doc,'d1',{description:'First issue',date:'2026-11-28'}).doc;eq(validateDocument(doc),[]);
+ eq(validateDocument(D.moveView(doc,t.id,[1,1],3)).length,1,'not on a sheet it does not have');
+ const [one,two]=await drawings.sheets(doc,build,'d1'),texts=x=>x.items.filter(i=>i.t==='text').map(i=>i.text);
+ eq([one.page,one.pages,two.page],[1,2,2]);eq(one.views.map(v=>v.id),[f.id]);eq(two.views.map(v=>v.id),[t.id,s.id]);
+ ok(texts(one).includes('1/2')&&texts(two).includes('2/2'),'which sheet, in the title block');
+ ok(texts(one).includes('SHEET 2'),'the cutting line on the front view says where its section is');ok(texts(two).includes('SECTION A-A, CUT ON SHEET 1'));
+ ok(texts(one).includes('First issue')&&!texts(two).includes('First issue'),'the revision table on the first sheet');
+ eq((await drawings.sheet(doc,build,'d1',2)).page,2);await throws(()=>drawings.sheet(doc,build,'d1',3),/there is no sheet 3/);
+ doc=D.moveView(doc,t.id,[110,80],1);eq(D.drawingById(doc,'d1').views[1].sheet,undefined);
+ const pdf=new TextDecoder('latin1').decode(sheetToPDF([one,two],{date:new Date(Date.UTC(2026,10,28))}));
+ ok(pdf.includes('/Count 2')&&pdf.split('/Type /Page /').length===3,'two pages');
+ const xref=+pdf.match(/startxref\n(\d+)/)[1],offs=[...pdf.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map(m=>+m[1]);eq(offs.length,8);offs.forEach((o,i)=>ok(pdf.slice(o).startsWith(`${i+1} 0 obj\n`),`object ${i+1}`));
+});
+test('what a view reaches over: the frame, the title block, another view',async()=>{
+ const {d:d0,p,build}=await plate();let {doc}=D.addDrawing(d0,p);let a,b,c;
+ ({doc,view:a}=D.addView(doc,'d1','front',[110,150]));({doc,view:b}=D.addView(doc,'d1','top',[30,150]));({doc,view:c}=D.addView(doc,'d1','right',[200,30]));
+ const sheet=await drawings.sheet(doc,build,'d1');
+ eq(sheet.views.map(v=>v.crosses??[]),[[],['frame'],['title block']]);
+ doc=D.moveView(doc,b.id,[120,150]);eq((await drawings.sheet(doc,build,'d1')).views.map(v=>v.crosses??[]).slice(0,2),[[b.id],[a.id]]);
+});
+test('a thread is sized as ISO 965 names it: M30×3.5',async()=>{
+ const t={feature:'f9',p0:[0,0,1],p1:[0,0,28.5],minor:12.3,major:15,internal:false,pitch:3.5,left:false},th={kind:'thread',feature:'f9'};
+ let g=measureOf({along:null},[th],D.axesOf('front'),'front',[t]);eq([g.kind,g.dir,g.value,g.thread.pitch],['linear','horizontal',30,3.5],'from the side: across the major diameter');
+ g=measureOf({along:null},[th],D.axesOf('top'),'top',[t]);eq([g.kind,g.value,g.r],['leader',30,15],'along its axis: a leader to the circle');
+ await throws(()=>measureOf({along:null},[th],D.axesOf('iso'),'iso',[t]),/at a slant/);await throws(()=>measureOf({along:null},[th,th],D.axesOf('front'),'front',[t]),/alone/);
+ await throws(()=>measureOf({along:null},[{kind:'thread',feature:'f1'}],D.axesOf('front'),'front',[t]),/no longer in the model/);
+ eq([threadText(30,{pitch:3.5,left:false}),threadText(8,{pitch:1.25,left:true},'6g'),threadText(10,{pitch:1.5,left:false},'6H')],['M30×3.5','M8×1.25-6g-LH','M10×1.5-6H']);
+ const {d:d0,p}=await plate();let {doc}=D.addDrawing(d0,p);let f;({doc,view:f}=D.addView(doc,'d1','front',[110,150]));
+ doc=D.addDim(doc,'d1',{view:f.id,from:th}).doc;eq(validateDocument(doc),[]);
+ eq(validateDocument({...doc,drawings:doc.drawings.map(x=>({...x,dims:x.dims.map(m=>({...m,to:th}))}))}).length,1,'a thread is not a distance');
+});
+test('datums and geometric tolerances: on faces and on sizes, with their frames',async()=>{
+ const {d:d0,p,build,body}=await plate();let {doc}=D.addDrawing(d0,p);let f,t,w,hole;
+ ({doc,view:f}=D.addView(doc,'d1','front',[110,150]));({doc,view:t}=D.addView(doc,'d1','top',[110,80]));
+ const face=n=>D.pickRefFrom(body,'face',faceBy(body,n));
+ ({doc,dim:w}=D.addDim(doc,'d1',{view:f.id,from:face([-1,0,0]),to:face([1,0,0])}));({doc,dim:hole}=D.addDim(doc,'d1',{view:t.id,from:D.pickRefFrom(body,'edge',rim(body,10))}));
+ let a;({doc,datum:a}=D.addDatum(doc,'d1',{view:f.id,on:face([0,0,-1])}));eq(a.letter,'A');
+ doc=D.addDatum(doc,'d1',{view:f.id,on:{dim:w.id}}).doc;eq(D.drawingById(doc,'d1').datums.map(x=>x.letter),['A','B']);
+ doc=D.addFrame(doc,'d1',{view:f.id,on:face([0,0,1]),characteristic:'flatness',value:'0.05'}).doc;
+ doc=D.addFrame(doc,'d1',{view:f.id,on:face([-1,0,0]),characteristic:'perpendicularity',value:'0.1',datums:['A']}).doc;
+ doc=D.addFrame(doc,'d1',{view:t.id,on:{dim:hole.id},characteristic:'position',value:'Ø0.1',datums:['A','B']}).doc;
+ doc=D.addFrame(doc,'d1',{view:t.id,on:{dim:hole.id},characteristic:'circularity',value:'0.02'}).doc;
+ eq(validateDocument(doc),[]);
+ const bad=(patch)=>validateDocument({...doc,drawings:doc.drawings.map(x=>({...x,frames:x.frames.map((g,i)=>i?g:{...g,...patch})}))});
+ eq(bad({datums:['A']}),['Drawing 1, '+D.drawingById(doc,'d1').frames[0].id+': flatness refers to no datum.']);eq(bad({characteristic:'parallelism'}).length,1,'parallelism needs a datum');
+ eq(validateDocument({...doc,drawings:doc.drawings.map(x=>({...x,datums:x.datums.map(y=>({...y,letter:'A'}))}))}).length,1,'each datum its own letter');
+ const sheet=await drawings.sheet(doc,build,'d1'),texts=sheet.items.filter(i=>i.t==='text').map(i=>i.text),fv=sheet.views[0].box,tv=sheet.views[1].box;
+ eq(sheet.datums.map(x=>x.problem??x.letter),['A','B']);eq(sheet.frames.map(x=>x.problem??x.value),['0.05','0.1','Ø0.1','0.02']);
+ for(const w of ['A','B','0.05','Ø0.1','0.02'])ok(texts.includes(w),`"${w}" is on the sheet`);
+ const [da,db]=sheet.datums.map(x=>x.box),[flat,perp,pos,round]=sheet.frames.map(x=>x.box);
+ ok(da[3]<fv[1],'datum A below the front view, out from its bottom');ok(flat[1]>fv[3]+FIRST_DIM,'the flatness above the view, past the 60 over it');
+ ok(perp[2]<fv[0],'the perpendicularity left of the view, from its left side');ok(db[2]<fv[0]-1,'datum B in line with the start of the 60');
+ const dia=sheet.dims.find(x=>x.text==='Ø8');ok(pos[0]>dia.at[0]+dia.width/2,'the position after the number of the Ø8');near([round[3]],[pos[1]],1e-6,'a second frame on a size stands under the first');
+ const marks=[...sheet.datums,...sheet.frames].map(x=>x.box),over=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
+ marks.forEach((a,i)=>marks.forEach((b,j)=>i<j&&ok(!over(a,b),`no two of them on each other (${i}, ${j})`)));
+ // a frame on the 10 of the front view: in line with an end of its dimension line, clear of datum B at the start of the 60
+ let th;({doc,dim:th}=D.addDim(doc,'d1',{view:f.id,from:face([0,0,1]),to:face([0,0,-1])}));doc=D.addFrame(doc,'d1',{view:f.id,on:{dim:th.id},characteristic:'parallelism',value:'0.05',datums:['A']}).doc;
+ const s2=await drawings.sheet(doc,build,'d1'),all2=[...s2.datums,...s2.frames].map(x=>x.box);eq(s2.frames.length,5);
+ all2.forEach((a,i)=>all2.forEach((b,j)=>i<j&&ok(!over(a,b),`still none on another (${i}, ${j})`)));
+ near([flat[3]-flat[1]],[7],1e-9,'a frame is 7 high');near([perp[2]-perp[0]],[7+Math.max(7,textWidth('0.1',3.5)+3)+7],1e-6,'three cells');
+ // a frame that refers to a datum the drawing does not have; a datum on a size goes with it
+ const g=await drawings.sheet({...doc,drawings:doc.drawings.map(x=>({...x,datums:x.datums.slice(0,1)}))},build,'d1');eq(g.frames.find(x=>x.value==='Ø0.1').problem,'There is no datum B on this drawing: add_datum names one.');
+ const left=D.removeItems(doc,'d1',[w.id]).drawings[0];eq([left.datums.length,left.frames.length],[1,5]);eq(D.removeItems(doc,'d1',[t.id]).drawings[0].frames.length,3,'a view goes with what is on it');
+ eq(D.removeItems(doc,'d1',[th.id]).drawings[0].frames.length,4,'a size goes with the tolerances on it');
+ // a round face seen from its side is a line too: its upper outline
+ doc=D.addSymbol(doc,'d1',{view:f.id,face:D.pickRefFrom(body,'face',holeFace(body)),value:'Ra 0.8'}).doc;eq((await drawings.sheet(doc,build,'d1')).symbols[0].text,'Ra 0.8');
 });
 test('the letters of the typeface',()=>{
  near(textWidth('Ø8',10),(778+556)/100,1e-9);eq(writable('⌀ 8 → x'),'Ø 8 ? x');eq(winAnsi('Ø°×'),[0xd8,0xb0,0xd7]);

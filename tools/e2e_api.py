@@ -22,7 +22,7 @@ COMMANDS = ('get_state get_selection measure get_document load_document new_docu
             'extrude revolve import fillet chamfer edit_feature '
             'add_part add_group combine move_part copy_part set_color edit_part unlink_part delete_part delete_feature '
             'undo redo reload_app cancel_edit export screenshot set_view set_section set_xray '
-            'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view add_drawing_dimension remove_from_drawing get_drawing').split()
+            'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing').split()
 GONE = ['add_box', 'add_cylinder', 'add_sphere', 'hole', 'ungroup', 'list_dimensions']
 
 
@@ -1159,9 +1159,11 @@ def run(p, url='index.html?test=1'):
     # the Sheet dialog: paper, scale, title block
     p.click('[data-action="sheet-setup"]')
     p.wait('!!document.getElementById("sheet-number")')
-    p.js('document.getElementById("sheet-number").value = "H-7"; document.getElementById("sheet-material").value = "Oak"; document.getElementById("sheet-scale").value = "2"; document.getElementById("sheet-notes").value = "Oil the faces\\nNo sharp edges"')
+    p.js('document.getElementById("sheet-number").value = "H-7"; document.getElementById("sheet-material").value = "Oak"; document.getElementById("sheet-notes").value = "Oil the faces\\nNo sharp edges"')
     p.click('[data-modal="apply"]')
-    settle('corecad.doc.drawings[0].scale === 2 && corecad.doc.drawings[0].fields.number === "H-7"')
+    settle('corecad.doc.drawings[0].fields.number === "H-7"')
+    p.js('{ const s = document.getElementById("sheet-scale-bar"); s.value = "2"; s.dispatchEvent(new Event("change", { bubbles: true })); }')
+    settle('corecad.doc.drawings[0].scale === 2')
     g = call('get_drawing')
     assert g['fields']['material'] == 'Oak' and g['fields']['notes'] == 'Oil the faces\nNo sharp edges' and g['scale'] == '2:1', g['fields']
     texts = p.js('[...document.querySelectorAll("#sheet svg text")].map(t => t.textContent)')
@@ -1275,7 +1277,7 @@ def run(p, url='index.html?test=1'):
     t = sketch([{'type': 'polyline', 'points': [[12.3, 1.0], [15, 2.3], [15, 2.7], [12.3, 4.0]], 'closed': True},
                 {'type': 'line', 'from': [0, 0], 'to': [0, 10], 'construction': True}], plane='XZ', part=bolt)
     axis = next(e['id'] for e in t['sketch']['entities'] if e.get('construction'))
-    call('revolve', sketch=t['id'], axis=axis, rise=3.5, angle=360 * 7)                 # z 1 .. 28.5
+    rv = call('revolve', sketch=t['id'], axis=axis, rise=3.5, angle=360 * 7)            # z 1 .. 28.5
     call('add_drawing', part='Bolt')
     started = time.time()
     front = call('add_view', look='front', at=[100, 150])['view']
@@ -1291,18 +1293,182 @@ def run(p, url='index.html?test=1'):
     xs = sorted({round(float(d[1:].split(' ')[0]) - 100, 1) for d in thin if d.split('L')[0][1:].split(' ')[0] == d.split('L')[1].split(' ')[0]})
     assert -12.3 in xs and 12.3 in xs, xs
     assert len(lines) < 60, f'{len(lines)} lines: the helix would be hundreds'
+    # its size, as ISO 965 names it: from the side and along its axis; a class of tolerance after a hyphen
+    m = call('add_drawing_dimension', view=front['id'], **{'from': {'thread': rv['id']}})['dimension']
+    assert m['shows'] == 'M30×3.5' and m['value'] == 30, m
+    assert call('add_drawing_dimension', view=top['id'], **{'from': {'thread': rv['id']}})['dimension']['shows'] == 'M30×3.5'
+    assert call('edit_drawing_dimension', dimension=m['id'], tolerance='6g')['dimension']['shows'] == 'M30×3.5-6g'
+    fails('add_drawing_dimension', 'is not a thread', view=front['id'], **{'from': {'thread': 'f1'}})
+    fails('add_drawing_dimension', 'of the thread alone', view=front['id'], **{'from': {'thread': rv['id']}, 'to': 'top'})
+    # by hand: Size, a click on the crest of the thread in the front view (x = 100 + 15), Enter
+    p.click('[data-action="sheet-size"]')
+    p.click(*paper(115, 150))
+    p.wait('!!document.querySelector("#sheet-marks .mark")')
+    p.key('Enter')
+    p.wait('!corecad.busy && corecad.doc.drawings[0].dims.length === 3', timeout=30)
+    assert call('get_drawing')['dimensions'][2]['shows'] == 'M30×3.5'
+    p.key('Escape')
+    p.wait('[...document.querySelectorAll("#sheet svg text")].filter(t => t.textContent.startsWith("M30×3.5")).length === 3', timeout=30)
     p.screenshot(ROOT / '.scratch' / 'e2e_api_thread_drawing.png')
     call('load_document', document=was)
-    step(f'a thread on a drawing: the crests as its outline, thin lines at the root, three quarters of a circle from its end ({took:.1f} s for two views)')
+    step(f'a thread on a drawing: the crests as its outline, thin lines at the root, three quarters of a circle from its end ({took:.1f} s for two views); sized M30×3.5 by command and by hand')
+
+    # ---- a drawing starts at a scale its views fit; the bar resizes them; a view shows its outline before it is placed
+    was = call('get_document')
+    call('new_document', name='Beam')
+    block('Beam', [300, 100, 50])                                                       # x -150..150, y -50..50, z 0..50
+    d = call('add_drawing')
+    assert d['scale'] == '1:2' and d['sheets'] == 1, (d['scale'], d['sheets'])
+    p.wait('!!document.getElementById("sheet-scale-bar")', timeout=30)
+    choose = '{ const s = document.getElementById("%s"); s.value = "%s"; s.dispatchEvent(new Event("change", { bubbles: true })); }'
+    p.js(choose % ('sheet-view', 'front'))
+    p.move(*paper(110, 150))
+    p.wait('!!document.querySelector("#sheet-ghost rect")')
+    ghost = '(() => { const r = document.querySelector("#sheet-ghost rect"); return r ? [+r.getAttribute("width"), +r.getAttribute("height"), r.classList.contains("bad")] : null; })()'
+    g = p.js(ghost)
+    assert abs(g[0] - 150) < 0.01 and abs(g[1] - 25) < 0.01 and not g[2], g
+    assert '150 × 25 mm at 1:2' in p.js('document.getElementById("sheet-help").textContent')
+    # 1:1 in the bar: the outline is 300 long, past the frame, and the help says so
+    p.js(choose % ('sheet-scale-bar', '1'))
+    settle('corecad.doc.drawings[0].scale === 1')
+    p.wait('!!document.querySelector("#sheet-ghost rect.bad")', timeout=30)
+    assert 'more than the frame holds' in p.js('document.getElementById("sheet-help").textContent')
+    p.screenshot(ROOT / '.scratch' / 'e2e_api_fit_ghost.png')
+    p.js(choose % ('sheet-scale-bar', '0.5'))
+    settle('corecad.doc.drawings[0].scale === 0.5')
+    p.wait('!document.querySelector("#sheet-ghost rect.bad")', timeout=30)
+    p.click(*paper(110, 150))
+    settle('corecad.doc.drawings[0].views.length === 1')
+    v = call('get_drawing')['views'][0]
+    assert v['size'] == [150, 25] and 'crosses' not in v and v['sheet'] == 1, v
+    # pushed against the edge: it says what it reaches over, and the bar says it does not fit
+    v = call('move_view', view=v['id'], at=[60, 150])['view']
+    assert v['crosses'] == ['frame'], v
+    p.wait('[...document.querySelectorAll("#sheet .sheet-note")].some(e => e.textContent.includes("not fit"))', timeout=30)
+    p.js(choose % ('sheet-paper-bar', 'A3'))
+    settle('corecad.doc.drawings[0].sheet === "A3"')
+    assert call('get_drawing')['paper'] == [420, 297]
+    call('load_document', document=was)
+    step('a drawing starts at a scale at which its views fit (1:2 for a beam of 300); the scale and the paper are in the bar; a view shows its outline, red past the frame, before it is placed')
+
+    # ---- several sheets: views on each, by command and by hand; one PDF of them all
+    was = call('get_document')
+    call('new_document', name='Sheets')
+    block('Plate', [60, 40, 10])                                                        # x -30..30, y -20..20, z 0..10
+    call('add_drawing')
+    front = call('add_view', look='front', at=[110, 150])['view']
+    assert front['sheet'] == 1
+    fails('add_view', 'there is no sheet 2', look='top', at=[110, 80], sheet=2)
+    assert call('edit_drawing', sheets=2)['sheets'] == 2
+    top = call('add_view', look='top', at=[110, 120], sheet=2)['view']
+    sec = call('add_section_view', view=front['id'], cut='horizontal', through=5, at=[200, 120], sheet=2)['view']
+    assert top['sheet'] == 2 and sec['sheet'] == 2 and 'crosses' not in top, (top, sec)
+    fails('edit_drawing', 'on sheet 2', sheets=1)
+    raw = base64.b64decode(call('export', format='pdf')['base64'])
+    assert b'/Count 2' in raw and raw.count(b'/Type /Page /') == 2, 'a page for each sheet'
+    with open(ROOT / '.scratch' / 'e2e_api_sheets.pdf', 'wb') as f:
+        f.write(raw)
+    assert call('screenshot', drawing='d1', sheet=2)['sheet'] == 2
+    fails('screenshot', 'there is no sheet 3', drawing='d1', sheet=3)
+    assert call('get_state')['drawings'][0]['sheets'] == 2
+    # by hand: the second sheet shown; a view placed on it; moved to the first
+    p.js(choose % ('sheet-page', '2'))
+    p.wait('[...document.querySelectorAll("#sheet svg text")].some(t => t.textContent === "2/2")', timeout=30)
+    texts = p.js('[...document.querySelectorAll("#sheet svg text")].map(t => t.textContent)')
+    assert 'SECTION A-A, CUT ON SHEET 1' in texts, texts
+    p.js(choose % ('sheet-view', 'right'))
+    p.click(*paper(230, 160))
+    settle('corecad.doc.drawings[0].views.length === 4')
+    r = call('get_drawing')['views'][3]
+    assert r['sheet'] == 2 and r['look'] == 'right', r
+    p.wait('!!document.getElementById("sheet-move-to")')
+    p.js(choose % ('sheet-move-to', '1'))
+    settle('!corecad.doc.drawings[0].views[3].sheet')
+    p.wait('[...document.querySelectorAll("#sheet svg text")].some(t => t.textContent === "1/2")', timeout=30)
+    texts = p.js('[...document.querySelectorAll("#sheet svg text")].map(t => t.textContent)')
+    assert 'SHEET 2' in texts, 'the cutting line says where its section is'
+    # a third sheet, added and taken off again
+    p.js(choose % ('sheet-page', 'add'))
+    settle('corecad.doc.drawings[0].sheets === 3')
+    p.wait('[...document.querySelectorAll("#sheet svg text")].some(t => t.textContent === "3/3")', timeout=30)
+    p.js(choose % ('sheet-page', 'drop'))
+    settle('corecad.doc.drawings[0].sheets === 2')
+    call('move_view', view=top['id'], at=[110, 80], sheet=1)
+    call('move_view', view=sec['id'], at=[220, 80], sheet=1)
+    assert call('edit_drawing', sheets=1)['sheets'] == 1
+    call('load_document', document=was)
+    step('several sheets: views on each by command and by hand, moved between them, SHEET 1/2 in the title block, a section on another sheet than its view says so; a PDF of two pages')
+
+    # ---- datums and geometric tolerances: by command, then by hand
+    was = call('get_document')
+    call('new_document', name='Datums')
+    block('Plate', [60, 40, 10])                                                        # x -30..30, y -20..20, z 0..10
+    sketch([{'type': 'circle', 'center': [10, 5], 'diameter': 8}], plane='top')
+    call('extrude', operation='cut', through_all=True)
+    call('add_drawing')
+    front = call('add_view', look='front', at=[110, 150])['view']                       # x 80..140, y 145..155
+    top = call('add_view', look='top', at=[110, 80])['view']
+    a = call('add_datum', view=front['id'], face='bottom')['datum']
+    assert a['letter'] == 'A' and a['on'] == {'face': True} and 'problem' not in a and a['box'][3] < 145, a
+    flat = call('add_geometric_tolerance', view=front['id'], face='top', characteristic='flatness', value='0.05')['tolerance']
+    assert flat['datums'] == [] and 'problem' not in flat and flat['box'][1] > 155, flat
+    call('add_geometric_tolerance', view=front['id'], face='top', characteristic='parallelism', value='0.1', datums=['a'])
+    rim = next(e['edge'] for e in call('list_edges', edges={'kind': 'circle'})[0]['edges'] if abs(e['center'][2] - 10) < 1e-6)
+    dia = call('add_drawing_dimension', view=top['id'], **{'from': {'edge': rim}})['dimension']
+    b = call('add_datum', dimension=dia['id'])['datum']
+    assert b['letter'] == 'B' and b['on'] == {'dimension': dia['id']}, b
+    pos = call('add_geometric_tolerance', dimension=dia['id'], characteristic='position', value='dia 0.1', datums=['A'])['tolerance']
+    assert pos['value'] == 'Ø0.1' and pos['on'] == {'dimension': dia['id']} and 'problem' not in pos, pos
+    fails('add_geometric_tolerance', 'refers to no datum', view=front['id'], face='top', characteristic='flatness', value='0.05', datums=['A'])
+    fails('add_geometric_tolerance', 'measured from a datum', view=front['id'], face='top', characteristic='perpendicularity', value='0.05')
+    fails('add_geometric_tolerance', 'There is no datum C', view=front['id'], face='left', characteristic='perpendicularity', value='0.05', datums=['C'])
+    fails('add_geometric_tolerance', 'characteristic', view=front['id'], face='left', characteristic='roundness', value='0.05')
+    fails('add_datum', 'not I, O or Q', view=front['id'], face='left', letter='I')
+    fails('add_datum', 'has a datum A already', view=front['id'], face='left', letter='a')
+    fails('add_datum', 'not seen from its side', view=top['id'], face='top')
+    fails('add_datum', 'one of them', view=front['id'])
+    texts = p.js('[...document.querySelectorAll("#sheet svg text")].map(t => t.textContent)')
+    for w in ['A', 'B', '0.05', '0.1', 'Ø0.1', 'Ø8']:
+        assert w in texts, (w, texts)
+    # by hand: Datum, a click on the left side of the front view; Tolerance, a click on its right side, parallel to C
+    p.click('[data-action="sheet-datum"]')
+    p.click(*paper(80.2, 150))
+    settle('(corecad.doc.drawings[0].datums ?? []).length === 3')
+    assert call('get_drawing')['datums'][2]['letter'] == 'C'
+    p.key('Escape')
+    p.click('[data-action="sheet-gdt"]')
+    p.click(*paper(139.8, 150))
+    p.wait('!!document.getElementById("sheet-gdt-kind")')
+    p.js('document.getElementById("sheet-gdt-kind").value = "parallelism"')
+    p.click('#sheet-gdt-value')
+    p.type('0.02')
+    p.click('#sheet-gdt-datums')
+    p.type('C')
+    p.key('Enter')
+    settle('(corecad.doc.drawings[0].frames ?? []).length === 4')
+    g = call('get_drawing')['tolerances'][3]
+    assert g['characteristic'] == 'parallelism' and g['value'] == '0.02' and g['datums'] == ['C'] and g['box'][0] > 140, g
+    p.key('Escape')
+    p.screenshot(ROOT / '.scratch' / 'e2e_api_gdt.png')
+    # a frame clicked is selected; Delete takes it off
+    p.click(*paper((g['box'][0] + g['box'][2]) / 2, (g['box'][1] + g['box'][3]) / 2))
+    p.wait('document.getElementById("sheet-help").textContent.includes("Parallelism 0.02")')
+    p.key('Delete')
+    settle('corecad.doc.drawings[0].frames.length === 3')
+    # a dimension taken off takes its datum and its tolerance with it
+    left = call('remove_from_drawing', ids=[dia['id']])
+    assert [x['letter'] for x in left['datums']] == ['A', 'C'] and len(left['tolerances']) == 2, left
+    call('load_document', document=was)
+    step('datums and geometric tolerances (ISO 5459, ISO 1101): on faces and on sizes, by command and by hand; what a characteristic cannot refer to is refused')
 
     # ---- one way to do each thing: these commands and no others; making takes neither a name, a place nor contents
     names = p.js('corecad.tools.map(t => t.name)')
     assert names == COMMANDS, sorted(set(names) ^ set(COMMANDS))
     takes = p.js('Object.fromEntries(corecad.tools.map(t => [t.name, Object.keys(t.input.properties)]))')
     assert takes['add_part'] == [] and takes['add_group'] == [] and takes['copy_part'] == ['part', 'linked'] and takes['add_sketch'] == ['plane', 'part'], takes
-    assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing'] and takes['export'] == ['format', 'drawing', 'part', 'per_part', 'download'], takes
+    assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing', 'sheet'] and takes['export'] == ['format', 'drawing', 'part', 'per_part', 'download'], takes
     assert [t for t in names if 'name' in takes[t]] == ['new_document', 'edit_feature', 'edit_part', 'edit_drawing'], 'a name is given in one place'
-    assert takes['add_drawing'] == ['part'] and takes['add_view'] == ['drawing', 'look', 'at'], 'a drawing is made of a part; a view takes where it looks from and where it stands'
+    assert takes['add_drawing'] == ['part'] and takes['add_view'] == ['drawing', 'look', 'at', 'sheet'], 'a drawing is made of a part; a view takes where it looks from and where it stands'
     assert [t for t in names if 'position' in takes[t]] == ['move_part'] and [t for t in names if 'shapes' in takes[t]] == ['add_to_sketch']
     for gone in GONE:
         fails(gone, 'Unknown command "%s"' % gone)

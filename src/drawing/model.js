@@ -3,9 +3,9 @@
 // (drawing/make.js); a drawing keeps only what was chosen: the part, the paper, the scale, where each view
 // stands and what each dimension measures.
 //
-//   doc.drawings = [{ id: 'd1', name: 'Drawing 1', part: 'o1', sheet: 'A4', scale: 1,
+//   doc.drawings = [{ id: 'd1', name: 'Drawing 1', part: 'o1', sheet: 'A4', scale: 1, sheets?: 2,
 //                     fields: { number: 'B-102', date: '2026-11-28', material: 'PETG', ... },   (FIELDS)
-//                     views: [{ id: 'v2', look: 'front', at: [x, y] },
+//                     views: [{ id: 'v2', look: 'front', at: [x, y], sheet?: 2 },   (sheet: which sheet it is on; left out, the first)
 //                             { id: 'v4', look: 'section', at: [x, y],
 //                               section: { of: 'v2', cut: 'horizontal' | 'vertical', through: z, flip: false, letter: 'A' } },
 //                             { id: 'v5', look: 'detail', at: [x, y],
@@ -13,11 +13,16 @@
 //                     revisions: [{ id: 'r6', rev: 'A', description: 'First issue', date: '2026-11-28', by: 'TO' }],
 //                     symbols: [{ id: 's7', view: 'v2', face: pick, value: 'Ra 1.6', process: 'any' | 'removal' | 'no_removal' }],
 //                     dims:  [{ id: 'm3', view: 'v2', from: pick, to: pick | null, along: null | 'horizontal' | 'vertical',
-//                               tolerance?: '±0.1' }] }]
-//   doc.dseq: the counter of their ids (d, v and m share it)
+//                               tolerance?: '±0.1' }],
+//                     datums: [{ id: 'a8', view: 'v2', on: pick | { dim: 'm3' }, letter: 'A' }],   (ISO 5459)
+//                     frames: [{ id: 'g9', view: 'v2', on: pick | { dim: 'm3' }, characteristic: 'flatness',
+//                                value: '0.05', datums: ['A'] }] }]                                  (ISO 1101)
+//   doc.dseq: the counter of their ids (all of them share it)
 //
 // A pick is a face or an edge of a body, kept the way a fillet keeps its edges: by the labels of the
-// faces, so that it is found again after the model is rebuilt.
+// faces, so that it is found again after the model is rebuilt; or a thread, by the feature that made it:
+// { kind: 'thread', feature: 'f7' }. A datum or a tolerance frame on { dim } is on what that dimension
+// sizes (the axis of a hole, the middle plane between two faces).
 import { topoOfBody, edgeRefFrom, resolveEdgeRef } from '../doc/refs.js';
 import { dist } from '../core/vec.js';
 
@@ -45,6 +50,32 @@ export const LOOKS = Object.freeze({
   iso: { dir: [1 / Math.sqrt(3), -1 / Math.sqrt(3), 1 / Math.sqrt(3)], x: [1 / Math.SQRT2, 1 / Math.SQRT2, 0] },
 });
 export const LOOK_NAMES = Object.keys(LOOKS);
+/** The scales of ISO 5455, the largest first: 50:1 down to 1:100. */
+export const SCALES = Object.freeze([50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]);
+/**
+ * The geometric characteristics of ISO 1101, and whether a tolerance of each refers to datums: the form of
+ * a feature alone never does, its orientation, location and run-out always do, a profile and a position may.
+ */
+export const CHARACTERISTICS = Object.freeze({
+  straightness: 'never',
+  flatness: 'never',
+  circularity: 'never',
+  cylindricity: 'never',
+  line_profile: 'may',
+  surface_profile: 'may',
+  parallelism: 'must',
+  perpendicularity: 'must',
+  angularity: 'must',
+  position: 'may',
+  concentricity: 'must',
+  symmetry: 'must',
+  circular_runout: 'must',
+  total_runout: 'must',
+});
+export const CHARACTERISTIC_NAMES = Object.keys(CHARACTERISTICS);
+/** How many sheets a drawing has, and which one a view is on. */
+export const sheetsOf = (d) => d.sheets ?? 1;
+export const sheetOfView = (v) => v.sheet ?? 1;
 
 /**
  * What the title block and the notes of a drawing say besides the part, the scale and the paper: the
@@ -126,6 +157,10 @@ export function itemById(doc, id) {
     if (revision) return { drawing: d, revision };
     const symbol = (d.symbols ?? []).find((s) => s.id === id);
     if (symbol) return { drawing: d, symbol };
+    const datum = (d.datums ?? []).find((s) => s.id === id);
+    if (datum) return { drawing: d, datum };
+    const frame = (d.frames ?? []).find((s) => s.id === id);
+    if (frame) return { drawing: d, frame };
   }
   return null;
 }
@@ -136,25 +171,30 @@ function nextId(doc, letter) {
 }
 const withDrawing = (doc, id, fn) => ({ ...doc, drawings: drawingsOf(doc).map((d) => (d.id === id ? fn(d) : d)) });
 
-/** A new drawing of a part, on A4 at 1:1 with nothing on it, issued on `date` (YYYY-MM-DD). */
-export function addDrawing(doc, part, date = null) {
+/** A new drawing of a part, on A4 at a scale (1:1 unless given) with nothing on it, issued on `date` (YYYY-MM-DD). */
+export function addDrawing(doc, part, date = null, scale = 1) {
   const { id, doc: next } = nextId(doc, 'd'),
     taken = new Set(drawingsOf(doc).map((d) => d.name));
   let n = 1;
   while (taken.has(`Drawing ${n}`)) n++;
-  const drawing = { id, name: `Drawing ${n}`, part, sheet: 'A4', scale: 1, fields: date ? { date } : {}, views: [], dims: [] };
+  const drawing = { id, name: `Drawing ${n}`, part, sheet: 'A4', scale, fields: date ? { date } : {}, views: [], dims: [] };
   return { doc: { ...next, drawings: [...drawingsOf(next), drawing] }, drawing };
 }
-/** Changes name, part, sheet or scale (what is given); `fields` are merged, and an empty one is taken out. */
+/** Changes name, part, sheet, scale or how many sheets (what is given); `fields` are merged, and an empty one is taken out. */
 export const editDrawing = (doc, id, patch) =>
   withDrawing(doc, id, (d) => {
-    const { fields, ...rest } = patch,
+    const { fields, sheets, ...rest } = patch,
       merged = { ...(d.fields ?? {}) };
     for (const [k, v] of Object.entries(fields ?? {})) {
       if (v === null || v === '') delete merged[k];
       else merged[k] = v;
     }
-    return { ...d, ...rest, fields: merged, id: d.id, views: d.views, dims: d.dims };
+    const out = { ...d, ...rest, fields: merged, id: d.id, views: d.views, dims: d.dims };
+    if (sheets !== undefined) {
+      if (sheets > 1) out.sheets = sheets;
+      else delete out.sheets;
+    }
+    return out;
   });
 /** Gives a dimension a tolerance (text such as "±0.1", "+0.2/-0", "H7"), or with null takes it away. */
 export const editDim = (doc, dimId, tolerance) => ({
@@ -170,9 +210,11 @@ export const editDim = (doc, dimId, tolerance) => ({
 });
 export const deleteDrawing = (doc, id) => ({ ...doc, drawings: drawingsOf(doc).filter((d) => d.id !== id) });
 
-export function addView(doc, drawingId, look, at) {
+/** Where a view is placed: on a sheet after the first, `sheet` says which. */
+const placed = (view, sheet) => (sheet > 1 ? { ...view, sheet } : view);
+export function addView(doc, drawingId, look, at, sheet = 1) {
   const { id, doc: next } = nextId(doc, 'v'),
-    view = { id, look, at: [...at] };
+    view = placed({ id, look, at: [...at] }, sheet);
   return { doc: withDrawing(next, drawingId, (d) => ({ ...d, views: [...d.views, view] })), view };
 }
 /** The letters of sections, as ISO 128-50 has them: I, O and Q are left out (they read as 1 and 0). */
@@ -183,19 +225,19 @@ const nextLetter = (d) => {
   return [...LETTERS].find((l) => !used.has(l)) ?? 'Z';
 };
 /** A section view: the part cut along a line of view `of` and seen square onto the cut. */
-export function addSectionView(doc, drawingId, { of, cut, through, flip = false, at }) {
+export function addSectionView(doc, drawingId, { of, cut, through, flip = false, at, sheet = 1 }) {
   const d = drawingById(doc, drawingId),
     letter = nextLetter(d),
     { id, doc: next } = nextId(doc, 'v'),
-    view = { id, look: 'section', at: [...at], section: { of, cut, through, flip: !!flip, letter } };
+    view = placed({ id, look: 'section', at: [...at], section: { of, cut, through, flip: !!flip, letter } }, sheet);
   return { doc: withDrawing(next, drawingId, (x) => ({ ...x, views: [...x.views, view] })), view };
 }
 /** A detail view: a round piece of view `of` (centre and radius in that view's own mm), at a scale of its own. */
-export function addDetailView(doc, drawingId, { of, centre, radius, scale, at }) {
+export function addDetailView(doc, drawingId, { of, centre, radius, scale, at, sheet = 1 }) {
   const d = drawingById(doc, drawingId),
     letter = nextLetter(d),
     { id, doc: next } = nextId(doc, 'v'),
-    view = { id, look: 'detail', at: [...at], detail: { of, centre: [...centre], radius, scale, letter } };
+    view = placed({ id, look: 'detail', at: [...at], detail: { of, centre: [...centre], radius, scale, letter } }, sheet);
   return { doc: withDrawing(next, drawingId, (x) => ({ ...x, views: [...x.views, view] })), view };
 }
 /** A row of the revision table: the next letter after the last row's, today, what changed and by whom. */
@@ -213,16 +255,46 @@ export function addSymbol(doc, drawingId, { view, face, value, process = 'any' }
     symbol = { id, view, face, value, process };
   return { doc: withDrawing(next, drawingId, (x) => ({ ...x, symbols: [...(x.symbols ?? []), symbol] })), symbol };
 }
-export const moveView = (doc, viewId, at) => ({
+/** Moves a view on its sheet, or with `sheet` to another sheet of its drawing. */
+export const moveView = (doc, viewId, at, sheet = undefined) => ({
   ...doc,
-  drawings: drawingsOf(doc).map((d) => ({ ...d, views: d.views.map((v) => (v.id === viewId ? { ...v, at: [...at] } : v)) })),
+  drawings: drawingsOf(doc).map((d) => ({
+    ...d,
+    views: d.views.map((v) => {
+      if (v.id !== viewId) return v;
+      const { sheet: _, ...rest } = v;
+      return placed({ ...rest, at: [...at] }, sheet ?? sheetOfView(v));
+    }),
+  })),
 });
+/** The datum letters of ISO 5459: capitals, I, O and Q left out. The next one free on a drawing. */
+const nextDatum = (d) => {
+  const used = new Set((d.datums ?? []).map((x) => x.letter));
+  return [...LETTERS].find((l) => !used.has(l)) ?? null;
+};
+export const DATUM_LETTERS = LETTERS;
+/** A datum (ISO 5459): a face, or what a dimension sizes, named with a letter that tolerances refer to. */
+export function addDatum(doc, drawingId, { view, on, letter = null }) {
+  const d = drawingById(doc, drawingId),
+    { id, doc: next } = nextId(doc, 'a'),
+    datum = { id, view, on, letter: letter ?? nextDatum(d) };
+  return { doc: withDrawing(next, drawingId, (x) => ({ ...x, datums: [...(x.datums ?? []), datum] })), datum };
+}
+/** A geometric tolerance (ISO 1101) in its frame: on a face, or on what a dimension sizes. */
+export function addFrame(doc, drawingId, { view, on, characteristic, value, datums = [] }) {
+  const { id, doc: next } = nextId(doc, 'g'),
+    frame = { id, view, on, characteristic, value, datums: [...datums] };
+  return { doc: withDrawing(next, drawingId, (x) => ({ ...x, frames: [...(x.frames ?? []), frame] })), frame };
+}
 export function addDim(doc, drawingId, data) {
   const { id, doc: next } = nextId(doc, 'm'),
     dim = { id, view: data.view, from: data.from, to: data.to ?? null, along: data.along ?? null };
   return { doc: withDrawing(next, drawingId, (d) => ({ ...d, dims: [...d.dims, dim] })), dim };
 }
-/** Takes views and dimensions off a drawing; a view goes with the dimensions in it and the sections cut from it. */
+/**
+ * Takes views, dimensions and what else is on a drawing off it, by id; a view goes with what is in it and the
+ * sections and details made from it, a dimension with the datums and tolerances on it.
+ */
 export function removeItems(doc, drawingId, ids) {
   const gone = new Set(ids),
     d0 = drawingById(doc, drawingId);
@@ -230,12 +302,16 @@ export function removeItems(doc, drawingId, ids) {
     more = false;
     for (const v of d0?.views ?? []) if (gone.has((v.section ?? v.detail)?.of) && !gone.has(v.id)) more = !!gone.add(v.id);
   }
+  for (const m of d0?.dims ?? []) if (gone.has(m.view)) gone.add(m.id);
+  const kept = (x) => !gone.has(x.id) && !gone.has(x.view) && !gone.has(x.on?.dim);
   return withDrawing(doc, drawingId, (d) => ({
     ...d,
     views: d.views.filter((v) => !gone.has(v.id)),
     dims: d.dims.filter((m) => !gone.has(m.id) && !gone.has(m.view)),
     ...(d.revisions ? { revisions: d.revisions.filter((r) => !gone.has(r.id)) } : {}),
     ...(d.symbols ? { symbols: d.symbols.filter((s) => !gone.has(s.id) && !gone.has(s.view)) } : {}),
+    ...(d.datums ? { datums: d.datums.filter(kept) } : {}),
+    ...(d.frames ? { frames: d.frames.filter(kept) } : {}),
   }));
 }
 // ------------------------------------------------------------------ picks
@@ -254,8 +330,9 @@ export function pickRefFrom(body, kind, index) {
   if (!f) throw Error(`Body ${body.id} has no face ${index}.`);
   return { kind: 'face', body: topo.id, labels: [...f.labels], hint: { center: f.center, area: f.area } };
 }
-/** The face or edge a pick means among built bodies: { body, kind, index }, or null when it is lost. */
+/** The face or edge a pick means among built bodies: { body, kind, index }, or null when it is lost. A thread is itself. */
 export function resolvePick(ref, bodies) {
+  if (ref.kind === 'thread') return ref;
   if (ref.kind === 'edge') {
     const r = resolveEdgeRef({ ...ref, k: 'k1' }, bodies);
     if (!r.hits.length) return null;
@@ -281,10 +358,12 @@ export function resolvePick(ref, bodies) {
 // ------------------------------------------------------------------ checking
 const ID = (letter) => new RegExp(`^${letter}[1-9][0-9]*$`);
 const pickOk = (p) =>
-  p &&
-  typeof p.body === 'string' &&
-  ((p.kind === 'face' && Array.isArray(p.labels) && p.labels.every((l) => typeof l === 'string') && p.hint && Array.isArray(p.hint.center)) ||
-    (p.kind === 'edge' && Array.isArray(p.faces) && p.faces.length === 2 && p.hint && Array.isArray(p.hint.mid)));
+  !!p &&
+  ((p.kind === 'thread' && typeof p.feature === 'string' && Object.keys(p).length === 2) ||
+    (typeof p.body === 'string' &&
+      ((p.kind === 'face' && Array.isArray(p.labels) && p.labels.every((l) => typeof l === 'string') && p.hint && Array.isArray(p.hint.center)) ||
+        (p.kind === 'edge' && Array.isArray(p.faces) && p.faces.length === 2 && p.hint && Array.isArray(p.hint.mid)))));
+const solidPickOk = (p) => pickOk(p) && p.kind !== 'thread';
 /** What is wrong with the drawings of a project, as sentences; none when they are right. */
 export function validateDrawings(doc) {
   if (doc.drawings === undefined) return [];
@@ -306,6 +385,7 @@ export function validateDrawings(doc) {
     if (!doc.parts.some((p) => p.id === d.part)) errors.push(`${name}: the part it shows does not exist.`);
     if (!SHEETS[d.sheet]) errors.push(`${name}: the sheet is one of ${Object.keys(SHEETS).join(', ')}.`);
     if (!(Number.isFinite(d.scale) && d.scale > 0)) errors.push(`${name}: the scale is a positive number.`);
+    if (d.sheets !== undefined && !(Number.isInteger(d.sheets) && d.sheets >= 2 && d.sheets <= 99)) errors.push(`${name}: "sheets" is a whole number from 2 to 99, or left out for one sheet.`);
     if (d.fields !== undefined && (!d.fields || typeof d.fields !== 'object' || Object.entries(d.fields).some(([k, v]) => !FIELDS[k] || typeof v !== 'string')))
       errors.push(`${name}: the fields of its title block are texts named ${FIELD_NAMES.join(', ')}.`);
     if (!Array.isArray(d.views) || !Array.isArray(d.dims)) {
@@ -315,6 +395,7 @@ export function validateDrawings(doc) {
     for (const v of d.views) {
       if (!v || !fresh(v.id, 'v')) errors.push(`${name}: invalid or duplicate view id.`);
       else if ((!LOOKS[v.look] && v.look !== 'section' && v.look !== 'detail') || !Array.isArray(v.at) || v.at.length !== 2 || !v.at.every(Number.isFinite)) errors.push(`${name}, ${v.id}: a view looks from one of ${LOOK_NAMES.join(', ')}, or is a section, and stands at two numbers.`);
+      else if (v.sheet !== undefined && !(Number.isInteger(v.sheet) && v.sheet >= 2 && v.sheet <= sheetsOf(d))) errors.push(`${name}, ${v.id}: it is on a sheet the drawing does not have.`);
       else if (v.look === 'section') {
         const s = v.section,
           of = d.views.find((x) => x.id === s?.of);
@@ -331,7 +412,7 @@ export function validateDrawings(doc) {
     for (const m of d.dims) {
       if (!m || !fresh(m.id, 'm')) errors.push(`${name}: invalid or duplicate dimension id.`);
       else if (!d.views.some((v) => v.id === m.view)) errors.push(`${name}, ${m.id}: its view is not on the drawing.`);
-      else if (!pickOk(m.from) || !(m.to === null || pickOk(m.to))) errors.push(`${name}, ${m.id}: it measures a face or an edge, or between two.`);
+      else if (!pickOk(m.from) || !(m.to === null || solidPickOk(m.to)) || (m.from.kind === 'thread' && m.to !== null)) errors.push(`${name}, ${m.id}: it measures a face, an edge or a thread, or between two faces or edges.`);
       else if (![null, 'horizontal', 'vertical'].includes(m.along)) errors.push(`${name}, ${m.id}: "along" is horizontal, vertical or null.`);
       else if (m.tolerance !== undefined && (typeof m.tolerance !== 'string' || !m.tolerance)) errors.push(`${name}, ${m.id}: a tolerance is a text.`);
     }
@@ -339,8 +420,23 @@ export function validateDrawings(doc) {
       if (!r || !fresh(r.id, 'r') || !/^[A-Z]$/.test(r.rev ?? '') || typeof r.description !== 'string' || typeof r.date !== 'string' || !(r.by === undefined || typeof r.by === 'string'))
         errors.push(`${name}: a revision has an id, a letter, what changed and a date.`);
     for (const s of d.symbols ?? [])
-      if (!s || !fresh(s.id, 's') || !d.views.some((v) => v.id === s.view) || !pickOk(s.face) || typeof s.value !== 'string' || !['any', 'removal', 'no_removal'].includes(s.process))
+      if (!s || !fresh(s.id, 's') || !d.views.some((v) => v.id === s.view) || !solidPickOk(s.face) || typeof s.value !== 'string' || !['any', 'removal', 'no_removal'].includes(s.process))
         errors.push(`${name}: a surface symbol is on a face in a view, with its text and how the surface is made (any, removal, no_removal).`);
+    // what a datum or a tolerance frame is on: a face of the view, or a dimension in it
+    const onOk = (x) => d.views.some((v) => v.id === x.view) && (solidPickOk(x.on) || (x.on && Object.keys(x.on).length === 1 && d.dims.some((m) => m.id === x.on.dim && m.view === x.view)));
+    const letters = new Set();
+    for (const a of d.datums ?? []) {
+      if (!a || !fresh(a.id, 'a') || !onOk(a) || typeof a.letter !== 'string' || a.letter.length !== 1 || !DATUM_LETTERS.includes(a.letter) || letters.has(a.letter))
+        errors.push(`${name}: a datum is on a face or a dimension of a view, with a letter of its own (not I, O or Q).`);
+      else letters.add(a.letter);
+    }
+    for (const g of d.frames ?? []) {
+      const takes = CHARACTERISTICS[g?.characteristic];
+      if (!g || !fresh(g.id, 'g') || !onOk(g) || !takes || typeof g.value !== 'string' || !g.value || !Array.isArray(g.datums) || g.datums.length > 3 || !g.datums.every((l) => typeof l === 'string' && /^[A-Z]$/.test(l)))
+        errors.push(`${name}: a geometric tolerance is on a face or a dimension of a view, with a characteristic, a value and up to three datums.`);
+      else if ((takes === 'never' && g.datums.length) || (takes === 'must' && !g.datums.length))
+        errors.push(`${name}, ${g.id}: ${takes === 'never' ? `${g.characteristic} refers to no datum` : `${g.characteristic} refers to a datum`}.`);
+    }
   }
   return errors;
 }

@@ -295,7 +295,7 @@ is now, numbers and all.
 
 ```js
 // a plate on A4 at 2:1: the front view with the top view below it (first angle), two sizes and a hole
-await corecad.run('add_drawing', { part: 'Plate' });                   // d1: A4, 1:1, empty
+await corecad.run('add_drawing', { part: 'Plate' });                   // d1: A4 at the scale it fits (1:1 here), empty
 await corecad.run('edit_drawing', { scale: 2 });
 await corecad.run('add_view', { look: 'front', at: [110, 150] });     // v2; answers its box on the paper
 await corecad.run('add_view', { look: 'top', at: [110, 80] });        // v3, below it
@@ -306,18 +306,33 @@ await corecad.run('screenshot', { drawing: 'd1' });                   // a pictu
 await corecad.run('export', { format: 'pdf', download: true });       // to print at 100 %
 ```
 
-- **The paper.** `add_drawing` makes an empty A4 sheet (landscape) at 1:1
-  with a frame and a title block with the fields of ISO 7200: title (the
-  part), drawing number, revision, date of issue (the day it was made until
-  it is given), owner, drawn by, approved by, material, general tolerances
-  (such as ISO 2768-m), surface finish (such as Ra 3.2), project, scale,
-  size, units, sheet 1/1 and the symbol of first angle projection. Notes,
-  one to a line, stand numbered above the title block. `edit_drawing`
-  changes its name (for the list and the PDF's file name), the part, the
-  paper (A4 to A0, or A4 upright), the one scale of all its views, and each
-  of those fields (`""` empties one; a field left empty is printed empty, for
-  a pen). Places on the paper are millimetres from its lower left corner;
-  `get_drawing` says where the frame and the title block are.
+- **The paper.** `add_drawing` makes an empty A4 sheet (landscape) with a
+  frame and a title block with the fields of ISO 7200: title (the part),
+  drawing number, revision, date of issue (the day it was made until it is
+  given), owner, drawn by, approved by, material, general tolerances (such as
+  ISO 2768-m), surface finish (such as Ra 3.2), project, scale, size, units,
+  sheet 1/1 and the symbol of first angle projection. Its scale is the
+  largest of ISO 5455 (50:1 … 1:1 … 1:100) at which the part's front view,
+  the top view below it and the view from the left beside it fit with room
+  for their sizes: 1:1 for a plate of 60, 1:2 for a beam of 300. Notes, one
+  to a line, stand numbered above the title block. `edit_drawing` changes
+  its name (for the list and the PDF's file name), the part, the paper (A4
+  to A0, or A4 upright), the one scale of all its views, how many `sheets`
+  it has, and each of those fields (`""` empties one; a field left empty is
+  printed empty, for a pen). Views keep where their middles stand when the
+  paper or the scale changes, and grow or shrink round them. Places on the
+  paper are millimetres from its lower left corner; `get_drawing` says where
+  the frame and the title block are, and of each view what it `crosses`:
+  the frame, the title block, another view.
+- **Sheets.** A drawing can have more than one sheet (`edit_drawing
+  { sheets: 2 }`), each a page of its own with its frame and title block
+  (SHEET 2/2); the revision table and the notes are on the first. `add_view`,
+  `add_section_view` and `add_detail_view` take the `sheet` a view stands on
+  (a section or a detail is on the sheet of its view unless told otherwise),
+  `move_view` moves a view to another. A section on another sheet than its
+  view is named SECTION A-A, CUT ON SHEET 1, and its cutting line says SHEET 2
+  under the letter; a detail likewise. Fewer sheets are refused while views
+  stand on the ones that would go.
 - **Views.** `add_view` puts the part as seen from one side where its middle
   is to stand: `front` (from -y, z up), `back`, `left`, `right`, `top` (from
   +z), `bottom`, or `iso` (a picture from the front, the right and above).
@@ -354,7 +369,12 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   diameter) with thin lines at the root, a nut's hole at the crests of its
   thread (the minor diameter) with thin lines at the major; seen along the
   axis, three quarters of a thin circle at the root. Only the drawing does
-  this; the model keeps its real thread.
+  this; the model keeps its real thread. Its size is a dimension of the
+  thread itself, `from: { thread: "f7" }` (the revolve): written as ISO 965
+  names it, M30×3.5 (the major diameter × the pitch), across it from the side
+  or with a leader seen along its axis; a tolerance class from
+  `edit_drawing_dimension` follows a hyphen (M30×3.5-6g), and a left-hand
+  thread ends in -LH.
 - **Dimensions.** `add_drawing_dimension` draws a size in a view with
   extension lines, arrows and its number, measured from the model the way
   `measure` measures: between two parallel faces, two holes (centre to
@@ -383,19 +403,41 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   `removal` (it must be machined: a bar across) or `no_removal` (a circle in
   it). Where the face looks up it stands on it, else at the end of a leader.
   What has no symbol of its own is as the title block's surface finish says.
-- `remove_from_drawing` takes views and dimensions off by id (a view takes its
-  dimensions); `delete_drawing` deletes one; deleting the part deletes its
-  drawings.
-- **Seeing it.** `screenshot { drawing }` is a picture of the sheet;
-  `export { format: "pdf" }` the drawing as one page at its true size (lines
-  and text, not a picture): printed at 100 % it measures what its scale
-  says. In the page the list has **Drawings** under the parts; a click shows
+- **Datums and geometric tolerances.** `add_datum` names a datum (ISO
+  5459) with the next free letter (A, B, …, not I, O or Q): on a face seen as
+  a line, a filled triangle on it and a line out to the letter in a square;
+  on a `dimension`, the axis or middle plane of what it sizes, the triangle
+  in line with its dimension line (under the number of a diameter seen
+  round). `add_geometric_tolerance` puts a tolerance (ISO 1101) in its frame:
+  the symbol of its `characteristic`, its `value` (`"0.05"`, `"Ø0.1"` for a
+  round zone) and the `datums` it refers to, the primary first. On a face, a
+  leader with its arrow on the face; on a dimension, the frame in line with
+  the end of its dimension line, or after the number of a diameter. Form
+  (straightness, flatness, circularity, cylindricity) refers to no datum;
+  orientation (parallelism, perpendicularity, angularity), concentricity,
+  symmetry and run-out refer to one at least; position and the profiles may.
+  A datum it names must be on the drawing. Both stand outside the view,
+  past the sizes on that side.
+- A round face seen from its side (a hole, a pin) is a line for a surface
+  symbol, a datum or a tolerance: its outline above its axis.
+- `remove_from_drawing` takes views, dimensions and the rest off by id (a view
+  takes what is in it, a dimension the datums and tolerances on it);
+  `delete_drawing` deletes one; deleting the part deletes its drawings.
+- **Seeing it.** `screenshot { drawing, sheet }` is a picture of a sheet;
+  `export { format: "pdf" }` the drawing as a page for each sheet at its true
+  size (lines and text, not a picture): printed at 100 % it measures what its
+  scale says. In the page the list has **Drawings** under the parts; a click shows
   the sheet over the model with **PDF** and **Close** (Esc), and a command
   that changes a drawing shows it.
 - **By hand.** A person makes a drawing in the page through the same
-  commands: **Drawing** under a selected part makes one; on the sheet,
-  **Add view** and a click on the paper places a view, and a view is dragged
-  to move it; **Add view**, *Section*, a click on a view where the cut is to
+  commands: **Drawing** under a selected part makes one; the bar of the
+  sheet has its paper, its scale (a smaller one makes every view smaller)
+  and which sheet is shown (with *Add a sheet*, and *Take off sheet 3* when
+  the last is empty); **Add view** shows the view's outline under the
+  pointer, red where it would reach past the frame, with its size and what
+  to do when it is too large, and a click on the paper places it; a view is
+  dragged to move it, and a selected view moves to another sheet with *Move
+  to*; **Add view**, *Section*, a click on a view where the cut is to
   go (near a hole it goes through the hole's centre) and a click where the
   section is to stand makes a section; **Size**, then a click on a line of a view (an edge, a face
   seen from its side, a hole) and on a second one, draws the distance between
@@ -403,13 +445,16 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   size's number selects it and gives a field for its tolerance; *Detail*
   in **Add view** is a click at the middle of a piece of a view, one for how
   far it reaches and one where it stands; **Surface** and a click on a face
-  seen as a line asks for its Ra; Delete takes off the selected view, size or
-  symbol; **Sheet…** sets the paper, the scale, the title block, and adds or
-  takes off revisions; **Delete** deletes the drawing.
-- Not drawn (yet): a thread's designation (M30×3.5) as text, more than one
-  sheet to a drawing, sections along a bent line or of an iso view, broken
-  views, geometric tolerances (flatness, position and the like), welding
-  symbols.
+  seen as a line asks for its Ra; **Size** on the lines of a thread is its
+  size, M30×3.5; **Datum** and a click on a face seen as a line, or on the
+  number of a size, names the next datum; **Tolerance** and such a click asks
+  for the characteristic, the value and the datums; Delete takes off the
+  selected view, size, symbol, datum or tolerance; **Sheet…** sets the title
+  block and the notes, and adds or takes off revisions; **Delete** deletes
+  the drawing.
+- Not drawn (yet): sections along a bent line or of an iso view, broken
+  views, welding symbols, modifiers in a tolerance frame (Ⓜ, Ⓛ; write them
+  in the notes), sheets of different sizes in one drawing.
 
 ## Colours and export
 
@@ -473,23 +518,25 @@ Arguments in brackets are optional.
 | `undo`, `redo` | - | As the buttons. |
 | `cancel_edit` | - | Closes a sketch or dialog that is open in the page, discarding. |
 | `export` | [format], [drawing], [part], [per_part], [download] | 3MF (an object for each part, named and coloured), STL or STEP; a drawing as PDF. |
-| `screenshot` | [max], [dimensions], [drawing] | The 3D view as it stands, as a PNG data URL, with the driving numbers on it if asked; or the sheet of a drawing. |
+| `screenshot` | [max], [dimensions], [drawing], [sheet] | The 3D view as it stands, as a PNG data URL, with the driving numbers on it if asked; or a sheet of a drawing. |
 | `set_view` | [view], [fit] | Turns the camera to a standard view and fits the model. |
 | `set_section` | plane, [at], [flip] | Cuts the model open along a plane to look inside, or (plane null) shows it whole again. |
 | `set_xray` | on | Draws the solids see-through, or solid again. |
-| `add_drawing` | [part] | An empty sheet (A4, 1:1, frame and title block) for views of a part. |
-| `edit_drawing` | [drawing], [name], [part], [sheet], [scale], and the fields of the title block | Its name, part, paper, scale; drawing number, revision, date, owner, drawn and approved by, material, general tolerances, surface finish, notes. |
+| `add_drawing` | [part] | An empty sheet (A4, frame and title block) for views of a part, at the scale its views fit. |
+| `edit_drawing` | [drawing], [name], [part], [sheet], [scale], [sheets], and the fields of the title block | Its name, part, paper, scale, number of sheets; drawing number, revision, date, owner, drawn and approved by, material, general tolerances, surface finish, notes. |
 | `edit_drawing_dimension` | dimension, tolerance | A tolerance written after a size's number (±0.1, H7), or none. |
 | `delete_drawing` | drawing | Deletes a drawing. |
-| `add_view` | [drawing], look, at | A view of the part from one side (or iso) with its middle at a place on the paper. |
-| `add_section_view` | view, cut, [through], [flip], at | The part cut along a line across a view, hatched, named SECTION A-A; the cutting line on that view. |
-| `add_detail_view` | view, around, radius, [scale], at | A round piece of a view drawn larger, with its circle and letter on that view. |
+| `add_view` | [drawing], look, at, [sheet] | A view of the part from one side (or iso) with its middle at a place on a sheet. |
+| `add_section_view` | view, cut, [through], [flip], at, [sheet] | The part cut along a line across a view, hatched, named SECTION A-A; the cutting line on that view. |
+| `add_detail_view` | view, around, radius, [scale], at, [sheet] | A round piece of a view drawn larger, with its circle and letter on that view. |
 | `add_revision` | [drawing], description, [by] | A row of the revision table: the next letter, today. |
 | `add_surface_symbol` | view, face, [value], [process] | The ISO 1302 surface symbol on a face seen as a line. |
-| `move_view` | view, at | Moves a view with its dimensions. |
-| `add_drawing_dimension` | view, from, [to], [along] | A size in a view, measured from the model; refused where it would be seen shortened. |
-| `remove_from_drawing` | ids | Takes views and dimensions off. |
-| `get_drawing` | [drawing] | The sheet: paper, scale, frame, title block, views with their boxes, dimensions with their numbers. |
+| `move_view` | view, at, [sheet] | Moves a view with what is on it, on its sheet or to another. |
+| `add_drawing_dimension` | view, from, [to], [along] | A size in a view, measured from the model (a thread: M30×3.5); refused where it would be seen shortened. |
+| `add_datum` | [view], [face] or [dimension], [letter] | A datum (ISO 5459) on a face or on what a size sizes. |
+| `add_geometric_tolerance` | [view], [face] or [dimension], characteristic, value, [datums] | A geometric tolerance (ISO 1101) in its frame. |
+| `remove_from_drawing` | ids | Takes views, dimensions, symbols, datums, tolerances, revisions off. |
+| `get_drawing` | [drawing] | The drawing: paper, scale, sheets, frame, title block, views with their sheets, boxes and what they cross, dimensions, symbols, datums, tolerances. |
 | `reload_app` | - | Reloads the tab so that it runs the newest CoreCAD; the project is kept. |
 
 `edit_feature` takes, for an extrusion: `distance`, `through_all`,

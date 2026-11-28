@@ -34,12 +34,14 @@ What it does:
 - **Drawings** for the workshop: views of a part on a sheet at a scale,
   hidden edges and centre lines, sizes measured from the model that follow
   it with their tolerances, angles, sections, details, threads as ISO 6410
-  draws them, surface symbols, a revision table, a title block by ISO 7200
-  and notes; as PDF to print at true size.
+  draws and ISO 965 names them (M30×3.5), surface symbols, datums and
+  geometric tolerances, a revision table, a title block by ISO 7200 and
+  notes, on one sheet or several, at a scale that fits; as PDF to print at
+  true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 53 commands behind `window.corecad.run`
+- **For an agent**: 55 commands behind `window.corecad.run`
   ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 54 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 56 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -158,10 +160,6 @@ Not verified:
 7. **A client is not told when the list of tools changes**: it reconnects to
    read it again. Telling it needs a new version of the relay on its host.
    Worth doing?
-8. **What next on drawings**, of what professional drawings still have:
-   a thread's designation (M30×3.5) written by itself, geometric tolerances
-   (flatness, position: a frame with a datum), more than one sheet. Wanted,
-   and in what order?
 
 ## Next
 
@@ -1121,6 +1119,71 @@ its part.
 Not verified: a printed PDF measured with a ruler; a large or complicated
 part (an imported one, a thread: a thread's helix is drawn as the many edges
 it has, and may be slow to project).
+
+## Drawings that fit, thread sizes, datums and tolerances, sheets (2026-11-28)
+
+The owner answered question 8: all of them, and no more questions of the
+kind "what next, in what order": do them. And, placing views by hand: there
+must be a way to make a view fit.
+
+- **Fitting.** `add_drawing` starts at the largest scale of ISO 5455 at which
+  the front view, the top view below it and the view from the left beside it
+  fit A4 with room for sizes, the top view clear of the title block
+  (`fittingScale` in `layout.js`): 1:1 for a plate of 60 × 40 × 10, 1:2 for
+  a beam of 300. The paper and the scale are now in the bar of the sheet (out
+  of the Sheet… dialog, so there is one place for each); a smaller scale
+  shrinks every view round where it stands. While a view is being placed its
+  outline follows the pointer (from the boxes of the part's bodies), red when
+  it would reach past the frame, and the help line says its size at this
+  scale and that a smaller scale makes it fit. The bar says when a view does
+  not fit the frame; `get_drawing` gives each view `crosses`: the frame, the
+  title block, another view.
+- **Thread sizes.** A pick of its own, `{ thread: "f7" }` (the revolve with a
+  rise), sized across its major diameter from the side or with a leader along
+  its axis, written M30×3.5 (ISO 965), its tolerance class after a hyphen
+  (M30×3.5-6g), -LH when left-handed. By hand: **Size** on the thread's
+  lines (they come before the faces near them), then Enter. The kernel's
+  drawing build now says which feature a thread is, its pitch and its hand.
+- **Datums** (ISO 5459, `add_datum`) and **geometric tolerances** (ISO 1101,
+  `add_geometric_tolerance`), on a face seen as a line or on a dimension
+  (the axis or middle plane of what it sizes). The fourteen characteristics
+  each have their symbol drawn as lines (Helvetica has none of them); which
+  refer to datums is checked (form never; orientation, location but
+  position, and run-out always). On a face they stand out past the sizes on
+  that side; on a dimension in line with an end of its line (a datum at the
+  start, a frame at the far end, past the number when it stands there), or
+  after the number of a diameter. By hand: **Datum** and **Tolerance** in
+  the bar; a click on a face line or on a size's number. A round face seen
+  from its side now counts as a line (its upper outline), for surface
+  symbols too. They are placed after every view of the sheet is drawn: each
+  steps further out (or, on a size, to the other end of its line) until it
+  is clear of the sizes and their lines, the symbols, the other views, the
+  title block and what is placed already; when nothing is clear, the least
+  crowded place. Sizes on a side a cutting line runs out to now start a step
+  further out, past its letter (they stood on it).
+- **Sheets.** `sheets` on a drawing and `sheet` on a view (left out: one,
+  the first). Each sheet its own page with its frame and title block (SHEET
+  2/3); the revision table and the notes on the first; a section or a detail
+  on another sheet than its view says CUT ON SHEET 1 / FROM SHEET 1, and the
+  cutting line SHEET 2. The PDF has a page for each; `screenshot` takes a
+  `sheet`. By hand: the sheet box in the bar (*Add a sheet*, *Take off sheet
+  3* when it is empty), *Move to* for a selected view.
+- 55 commands (`add_datum`, `add_geometric_tolerance`).
+
+Verification: `test/drawing.test.html` (18 tests; new: the fitting scale,
+two sheets with a section across them and a PDF of two pages whose
+cross-reference table is right, what views cross, thread sizes and their
+text, datums and frames on faces and on sizes with where they stand and
+none on another, what is refused, what goes with a removed size or view). `tools/e2e_api.py`: by
+command and by hand for each (the outline red at 1:1 for the beam, gone at
+1:2; M30×3.5 by a click on the crest; a datum and a parallelism to it by
+clicks and typing; a view placed on sheet 2 and moved to sheet 1; a sheet
+added and taken off). Screenshots looked at: the frames, the datums and the
+thread sizes stand where they should.
+
+Not verified: frames and datums on slanted faces (they stand 10 mm out,
+along the normal, then further), a sheet so full that nothing is clear, a
+printed PDF of two pages.
 
 ## Details, angles, revisions, surface symbols, threads (2026-11-28)
 

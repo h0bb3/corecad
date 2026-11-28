@@ -31,7 +31,7 @@ import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
 import { sectionText } from '../view/section.js';
 import * as Drawing from '../drawing/model.js';
-import { measureOf, MARGIN, TITLE_BLOCK } from '../drawing/layout.js';
+import { measureOf, fittingScale, MARGIN, TITLE_BLOCK } from '../drawing/layout.js';
 import { createDrawings, today } from '../drawing/make.js';
 import { sheetToPDF } from '../drawing/pdf.js';
 import { sheetToSVG } from '../drawing/svg.js';
@@ -243,7 +243,7 @@ export const TOOLS = [
   tool('cancel_edit', 'Closes a sketch or a feature dialog that is open in the page without keeping its changes. The commands that change the model need this to be closed.'),
   tool(
     'export',
-    'The model as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), one page at its true size, to print at 100 %. Hidden parts are left out. Returned as text (step) or base64 (3mf, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
+    'The model as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. Hidden parts are left out. Returned as text (step) or base64 (3mf, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
     {
       format: str('Default "step".', { enum: ['3mf', 'step', 'stl', 'pdf'] }),
       drawing: str('For "pdf": the drawing, by id such as "d1" or by name. Left out: the newest drawing.'),
@@ -259,6 +259,7 @@ export const TOOLS = [
       max: numb('The longer side in pixels at most (default 1200).'),
       dimensions: bool('true: with the numbers that drive the model drawn on it, as the Dimensions view shows them.'),
       drawing: str('A drawing (by id or name): the picture is of its sheet, not of the 3D view.'),
+      sheet: numb('With "drawing": which of its sheets. Left out: the first.'),
     }
   ),
   tool('set_view', 'Turns the camera to a standard view and fits the model in the picture.', { view: str('The view. Left out: the camera stays turned as it is.', { enum: VIEWS }), fit: bool('Fit the model (default true).') }),
@@ -275,18 +276,19 @@ export const TOOLS = [
   tool('set_xray', 'Draws the solids see-through, with every edge showing, or solid again. Like set_section it changes how the model is shown, not the model.', { on: bool('true: see-through. false: solid.') }, ['on']),
   tool(
     'add_drawing',
-    'Starts a drawing of a part for the workshop: an empty sheet of A4 (landscape) at 1:1, with a frame and a title block that names the part and the project. add_view puts views of the part on it, add_drawing_dimension the sizes; edit_drawing changes the paper and the scale; export with format "pdf" gives it to print. A drawing is kept in the project and follows the model: change the part and the drawing shows it as it is. Returns the drawing as get_drawing does.',
+    'Starts a drawing of a part for the workshop: an empty sheet of A4 (landscape), with a frame and a title block that names the part and the project, at the largest scale of ISO 5455 (5:1, 2:1, 1:1, 1:2, 1:5, …) at which the part\'s front view, its top view below it and its view from the left beside it fit with room for their sizes. add_view puts views of the part on it, add_drawing_dimension the sizes; edit_drawing changes the paper, the scale and how many sheets it has; export with format "pdf" gives it to print. A drawing is kept in the project and follows the model: change the part and the drawing shows it as it is. Returns the drawing as get_drawing does.',
     { part: PART_ARG }
   ),
   tool(
     'edit_drawing',
-    'Changes a drawing: its name, the part it shows, the paper, the scale, and what its title block and notes say (drawing number, revision, date of issue, owner, who drew and who approved it, material, general tolerances, surface finish, notes). Views keep their places on the paper; check them with get_drawing after a change of paper or scale.',
+    'Changes a drawing: its name, the part it shows, the paper, the scale, how many sheets it has, and what its title block and notes say (drawing number, revision, date of issue, owner, who drew and who approved it, material, general tolerances, surface finish, notes). Views keep where their middles stand on the paper and grow or shrink round them with the scale; after a change of paper or scale, get_drawing says of each view what it reaches over ("crosses").',
     {
       drawing: str('The drawing: its id such as "d1", or its name. Left out: the newest drawing.'),
       name: str('Its name, in the title block.'),
       part: PART_ARG,
       sheet: str('The paper: A4 (297 × 210 mm), A3, A2, A1, A0, landscape; or "A4 portrait".', { enum: Object.keys(Drawing.SHEETS) }),
-      scale: numb('How big the part is drawn: 1 is its true size, 0.5 is 1:2, 2 is 2:1. One scale for every view; it is written in the title block.'),
+      scale: numb('How big the part is drawn: 1 is its true size, 0.5 is 1:2, 2 is 2:1. One scale for every view (a detail has its own); it is written in the title block. The scales of ISO 5455 are 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01.'),
+      sheets: numb('How many sheets it has: each its own page, with its frame and title block (SHEET 2/3); the revision table and the notes are on the first. Fewer is refused while views stand on a sheet that would go.'),
       ...Object.fromEntries(Object.entries(Drawing.FIELDS).map(([k, label]) => [k, str(`${label}: text in the title block${k === 'notes' ? ' (the notes stand above it, numbered)' : ''}. "" takes it away.${k === 'date' ? ' It is the day the drawing was made until it is given.' : ''}`)])),
     }
   ),
@@ -304,6 +306,7 @@ export const TOOLS = [
       drawing: str('The drawing: id or name. Left out: the newest drawing.'),
       look: str('Where the part is seen from: front (from -y, z up), back, left, right (from +x), top (from +z, y up), bottom, iso.', { enum: Drawing.LOOK_NAMES }),
       at: VEC('Where the middle of the view stands on the paper: [x, y] in mm from its lower left corner. The frame leaves 20 mm on the left and 10 mm on the other sides; the title block fills the lower right corner (get_drawing says where).'),
+      sheet: numb('Which sheet it stands on (edit_drawing "sheets" gives a drawing more). Left out: the first.'),
     },
     ['look', 'at']
   ),
@@ -316,6 +319,7 @@ export const TOOLS = [
       through: numb('Where the plane lies, as a coordinate of space along the axis the line runs square to: for a horizontal cut of the front view, a height z; for a vertical one, an x. Through the centre of a hole is the usual place (list_faces gives it). Left out: through the middle of the part.'),
       flip: bool('true: seen from the other side of the line (the arrows turn).'),
       at: VEC('Where the middle of the section stands on the paper: [x, y] in mm from its lower left corner.'),
+      sheet: numb('Which sheet it stands on. Left out: the sheet of the view it is cut from. On another sheet it is named SECTION A-A, CUT ON SHEET 1, and its cutting line says where it is.'),
     },
     ['view', 'cut', 'at']
   ),
@@ -328,6 +332,7 @@ export const TOOLS = [
       radius: numb('How far the piece reaches round that middle, in mm on the paper as the view is drawn now.'),
       scale: numb('The scale of the detail: 5 is 5:1. Left out: twice the scale of the view it comes from.'),
       at: VEC('Where the middle of the detail stands on the paper: [x, y] in mm.'),
+      sheet: numb('Which sheet it stands on. Left out: the sheet of the view it enlarges.'),
     },
     ['view', 'around', 'radius', 'at']
   ),
@@ -348,22 +353,55 @@ export const TOOLS = [
     },
     ['view', 'face']
   ),
-  tool('move_view', 'Moves a view on its sheet, with its dimensions.', { view: str('The view\'s id, such as "v2" (get_drawing).'), at: VEC('Where its middle stands on the paper: [x, y] in mm from the lower left corner.') }, ['view', 'at']),
+  tool(
+    'move_view',
+    'Moves a view on its sheet, or to another sheet of its drawing, with its dimensions and what else is on it.',
+    { view: str('The view\'s id, such as "v2" (get_drawing).'), at: VEC('Where its middle stands on the paper: [x, y] in mm from the lower left corner.'), sheet: numb('To another sheet: its number. Left out: it stays on its sheet.') },
+    ['view', 'at']
+  ),
   tool(
     'add_drawing_dimension',
     'Draws a size in a view of a drawing, with its number, measured from the model: between two things (two parallel faces, two holes, a hole and a face, two edges), or of one thing (a hole or a round edge: its diameter, an arc: its radius, a straight edge: its length). It is placed outside the view by itself, each new one further out. It must lie flat in that view, as a length does that is not seen shortened: the width of a plate in the front or the top view, the diameter of a hole in the view that looks into it. What it measures is kept, and the number follows the model when it changes. Refused, with the reason, when it cannot be drawn in that view.',
     {
       view: str('The view\'s id, such as "v2" (add_view, get_drawing).'),
-      from: { description: 'A face or an edge of the drawing\'s part: "this", "selected" or "pointed" (the person\'s; two selected things are a distance between them); a side name such as "left"; or { "face": index } or { "edge": index } from list_faces and list_edges.' },
+      from: { description: 'A face or an edge of the drawing\'s part: "this", "selected" or "pointed" (the person\'s; two selected things are a distance between them); a side name such as "left"; or { "face": index } or { "edge": index } from list_faces and list_edges. Or a thread: { "thread": feature id } of a revolve with a rise; its size is written as ISO 965 names it, M30×3.5 (the major diameter × the pitch), -LH when it is left-handed, and its tolerance (edit_drawing_dimension, such as "6g") after a hyphen.' },
       to: { description: 'The other one, given the same way, for a distance between two things.' },
       along: str('For a distance that runs at a slant in the view: "horizontal" or "vertical" draws only that part of it. Left out: the distance as it is.', { enum: ['horizontal', 'vertical'] }),
     },
     ['view', 'from']
   ),
-  tool('remove_from_drawing', 'Takes views, dimensions, surface symbols or rows of the revision table off their drawing, by id. A view takes with it its dimensions and symbols, and the sections and details made from it.', { ids: { type: 'array', items: { type: 'string' }, description: 'Ids of views ("v2"), dimensions ("m5"), symbols ("s7") and revisions ("r6").' } }, ['ids']),
+  tool(
+    'add_datum',
+    'Names a datum on a drawing (ISO 5459), for geometric tolerances to refer to: a face (a filled triangle on it, a line out to a square with the letter), or what a dimension sizes, the axis of a hole or a pin or the middle plane between two faces (the triangle in line with the dimension line). Letters go A, B, C, … (not I, O or Q).',
+    {
+      view: str('For a face: the view where it is seen from its side, as a line (its id, such as "v2").'),
+      face: { description: 'The face: "this", a side name such as "bottom", or { "face": index } from list_faces. A round face seen from its side is its outline above its axis.' },
+      dimension: str('Instead of a face: a dimension\'s id, such as "m5" (get_drawing).'),
+      letter: str('Its letter. Left out: the first that is free.'),
+    }
+  ),
+  tool(
+    'add_geometric_tolerance',
+    'Puts a geometric tolerance (ISO 1101) on a drawing: a frame with the symbol of its characteristic, the size of its tolerance zone and the datums it refers to (add_datum names them). On a face, with a leader whose arrow is on it: the surface itself is toleranced. On a dimension: what it sizes, the axis of a hole or the middle plane of a slot (the frame stands at the end of its dimension line, or after the number of a diameter). Form (straightness, flatness, circularity, cylindricity) refers to no datum; orientation (parallelism, perpendicularity, angularity), concentricity, symmetry and run-out refer to one at least; position and the profiles may.',
+    {
+      view: str('For a face: the view where it is seen from its side, as a line.'),
+      face: { description: 'The face: "this", a side name such as "top", or { "face": index } from list_faces.' },
+      dimension: str('Instead of a face: a dimension\'s id, such as "m5".'),
+      characteristic: str('What is toleranced.', { enum: Drawing.CHARACTERISTIC_NAMES }),
+      value: str('The tolerance as the frame writes it: "0.05", or "Ø0.1" for a round zone (the position of the axis of a hole).'),
+      datums: { type: 'array', items: { type: 'string' }, description: 'The letters of the datums it refers to, the primary first: ["A", "B"]. Up to three.' },
+    },
+    ['characteristic', 'value']
+  ),
+  tool(
+    'remove_from_drawing',
+    'Takes views, dimensions, surface symbols, datums, geometric tolerances or rows of the revision table off their drawing, by id. A view takes with it what is in it, and the sections and details made from it; a dimension the datums and tolerances on it.',
+    { ids: { type: 'array', items: { type: 'string' }, description: 'Ids of views ("v2"), dimensions ("m5"), symbols ("s7"), datums ("a8"), tolerances ("g9") and revisions ("r6").' } },
+    ['ids']
+  ),
   tool(
     'get_drawing',
-    'A drawing as it stands: its paper and scale, where the frame and the title block are, each view with where it stands and the box it fills on the paper (mm from the lower left corner), and each dimension with the number it shows, or why it cannot be drawn now. screenshot with "drawing" shows it.',
+    'A drawing as it stands: its paper, scale and sheets, where the frame and the title block are, each view with its sheet, where it stands, the box it fills on the paper (mm from the lower left corner) and what it reaches over (the frame, the title block, another view), and each dimension, symbol, datum and tolerance with what it shows, or why it cannot be drawn now. screenshot with "drawing" shows a sheet.',
     { drawing: str('The drawing: id or name. Left out: the newest drawing.') }
   ),
 ];
@@ -820,7 +858,7 @@ export function createCommands(app) {
         return { id: f.id, part: f.part, type: f.type, name: f.name, status: r?.status ?? 'unknown', ...(r?.message ? { message: r.message } : {}), ...summary(f) };
       }),
       bodies: bodyRows(),
-      drawings: Drawing.drawingsOf(st.doc).map((d) => ({ id: d.id, name: d.name, part: d.part, sheet: d.sheet, scale: Drawing.scaleText(d.scale), views: d.views.length, dimensions: d.dims.length })),
+      drawings: Drawing.drawingsOf(st.doc).map((d) => ({ id: d.id, name: d.name, part: d.part, sheet: d.sheet, scale: Drawing.scaleText(d.scale), ...(Drawing.sheetsOf(d) > 1 ? { sheets: Drawing.sheetsOf(d) } : {}), views: d.views.length, dimensions: d.dims.length })),
       editing: app.editing(),
       can_undo: store.history.canUndo,
       can_redo: store.history.canRedo,
@@ -985,12 +1023,43 @@ export function createCommands(app) {
     if (!hit?.view) throw Error(`There is no view "${id}". Views: ${Drawing.drawingsOf(doc()).flatMap((d) => d.views.map((v) => `${v.id} (${v.look}, ${d.name})`)).join(', ') || 'none'}.`);
     return hit;
   }
-  const sheetOf = async (d) => drawings.sheet(doc(), store.state.build, d.id);
+  const sheetOf = async (d, page = 1) => drawings.sheet(doc(), store.state.build, d.id, page);
+  /** Which sheet of a drawing a view, a section or a detail goes on: the one given, or else the fallback. */
+  function sheetArg(d, n, fallback = 1) {
+    if (n === undefined) return fallback;
+    const k = Drawing.sheetsOf(d);
+    if (!(Number.isInteger(n) && n >= 1 && n <= k)) throw Error(`${d.name} has ${k === 1 ? 'one sheet' : `sheets 1 to ${k}`}: there is no sheet ${n} (edit_drawing with "sheets" gives it more).`);
+    return n;
+  }
+  /** A datum or a tolerance frame is on a face of a view, or on a dimension: what the command names. */
+  function markOn(a, what) {
+    if ((a.face === undefined) === (a.dimension === undefined)) throw Error(`A ${what} is on a face (give "view" and "face") or on a dimension (give "dimension"): one of them.`);
+    if (a.dimension !== undefined) {
+      const hit = Drawing.itemById(doc(), String(a.dimension));
+      if (!hit?.dim) throw Error(`There is no dimension "${a.dimension}" on any drawing (get_drawing lists them).`);
+      if (a.view !== undefined && String(a.view) !== hit.dim.view) throw Error(`Dimension ${hit.dim.id} is in view ${hit.dim.view}, not in ${a.view}.`);
+      const v = hit.drawing.views.find((x) => x.id === hit.dim.view);
+      return { d: hit.drawing, v, on: { dim: hit.dim.id } };
+    }
+    if (a.view === undefined) throw Error('Give "view": the view where the face is seen from its side, as a line.');
+    const { drawing: d, view: v } = viewOf(a.view),
+      picks = drawingPicks(d, a.face);
+    if (picks.length !== 1 || picks[0].kind === 'thread') throw Error(`A ${what} is on one face (or on a dimension).`);
+    return { d, v, on: Drawing.pickRefFrom(picks[0].body, picks[0].kind, picks[0].index) };
+  }
+  /** What the sheet makes of a new item before it is kept: refused with the reason when it cannot be drawn. */
+  async function trialOf(next, d, v, list, id) {
+    const row = (await drawings.sheet(next, store.state.build, d.id, Drawing.sheetOfView(v)))[list].find((x) => x.id === id);
+    if (row?.problem) throw Error(row.problem);
+  }
   /** A drawing as get_drawing tells it. */
   async function drawingInfo(d) {
-    const sheet = await sheetOf(d),
+    const pages = await drawings.sheets(doc(), store.state.build, d.id),
+      sheet = pages[0],
       [w, h] = sheet.size,
-      part = partById(doc(), d.part);
+      part = partById(doc(), d.part),
+      all = (key) => pages.flatMap((p) => p[key] ?? []),
+      on = (x) => (x.on.dim ? { dimension: x.on.dim } : { face: true });
     return {
       id: d.id,
       name: d.name,
@@ -1000,23 +1069,33 @@ export function createCommands(app) {
       paper: [w, h],
       scale: Drawing.scaleText(d.scale),
       scale_factor: d.scale,
+      sheets: pages.length,
       fields: Object.fromEntries(Drawing.FIELD_NAMES.map((k) => [k, d.fields?.[k] ?? ''])),
       frame: [MARGIN.left, MARGIN.bottom, w - MARGIN.right, h - MARGIN.top],
       title_block: [round(Math.max(MARGIN.left, w - MARGIN.right - TITLE_BLOCK.width), 2), MARGIN.bottom, w - MARGIN.right, MARGIN.bottom + TITLE_BLOCK.height],
       views: d.views.map((v) => {
-        const box = sheet.views.find((x) => x.id === v.id)?.box;
-        return { id: v.id, look: v.look, ...(v.detail ? { detail: { letter: v.detail.letter, of: v.detail.of, scale: Drawing.scaleText(v.detail.scale) } } : {}), ...(v.section ? { section: { letter: v.section.letter, of: v.section.of, cut: v.section.cut, through: v.section.through, ...(v.section.flip ? { flip: true } : {}) } } : {}), at: v.at, ...(box ? { box: round(box, 2), size: round([box[2] - box[0], box[3] - box[1]], 2) } : { empty: 'the part shows nothing from here' }) };
+        const row = all('views').find((x) => x.id === v.id),
+          box = row?.box;
+        return { id: v.id, look: v.look, ...(v.detail ? { detail: { letter: v.detail.letter, of: v.detail.of, scale: Drawing.scaleText(v.detail.scale) } } : {}), ...(v.section ? { section: { letter: v.section.letter, of: v.section.of, cut: v.section.cut, through: v.section.through, ...(v.section.flip ? { flip: true } : {}) } } : {}), sheet: Drawing.sheetOfView(v), at: v.at, ...(box ? { box: round(box, 2), size: round([box[2] - box[0], box[3] - box[1]], 2) } : { empty: 'the part shows nothing from here' }), ...(row?.crosses ? { crosses: row.crosses } : {}) };
       }),
       dimensions: d.dims.map((m) => {
-        const x = sheet.dims.find((y) => y.id === m.id);
+        const x = all('dims').find((y) => y.id === m.id);
         return { id: m.id, view: m.view, ...(m.along ? { along: m.along } : {}), ...(m.tolerance ? { tolerance: m.tolerance } : {}), ...(x?.problem ? { problem: x.problem } : { shows: x?.text, value: x?.value }) };
       }),
       revisions: (d.revisions ?? []).map((r) => ({ id: r.id, rev: r.rev, description: r.description, date: r.date, ...(r.by ? { by: r.by } : {}) })),
       symbols: (d.symbols ?? []).map((x) => {
-        const row = sheet.symbols?.find((y) => y.id === x.id);
+        const row = all('symbols').find((y) => y.id === x.id);
         return { id: x.id, view: x.view, value: x.value, process: x.process, ...(row?.problem ? { problem: row.problem } : {}) };
       }),
-      how: 'Paper coordinates are mm from the lower left corner. A dimension stands outside its view: leave about 25 mm round a view for them. screenshot with "drawing" shows the sheet; export with format "pdf" gives it to print.',
+      datums: (d.datums ?? []).map((x) => {
+        const row = all('datums').find((y) => y.id === x.id);
+        return { id: x.id, view: x.view, letter: x.letter, on: on(x), ...(row?.problem ? { problem: row.problem } : { box: round(row?.box ?? [], 2) }) };
+      }),
+      tolerances: (d.frames ?? []).map((x) => {
+        const row = all('frames').find((y) => y.id === x.id);
+        return { id: x.id, view: x.view, characteristic: x.characteristic, value: x.value, datums: x.datums, on: on(x), ...(row?.problem ? { problem: row.problem } : { box: round(row?.box ?? [], 2) }) };
+      }),
+      how: 'Paper coordinates are mm from the lower left corner, on each sheet. A dimension stands outside its view: leave about 25 mm round a view for them. A view that "crosses" the frame or the title block wants moving, or a smaller scale. screenshot with "drawing" shows a sheet; export with format "pdf" gives them to print.',
     };
   }
   async function drawingChange(next, label, d) {
@@ -1031,6 +1110,12 @@ export function createCommands(app) {
   }
   /** What a dimension measures, as the agent named it: of the drawing's part. */
   function drawingPicks(d, ref) {
+    if (ref && typeof ref === 'object' && !Array.isArray(ref) && ref.thread !== undefined) {
+      const f = doc().features.find((x) => x.id === String(ref.thread));
+      if (!f || f.type !== 'revolve' || !(f.rise > 0)) throw Error(`"${ref.thread}" is not a thread: a thread is a revolve with a rise (get_state lists the features).`);
+      if (!new Set([d.part, ...descendantsOf(doc(), d.part)]).has(f.part)) throw Error(`That thread is on ${partById(doc(), f.part)?.name ?? 'another part'}, and ${d.name} shows ${partById(doc(), d.part)?.name}.`);
+      return [{ kind: 'thread', feature: f.id }];
+    }
     const scoped =
       typeof ref === 'string' && !theirWord(ref) && SIDE_NAMES.includes(ref)
         ? { side: ref, part: d.part }
@@ -1084,7 +1169,13 @@ export function createCommands(app) {
       await settled();
       const p = partOf(a.part);
       if (p.link) throw Error(`${p.name} is a linked copy: draw ${partById(doc(), p.link)?.name ?? 'the original'} instead.`);
-      const { doc: next, drawing } = Drawing.addDrawing(doc(), p.id, today());
+      // the scale at which the part's three usual views fit the paper
+      const inside = new Set([p.id, ...descendantsOf(doc(), p.id)]),
+        boxes = bodies()
+          .filter((b) => inside.has(b.part) && !b.away)
+          .map((b) => Mat.box(b.matrix, b.bbox)),
+        extent = [0, 1, 2].map((i) => (boxes.length ? Math.max(...boxes.map((b) => b[1][i])) - Math.min(...boxes.map((b) => b[0][i])) : 0)),
+        { doc: next, drawing } = Drawing.addDrawing(doc(), p.id, today(), fittingScale(extent, 'A4'));
       return drawingChange(next, 'Add ' + drawing.name, drawing);
     },
     async edit_drawing(a) {
@@ -1109,12 +1200,19 @@ export function createCommands(app) {
         if (!(Number.isFinite(a.scale) && a.scale >= 0.001 && a.scale <= 1000)) throw Error('"scale" is a positive number: 1 for true size, 0.5 for 1:2, 2 for 2:1.');
         patch.scale = a.scale;
       }
+      if (a.sheets !== undefined) {
+        if (!(Number.isInteger(a.sheets) && a.sheets >= 1 && a.sheets <= 99)) throw Error('"sheets" is a whole number from 1 to 99.');
+        const left = d.views.filter((v) => Drawing.sheetOfView(v) > a.sheets);
+        if (left.length)
+          throw Error(`${left.map((v) => `${v.id} (${Drawing.viewName(v)})`).join(', ')} ${left.length === 1 ? 'stands' : 'stand'} on sheet ${[...new Set(left.map(Drawing.sheetOfView))].join(', ')}: move ${left.length === 1 ? 'it' : 'them'} to another sheet (move_view with "sheet") or take ${left.length === 1 ? 'it' : 'them'} off first.`);
+        patch.sheets = a.sheets;
+      }
       for (const k of Drawing.FIELD_NAMES) {
         if (a[k] === undefined) continue;
         if (a[k] !== null && typeof a[k] !== 'string') throw Error(`"${k}" is a text.`);
         (patch.fields ??= {})[k] = (a[k] ?? '').trim();
       }
-      if (!Object.keys(patch).length) throw Error(`Say what to change: name, part, sheet, scale, or ${Drawing.FIELD_NAMES.join(', ')}.`);
+      if (!Object.keys(patch).length) throw Error(`Say what to change: name, part, sheet, scale, sheets, or ${Drawing.FIELD_NAMES.join(', ')}.`);
       let next = Drawing.editDrawing(doc(), d.id, patch);
       // a dimension of another part means nothing on this one
       if (patch.part && patch.part !== d.part) next = Drawing.removeItems(next, d.id, d.dims.map((m) => m.id));
@@ -1134,7 +1232,7 @@ export function createCommands(app) {
       const d = drawingOf(a.drawing);
       if (!Drawing.LOOKS[a.look]) throw Error(`"look" is one of ${Drawing.LOOK_NAMES.join(', ')}.`);
       if (!Array.isArray(a.at) || a.at.length !== 2 || !a.at.every(Number.isFinite)) throw Error('"at" is [x, y] on the paper, in mm from its lower left corner.');
-      const { doc: next, view: v } = Drawing.addView(doc(), d.id, a.look, a.at),
+      const { doc: next, view: v } = Drawing.addView(doc(), d.id, a.look, a.at, sheetArg(d, a.sheet)),
         info = await drawingChange(next, `Add a ${a.look} view to ${d.name}`, d);
       return { view: info.views.find((x) => x.id === v.id), drawing: info };
     },
@@ -1155,7 +1253,7 @@ export function createCommands(app) {
         hi = Math.max(...boxes.map((b) => b[1][axis])),
         through = a.through ?? (lo + hi) / 2;
       if (through <= lo + 1e-6 || through >= hi - 1e-6) throw Error(`A plane at ${name} = ${round(through, 3)} misses the part: it reaches from ${name} = ${round(lo, 3)} to ${round(hi, 3)}.`);
-      const { doc: next, view: v } = Drawing.addSectionView(doc(), d.id, { of: of.id, cut: a.cut, through, flip: !!a.flip, at: a.at }),
+      const { doc: next, view: v } = Drawing.addSectionView(doc(), d.id, { of: of.id, cut: a.cut, through, flip: !!a.flip, at: a.at, sheet: sheetArg(d, a.sheet, Drawing.sheetOfView(of)) }),
         info = await drawingChange(next, `Add section ${v.section.letter}-${v.section.letter} to ${d.name}`, d);
       return { view: info.views.find((x) => x.id === v.id), plane: `${name} = ${round(through, 3)}`, drawing: info };
     },
@@ -1168,7 +1266,8 @@ export function createCommands(app) {
       if (!pair(a.around) || !pair(a.at)) throw Error('"around" and "at" are [x, y] on the paper, in mm from its lower left corner.');
       if (!(a.radius > 0)) throw Error('"radius" is a positive number of mm on the paper.');
       if (a.scale !== undefined && !(Number.isFinite(a.scale) && a.scale > 0 && a.scale <= 1000)) throw Error('"scale" is a positive number: 5 for 5:1.');
-      const sheet = await sheetOf(d),
+      const page = sheetArg(d, a.sheet, Drawing.sheetOfView(of)),
+        sheet = await sheetOf(d, Drawing.sheetOfView(of)),
         sv = sheet.views.find((x) => x.id === of.id);
       if (!sv?.box) throw Error(`The ${Drawing.viewName(of)} view shows nothing to enlarge.`);
       const [x0, y0, x1, y1] = sv.box;
@@ -1177,7 +1276,7 @@ export function createCommands(app) {
       const ownAt = of.at,
         centre = [sv.centre[0] + (a.around[0] - ownAt[0]) / sv.scale, sv.centre[1] + (a.around[1] - ownAt[1]) / sv.scale],
         scale = a.scale ?? 2 * sv.scale,
-        { doc: next, view: v } = Drawing.addDetailView(doc(), d.id, { of: of.id, centre: round(centre, 4), radius: round(a.radius / sv.scale, 4), scale, at: a.at }),
+        { doc: next, view: v } = Drawing.addDetailView(doc(), d.id, { of: of.id, centre: round(centre, 4), radius: round(a.radius / sv.scale, 4), scale, at: a.at, sheet: page }),
         info = await drawingChange(next, `Add detail ${v.detail.letter} to ${d.name}`, d);
       return { view: info.views.find((x) => x.id === v.id), drawing: info };
     },
@@ -1201,18 +1300,58 @@ export function createCommands(app) {
       const picks = drawingPicks(d, a.face);
       if (picks.length !== 1) throw Error('A surface symbol is on one face.');
       const ref = Drawing.pickRefFrom(picks[0].body, picks[0].kind, picks[0].index),
-        { doc: next, symbol } = Drawing.addSymbol(doc(), d.id, { view: v.id, face: ref, value: (a.value ?? '').trim(), process: a.process ?? 'any' }),
-        trial = (await drawings.sheet(next, store.state.build, d.id)).symbols.find((x) => x.id === symbol.id);
-      if (trial?.problem) throw Error(trial.problem);
+        { doc: next, symbol } = Drawing.addSymbol(doc(), d.id, { view: v.id, face: ref, value: (a.value ?? '').trim(), process: a.process ?? 'any' });
+      await trialOf(next, d, v, 'symbols', symbol.id);
       const info = await drawingChange(next, `Surface symbol on ${d.name}`, d);
       return { symbol: info.symbols.find((x) => x.id === symbol.id), drawing: info };
+    },
+    async add_datum(a) {
+      free();
+      await settled();
+      const { d, v, on } = markOn(a, 'datum');
+      let letter = null;
+      if (a.letter !== undefined) {
+        letter = String(a.letter).trim().toUpperCase();
+        if (letter.length !== 1 || !Drawing.DATUM_LETTERS.includes(letter)) throw Error('A datum\'s letter is one capital letter, not I, O or Q.');
+      }
+      const taken = new Set((d.datums ?? []).map((x) => x.letter));
+      if (letter && taken.has(letter)) throw Error(`${d.name} has a datum ${letter} already.`);
+      if (!letter && taken.size >= Drawing.DATUM_LETTERS.length) throw Error(`Every datum letter is taken on ${d.name}.`);
+      const { doc: next, datum } = Drawing.addDatum(doc(), d.id, { view: v.id, on, letter });
+      await trialOf(next, d, v, 'datums', datum.id);
+      const info = await drawingChange(next, `Datum ${datum.letter} on ${d.name}`, d);
+      return { datum: info.datums.find((x) => x.id === datum.id), drawing: info };
+    },
+    async add_geometric_tolerance(a) {
+      free();
+      await settled();
+      const takes = Drawing.CHARACTERISTICS[a.characteristic];
+      if (!takes) throw Error(`"characteristic" is one of ${Drawing.CHARACTERISTIC_NAMES.join(', ')}.`);
+      if (typeof a.value !== 'string' || !a.value.trim()) throw Error('"value" is the tolerance as the frame writes it, such as "0.05" or "Ø0.1".');
+      const value = a.value.trim().replace(/^(dia|⌀)\s*/i, 'Ø');
+      if (value.length > 16) throw Error('That value is long for a tolerance frame: write the zone ("0.05", "Ø0.1"), and the rest in the notes.');
+      if (a.datums !== undefined && (!Array.isArray(a.datums) || !a.datums.every((l) => typeof l === 'string'))) throw Error('"datums" lists letters, such as ["A", "B"].');
+      const datums = (a.datums ?? []).map((l) => l.trim().toUpperCase()),
+        name = a.characteristic.replace('_', ' ');
+      if (datums.length > 3) throw Error('A tolerance refers to three datums at most.');
+      if (new Set(datums).size !== datums.length) throw Error('Each datum once.');
+      if (takes === 'never' && datums.length) throw Error(`The ${name} of a feature is of the feature alone: it refers to no datum.`);
+      if (takes === 'must' && !datums.length) throw Error(`${name[0].toUpperCase() + name.slice(1)} is measured from a datum: give "datums" (add_datum names one).`);
+      const { d, v, on } = markOn(a, 'tolerance'),
+        letters = new Set((d.datums ?? []).map((x) => x.letter)),
+        missing = datums.filter((l) => !letters.has(l));
+      if (missing.length) throw Error(`There is no datum ${missing.join(', ')} on ${d.name}: add_datum names one.`);
+      const { doc: next, frame } = Drawing.addFrame(doc(), d.id, { view: v.id, on, characteristic: a.characteristic, value, datums });
+      await trialOf(next, d, v, 'frames', frame.id);
+      const info = await drawingChange(next, `${name[0].toUpperCase() + name.slice(1)} on ${d.name}`, d);
+      return { tolerance: info.tolerances.find((x) => x.id === frame.id), drawing: info };
     },
     async move_view(a) {
       free();
       await settled();
       const { drawing: d, view: v } = viewOf(a.view);
       if (!Array.isArray(a.at) || a.at.length !== 2 || !a.at.every(Number.isFinite)) throw Error('"at" is [x, y] on the paper, in mm from its lower left corner.');
-      const info = await drawingChange(Drawing.moveView(doc(), v.id, a.at), `Move the ${v.look} view of ${d.name}`, d);
+      const info = await drawingChange(Drawing.moveView(doc(), v.id, a.at, sheetArg(d, a.sheet, Drawing.sheetOfView(v))), `Move the ${v.look} view of ${d.name}`, d);
       return { view: info.views.find((x) => x.id === v.id), drawing: info };
     },
     async add_drawing_dimension(a) {
@@ -1222,12 +1361,15 @@ export function createCommands(app) {
       if (a.along !== undefined && !['horizontal', 'vertical'].includes(a.along)) throw Error('"along" is "horizontal" or "vertical".');
       const picks = [...drawingPicks(d, a.from), ...(a.to !== undefined ? drawingPicks(d, a.to) : [])];
       if (picks.length > 2) throw Error(`That is ${picks.length} things: a dimension is of one thing, or between two.`);
-      // the same test the sheet makes, now, so that what cannot be drawn is refused with its reason
-      const g = measureOf({ along: a.along ?? null }, picks, Drawing.viewAxes(d, v), Drawing.viewName(v)),
-        refs = picks.map((p) => Drawing.pickRefFrom(p.body, p.kind, p.index)),
-        { doc: next, dim } = Drawing.addDim(doc(), d.id, { view: v.id, from: refs[0], to: refs[1] ?? null, along: a.along ?? null }),
-        info = await drawingChange(next, `Add a dimension to ${d.name}`, d);
-      return { dimension: info.dimensions.find((x) => x.id === dim.id) ?? { id: dim.id, value: round(g.value) }, drawing: info };
+      const threaded = picks.some((p) => p.kind === 'thread');
+      if (threaded && picks.length > 1) throw Error('The size of a thread is of the thread alone: give it without "to".');
+      // the same test the sheet makes, now, so that what cannot be drawn is refused with its reason (a thread's needs the sheet's lines)
+      if (!threaded) measureOf({ along: a.along ?? null }, picks, Drawing.viewAxes(d, v), Drawing.viewName(v));
+      const refs = picks.map((p) => (p.kind === 'thread' ? p : Drawing.pickRefFrom(p.body, p.kind, p.index))),
+        { doc: next, dim } = Drawing.addDim(doc(), d.id, { view: v.id, from: refs[0], to: refs[1] ?? null, along: a.along ?? null });
+      if (threaded) await trialOf(next, d, v, 'dims', dim.id);
+      const info = await drawingChange(next, `Add a dimension to ${d.name}`, d);
+      return { dimension: info.dimensions.find((x) => x.id === dim.id) ?? { id: dim.id }, drawing: info };
     },
     async edit_drawing_dimension(a) {
       free();
@@ -1246,7 +1388,7 @@ export function createCommands(app) {
       if (!Array.isArray(a.ids) || !a.ids.length) throw Error('"ids" lists views and dimensions, such as ["m5"].');
       const hits = a.ids.map((id) => {
         const hit = Drawing.itemById(doc(), String(id));
-        if (!hit) throw Error(`There is no view or dimension "${id}" on any drawing.`);
+        if (!hit) throw Error(`There is nothing "${id}" on any drawing (get_drawing lists what is on one).`);
         return hit;
       });
       if (new Set(hits.map((h) => h.drawing.id)).size > 1) throw Error('Those are on several drawings: take them off one drawing at a time.');
@@ -1679,10 +1821,10 @@ export function createCommands(app) {
       if (format === 'pdf') {
         if (a.part !== undefined || a.per_part !== undefined) throw Error('A PDF is of a drawing: give "drawing", not "part" or "per_part".');
         const d = drawingOf(a.drawing),
-          sheet = await sheetOf(d),
-          bytes = sheetToPDF(sheet, { title: `${partById(doc(), d.part)?.name ?? ''} - ${d.name}` }),
+          pages = await drawings.sheets(doc(), store.state.build, d.id),
+          bytes = sheetToPDF(pages, { title: `${partById(doc(), d.part)?.name ?? ''} - ${d.name}` }),
           name = app.filename({ meta: { name: `${doc().meta.name} - ${d.name}` } }) + '.pdf',
-          missing = sheet.dims.filter((x) => x.problem).map((x) => ({ id: x.id, problem: x.problem }));
+          missing = pages.flatMap((p) => [...p.dims, ...p.symbols, ...p.datums, ...p.frames]).filter((x) => x.problem).map((x) => ({ id: x.id, problem: x.problem }));
         if (a.download) {
           app.download(new Blob([bytes], { type: 'application/pdf' }), name);
           return { format, filename: name, bytes: bytes.length, downloaded: true, ...(missing.length ? { not_drawn: missing } : {}) };
@@ -1709,7 +1851,7 @@ export function createCommands(app) {
       if (a.drawing !== undefined) {
         if (a.dimensions !== undefined) throw Error('"dimensions" is for the 3D view; a drawing shows its own.');
         const d = drawingOf(a.drawing),
-          sheet = await sheetOf(d),
+          sheet = await sheetOf(d, a.sheet ?? 1),
           img = new Image();
         img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sheetToSVG(sheet));
         await img.decode();
@@ -1718,7 +1860,7 @@ export function createCommands(app) {
         out.width = Math.round(sheet.size[0] * k);
         out.height = Math.round(sheet.size[1] * k);
         out.getContext('2d').drawImage(img, 0, 0, out.width, out.height);
-        return { png: out.toDataURL('image/png'), width: out.width, height: out.height, drawing: d.id };
+        return { png: out.toDataURL('image/png'), width: out.width, height: out.height, drawing: d.id, sheet: sheet.page };
       }
       const numbers = a.dimensions === undefined ? null : app.showDimensions(a.dimensions),
         shot = view.snapshot();

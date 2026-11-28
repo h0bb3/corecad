@@ -1,6 +1,6 @@
 // Drawings made from the model as it is built: the lines of each view from the kernel (kept until the
 // model or the part changes), the dimensions found again on the built bodies, all laid out on the sheet.
-import { drawingById, viewAxes, planeOf, sourceOf, resolvePick } from './model.js';
+import { drawingById, viewAxes, planeOf, sourceOf, resolvePick, sheetsOf } from './model.js';
 import { composeSheet } from './layout.js';
 import { partById, descendantsOf, sceneOf } from '../doc/parts.js';
 
@@ -46,32 +46,49 @@ export function createDrawings(kernel) {
     return new Map(d.views.map((v) => [v.id, cache.get(keyOf(specs.get(v.id)))]));
   }
 
+  /** Each sheet of a drawing (drawing/layout.js), or the one `page` names. */
+  async function compose(doc, build, id, page = null) {
+    const d = drawingById(doc, id);
+    if (!d) throw Error(`There is no drawing "${id}".`);
+    const part = partById(doc, d.part),
+      lines = await linesOf(doc, d),
+      bodies = bodiesOf(doc, build, d.part),
+      picks = new Map(
+        d.dims.map((m) => {
+          const ps = [m.from, ...(m.to ? [m.to] : [])].map((ref) => resolvePick(ref, bodies));
+          return [m.id, ps.every(Boolean) ? ps : null];
+        })
+      );
+    for (const sym of d.symbols ?? []) {
+      const hit = resolvePick(sym.face, bodies);
+      picks.set(sym.id, hit ? [hit] : null);
+    }
+    for (const x of [...(d.datums ?? []), ...(d.frames ?? [])])
+      if (!x.on.dim) {
+        const hit = resolvePick(x.on, bodies);
+        picks.set(x.id, hit ? [hit] : null);
+      }
+    const names = { part: part?.name ?? '?', project: doc.meta.name, date: today() },
+      one = (n) => composeSheet({ drawing: d, names, lines, bodies, picks, page: n });
+    if (page !== null) {
+      if (!(Number.isInteger(page) && page >= 1 && page <= sheetsOf(d))) throw Error(`${d.name} has ${sheetsOf(d) === 1 ? 'one sheet' : `sheets 1 to ${sheetsOf(d)}`}: there is no sheet ${page}.`);
+      return one(page);
+    }
+    return Array.from({ length: sheetsOf(d) }, (_, i) => one(i + 1));
+  }
+
   return {
     bodiesOf,
     /**
-     * A drawing on its sheet (drawing/layout.js), from the document and what the kernel last built of it.
+     * A sheet of a drawing (drawing/layout.js), from the document and what the kernel last built of it.
      * @param {object} doc
      * @param {{ bodies: object[], used: object }} build  store.state.build
      * @param {string} id  the drawing
+     * @param {number} [page]  which of its sheets (the first)
      */
-    async sheet(doc, build, id) {
-      const d = drawingById(doc, id);
-      if (!d) throw Error(`There is no drawing "${id}".`);
-      const part = partById(doc, d.part),
-        lines = await linesOf(doc, d),
-        bodies = bodiesOf(doc, build, d.part),
-        picks = new Map(
-          d.dims.map((m) => {
-            const ps = [m.from, ...(m.to ? [m.to] : [])].map((ref) => resolvePick(ref, bodies));
-            return [m.id, ps.every(Boolean) ? ps : null];
-          })
-        );
-      for (const sym of d.symbols ?? []) {
-        const hit = resolvePick(sym.face, bodies);
-        picks.set(sym.id, hit ? [hit] : null);
-      }
-      return composeSheet({ drawing: d, names: { part: part?.name ?? '?', project: doc.meta.name, date: today() }, lines, bodies, picks });
-    },
+    sheet: (doc, build, id, page = 1) => compose(doc, build, id, page),
+    /** Every sheet of a drawing, in order. */
+    sheets: (doc, build, id) => compose(doc, build, id),
     viewAxes,
   };
 }

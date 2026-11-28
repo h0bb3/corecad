@@ -1401,8 +1401,9 @@ main {
 }
 .sheet-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 16px;
   font-size: 11px;
   color: var(--muted);
@@ -1476,6 +1477,17 @@ main {
   fill: none;
   stroke: var(--accent);
   stroke-width: 0.8;
+}
+.sheet-paper svg .ghost {
+  fill: #147d7008;
+  stroke: var(--accent);
+  stroke-width: 0.5;
+  stroke-dasharray: 3 1.5;
+  pointer-events: none;
+}
+.sheet-paper svg .ghost.bad {
+  fill: #c0392b10;
+  stroke: #c0392b;
 }
 .sheet-paper svg .mark-box {
   fill: #147d7010;
