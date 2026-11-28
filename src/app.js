@@ -64,10 +64,30 @@ import { MARGIN } from './drawing/layout.js';
 import { clickables, thingAt } from './drawing/pick.js';
 import { sheetToSVG } from './drawing/svg.js';
 import { sheetToPDF } from './drawing/pdf.js';
+import { createSharePage, createShareDialog } from './share/page.js';
+import { importOf, copyBeside } from './doc/library.js';
 
 const $ = (s) => document.querySelector(s),
   id = (s) => document.getElementById(s),
   store = createStore();
+// Shared folders and files (src/share/), kept by the store at vibedit.app.
+// SHARE_LIVE: the store is deployed there. Until it is, shared folders are only there with
+// ?store=<a store on this computer> (development, tests): a store elsewhere is never taken from the
+// address, for this page would send it the tokens of the links it knows.
+const SHARE_LIVE = false;
+const SHARE_STORE = (() => {
+  const asked = new URLSearchParams(location.search).get('store');
+  if (asked && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(asked)) return asked;
+  return SHARE_LIVE ? 'https://vibedit.app/CoreCAD/store' : null;
+})();
+const share = SHARE_STORE
+  ? createSharePage({
+      base: SHARE_STORE,
+      page: location.origin + location.pathname,
+      keySuffix: (new URLSearchParams(location.search).has('test') ? '.test' : '') + (SHARE_LIVE && SHARE_STORE.startsWith('https://vibedit.app/') ? '' : '.dev'),
+      doc: () => store.state.doc,
+    })
+  : null;
 let editor = null,
   sketchSession = null,
   draft = null,
@@ -1116,6 +1136,8 @@ function renderFeatureActions() {
     )}: position, rotation and parent · M">Move</button><button data-action="copy-part" title="A copy of its own, with its own history, free to change">Copy</button><button data-action="link-part" title="A linked copy: it shows this part in another place and changes with it">Linked copy</button>${
       p.link
         ? '<button data-action="unlink-part" title="Make this linked copy a part of its own, with its own history">Unlink</button>'
+        : p.source
+        ? `<button data-action="update-import" title="Bring it to the newest version of its file (${esc(p.source.name)})">Update</button><button data-action="unlink-part" title="Make it the project's own, to change: it no longer follows its file">Unlink</button>`
         : ''
     }<button data-action="rename-part" title="Rename this part">Rename</button>${
       p.link ? '' : '<button data-action="new-drawing" title="A drawing of this part for the workshop: views, sizes and a title block, to print as PDF">Drawing</button>'
@@ -1252,7 +1274,10 @@ function renderBrowser() {
         open = !collapsed.has(p.id),
         source = p.link ? partById(doc, p.link) : null,
         inside = p.group ? childrenOf(doc, p.id).length : 0;
-      const note = p.group
+      const newer = p.source ? share?.newestOf(p.source.link) : undefined;
+      const note = p.source
+        ? `v${p.source.version} of ${p.source.name}${newer > p.source.version ? ` · v${newer} is out` : ''}`
+        : p.group
         ? inside
           ? `${inside} ${inside === 1 ? 'part' : 'parts'}`
           : 'empty'
@@ -1280,7 +1305,7 @@ function renderBrowser() {
                 p.group ? 'what is in this group' : 'the history of this part'
               }">${open ? '▾' : '▸'}</button>`
             : '<span class="twist"></span>'
-        }<span class="feature-symbol">${p.group ? '▤' : p.link ? '⧉' : fs.length ? '⬢' : '▢'}</span><span class="tree-name">${esc(
+        }<span class="feature-symbol">${p.source ? '⇲' : p.group ? '▤' : p.link ? '⧉' : fs.length ? '⬢' : '▢'}</span><span class="tree-name">${esc(
           p.name
         )}</span>${note ? `<span class="part-note">${esc(note)}</span>` : ''}<button class="swatch" data-part-colour="${
           p.id
@@ -1345,16 +1370,25 @@ function renderBrowser() {
   }`;
   renderFeatureActions();
 }
-let shownError = '';
-store.subscribe((state) => {
-  id('project-name').textContent = state.doc.meta.name;
-  document.title = state.doc.meta.name + ' — CoreCAD';
+let shownError = '',
+  shownRefusal = 0;
+/** Where the project is kept: in this browser, or a shared file it came from. */
+function renderSaveState(state) {
+  const from = share?.opened();
   id('save-state').textContent = state.saveError
     ? 'Autosave unavailable · Download a copy'
+    : from
+    ? `Shared file ${from.name} · v${from.base}`
     : state.saved
     ? 'Saved in this browser'
     : 'Local project';
-  id('save-state').title = state.saveError || 'Use Save to keep a portable copy of your project.';
+  id('save-state').title =
+    state.saveError || (from ? `The project came from the shared file ${from.name}, version ${from.version}. Shared saves it there as a new version.` : 'Use Save to keep a portable copy of your project.');
+}
+store.subscribe((state) => {
+  id('project-name').textContent = state.doc.meta.name;
+  document.title = state.doc.meta.name + ' — CoreCAD';
+  renderSaveState(state);
   if (selectedPart && !partById(viewDoc(), selectedPart)) selectedPart = null;
   id('welcome').hidden = !!(editor || draft || mover || state.doc.features.length || state.doc.parts.length);
   id('status-dot').className = 'status-dot' + (state.busy ? ' busy' : state.error ? ' error' : '');
@@ -1387,6 +1421,10 @@ store.subscribe((state) => {
   if (error && error !== shownError) {
     shownError = error;
     toast(error);
+  }
+  if (state.refused && state.refused.n !== shownRefusal) {
+    shownRefusal = state.refused.n;
+    toast(state.refused.message);
   }
   if (state.build !== lastBuild) {
     lastBuild = state.build;
@@ -2602,7 +2640,7 @@ function duplicatePart(linked) {
   const p = partById(store.state.doc, selectedPart);
   if (!p) return;
   try {
-    const c = copyPart(store.state.doc, p.id, { linked });
+    const c = copyBeside(store.state.doc, p.id, { linked });
     selectedFeature = null;
     selectedPart = c.id;
     store.commit(c.doc, (linked ? 'Linked copy of ' : 'Copy of ') + p.name);
@@ -2702,8 +2740,13 @@ const actions = {
   'move-part': () => startMove(selectedPart ?? homePart()),
   'copy-part': () => duplicatePart(false),
   'link-part': () => duplicatePart(true),
-  'unlink-part': () => {
+  'unlink-part': async () => {
     const p = partById(store.state.doc, selectedPart);
+    if (p?.source) {
+      const r = await api.run('unlink_part', { part: p.id });
+      toast(r.ok ? `${p.name} is the project's own now: it no longer follows its file.` : r.error);
+      return;
+    }
     if (!p?.link) return;
     try {
       const u = unlinkPart(store.state.doc, p.id);
@@ -2837,6 +2880,13 @@ const actions = {
   },
   open: () => id('file-input').click(),
   import: () => id('import-input').click(),
+  shared: () => shareDialog?.open(),
+  'update-import': async () => {
+    const g = importOf(store.state.doc, selectedPart);
+    if (!g) return;
+    const r = await api.run('update_import', { part: g.id });
+    toast(r.ok ? r.result.note ?? `${g.name} now shows version ${r.result.version} of its file (${r.result.kept} parts kept, ${r.result.added} new, ${r.result.removed} gone).` : r.error);
+  },
   'export-part': () => actions['export-menu'](true),
   'export-menu': (onlySelected = false) => {
     showModal(
@@ -4192,6 +4242,7 @@ renderToggles();
 // The command set for scripts and agents (src/api/commands.js): it changes the model through
 // the same store as the controls above, so what it does is undoable, autosaved and shown.
 const api = createCommands({
+  share,
   store,
   view,
   editing: () => !!(editor || draft || mover),
@@ -4472,6 +4523,36 @@ if (!new URLSearchParams(location.search).has('test')) {
 }
 // Inspection and coordinate helpers for browser automation, and the commands. The modelling
 // tests in tools/e2e.py edit with actual pointer/key events; tools/e2e_api.py uses the commands.
+// The Shared dialog, and a link to a shared folder or file that the page was opened with (#shared=...).
+const shareDialog = share
+  ? createShareDialog(share, { showModal, closeModal, toast, run: api.run, setKind: (k) => modal && (modal.kind = k) })
+  : null;
+if (share) {
+  id('shared-button').hidden = false;
+  share.on(() => {
+    renderBrowser();
+    renderSaveState(store.state);
+  });
+  // which versions the linked imports show, and whether a newer one is out
+  let checking = null;
+  const links = () => store.state.doc.parts.filter((p) => p.source).map((p) => p.source.link);
+  store.subscribe(() => {
+    clearTimeout(checking);
+    checking = setTimeout(() => share.check(links()), 500);
+  });
+  setInterval(() => document.hidden || share.check(links()), 120_000);
+  // a link opened in this tab: when the page loads with it, or put into the address of a tab that is open
+  const arrived = () => {
+    const link = new URLSearchParams(location.hash.slice(1)).get('shared');
+    if (!link) return;
+    // the link is not left in the address bar, nor in the history of this tab
+    history.replaceState(null, '', location.pathname + location.search);
+    if (modal && modal.kind !== 'shared') closeModal();
+    shareDialog.open(link);
+  };
+  window.addEventListener('hashchange', arrived);
+  arrived();
+}
 window.corecad = {
   /** This tab's build (src/version.js). checkUpdate(read) looks what is published: the newer build, or null. */
   version: BUILD,

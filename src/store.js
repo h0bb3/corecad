@@ -2,6 +2,7 @@ import { createDocument } from './doc/model.js';
 import { createHistory } from './doc/history.js';
 import { createKernel } from './kernel/client.js';
 import { restore, autosave } from './persist.js';
+import { libraryRefusal } from './doc/library.js';
 export function createStore() {
   const listeners = new Set(),
     kernel = createKernel();
@@ -24,6 +25,8 @@ export function createStore() {
     saveError: '',
     saved: false,
     progress: null,
+    // the last change that was not made, and why: { message, n } (a linked import is kept as its file has it)
+    refused: null,
   };
   const emit = () => listeners.forEach((fn) => fn(state));
   async function rebuild() {
@@ -90,12 +93,23 @@ export function createStore() {
       fn(state);
       return () => listeners.delete(fn);
     },
+    /** Makes `next` the document. Returns false, and says why in state.refused, when it would change a linked import. */
     commit(next, label) {
+      const refused = libraryRefusal(state.doc, next);
+      if (refused) {
+        state.refused = { message: refused, n: (state.refused?.n ?? 0) + 1 };
+        if (preview) {
+          preview = null;
+          rebuild();
+        } else emit();
+        return false;
+      }
       preview = null;
       next = { ...next, meta: { ...next.meta, modified: new Date().toISOString() } };
       state.doc = history.commit(next, label);
       save();
       rebuild();
+      return true;
     },
     undo() {
       preview = null;

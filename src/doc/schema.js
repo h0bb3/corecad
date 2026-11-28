@@ -2,6 +2,7 @@ import { DocError } from '../core/errors.js';
 import { validateFeature } from './features.js';
 import { PART_ID, COLOR } from './parts.js';
 import { validateDrawings } from '../drawing/model.js';
+import { validateSource } from './library.js';
 
 const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 
@@ -79,6 +80,7 @@ export function validateDocument(doc) {
       )
     )
       errors.push(`${name}: a painted face needs its body, its labels and a colour written #rrggbb.`);
+    errors.push(...validateSource(p, name));
   }
   for (const p of parts.values()) {
     const name = p.name || p.id;

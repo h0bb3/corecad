@@ -159,6 +159,11 @@ test('who may connect as a tab: the right page, a real code, real tools, and in 
   assert.equal((await tab({ origin: 'http://localhost:8000' }).gone).code, 4403, 'localhost only when allowed');
   assert.equal((await tab({ code: 'short' }).gone).code, 4401);
   assert.equal((await tab({ tools: [] }).gone).code, 4400);
+  const many = (n) => Array.from({ length: n }, (_, i) => ({ name: 'tool_' + i, description: 'A tool.', inputSchema: { type: 'object', properties: {} } }));
+  assert.equal((await tab({ code: 'manytoolsmanytoolsmany', tools: many(129) }).gone).code, 4400, '128 tools at most');
+  const full = tab({ code: 'manytoolsmanytoolsmanz', tools: many(128) });
+  await full.ready;
+  full.ws.close();
   assert.equal((await tab({ tools: [{ name: 'Bad Name', description: 'x', inputSchema: {} }] }).gone).code, 4400);
   assert.equal((await tab({ tools: [{ name: 'corecad_status', description: 'x', inputSchema: {} }] }).gone).code, 4400, 'the bridge\'s own tool cannot be taken');
   assert.equal((await tab({ hello: false }).gone).code, 4408);

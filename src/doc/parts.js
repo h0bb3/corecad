@@ -344,6 +344,9 @@ export function appearanceOf(doc, item, faces) {
 const FEATURE_REF = /^(f[1-9][0-9]*)(\/.*)?$/;
 /** Every string in `value` that names a feature of `features` (an id, or a face label that starts
  *  with one) or a part of `parts` is renamed. Names given by people are left alone. */
+export function renameRefs(value, features, parts, key = '') {
+  return renamed(value, features, parts, key);
+}
 function renamed(value, features, parts, key = '') {
   if (typeof value === 'string') {
     if (key === 'name') return value;

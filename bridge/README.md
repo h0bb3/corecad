@@ -97,6 +97,11 @@ client, so it cannot announce a changed list (`notifications/tools/list_changed`
   TLS.
 - `test/relay.test.js`: `npm test`, with the SDK's own MCP client on one side
   and a stand-in tab on the other.
+- `store.js`: the store of shared folders and files (see below), with no
+  server of its own either: a host gives it requests (`handle(req, res, op)`).
+  `server.js` mounts it at `{BASE}/store` when `STORE_DIR` is set
+  (`STORE_DEV=1`: `Authorization: Bearer dev` counts as signed in, for
+  tickets). `test/store.test.js` tests it through the page's own client.
 - `../src/api/bridge.js`: the tab's end. `../tools/e2e_bridge.py`: the whole
   chain with the real page and the real kernel.
 - `../src/api/mirror.js`: what a tab shows a watching page and what comes
@@ -107,6 +112,43 @@ The public CoreCAD connects to the relay mounted at `vibedit.app/CoreCAD`
 (the same `relay.js`, in that server). `?bridge=ws://localhost:8787/CoreCAD/ws`
 points a page at a relay on your own machine instead; only localhost is
 accepted there.
+
+Relay 0.3.0 takes 128 tools from a tab (64 before): CoreCAD has 64 commands
+where it has shared folders.
+
+## The store: shared folders and files
+
+`store.js` keeps folders and files for CoreCAD pages that hold their links
+(`docs/COMMANDS.md`, "Shared folders and files"). It keeps only what the page
+sealed: names, versions of files and keys are encrypted in the browser
+(`src/share/crypto.js`), and a link's secret never leaves it (the page sends a
+token made from the secret; the store keeps the token's hash). What the store
+decides is who may do what:
+
+- A request names a link (the id of the folder or file it opens) and its
+  token. It reaches that folder or file and what is under it, never above.
+- `view` reads; `edit` also makes folders and files, saves versions, renames,
+  and uses the bin; `owner` also makes links of any kind and takes off any
+  link at or under it. Any link makes view links to what it reaches; they go
+  when it goes. A top folder keeps one owner link at least.
+- Every save is a new version, and names the version it was made from: it is
+  refused (409) when someone saved since. The bin keeps things 30 days.
+- A top folder needs a ticket, which only a signed-in person of the host gets
+  (`identify(req)`); what is under it counts for that person (by default
+  200 MB, 5000 folders and files, 20 top folders), who can also delete a top
+  folder of theirs for good (`mine`, `mine-delete`).
+
+| `POST {BASE}/store/…` | Body | Answer |
+|---|---|---|
+| `ticket` | (signed in) | `{ ticket, expires, used, quota, topFolders, maxTopFolders }` |
+| `root` | `{ ticket, node: { id, name }, link: { h, wrap, note? } }` | a top folder with its owner link |
+| `node` | `{ link, token, node }` | the path from the link's folder to it, sealed; its children or versions; its links |
+| `read` | `{ link, token, node, version }` | the sealed bytes |
+| `create` | `{ link, token, parent, node: { id, kind, name, wrap } }` | a folder or an empty file |
+| `save` | a line of JSON `{ link, token, node, base }`, then the sealed bytes | `{ version }`, or 409 with the newest |
+| `rename`, `delete` | `{ link, token, node, name }`, `{ …, deleted }` | |
+| `link-add`, `link-remove` | `{ link, token, node, add: { h, kind, wrap, note? } }`, `{ …, id }` | |
+| `mine`, `mine-delete` | (signed in), `{ id }` | the person's top folders and space |
 
 ## The messages between tab and relay
 

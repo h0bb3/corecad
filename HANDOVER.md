@@ -7,8 +7,8 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
 
 - [docs/STATUS.md](docs/STATUS.md): where it stands, what is decided, what
   is open for the owner, what is next, and the log of all work.
-- [docs/COMMANDS.md](docs/COMMANDS.md): the 56 commands, and the rule of one
-  way to do each thing.
+- [docs/COMMANDS.md](docs/COMMANDS.md): the 56 commands (64 with shared
+  folders), and the rule of one way to do each thing.
 - [docs/KERNEL_NOTES.md](docs/KERNEL_NOTES.md) before touching the kernel:
   OpenCascade gets several things wrong without saying so (threads, see
   "A profile turned about an axis while it rises").
@@ -28,10 +28,10 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
 ## Routine
 
 - After any change to a page file: `python tools/stamp.py`.
-- Tests: `python tools/run_tests.py` (172 tests in 20 pages), then
+- Tests: `python tools/run_tests.py` (178 tests in 21 pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`,
   `e2e_api.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
-  `e2e_bridge.py` and `e2e_view.py`. Set `PYTHONIOENCODING=utf-8`.
+  `e2e_bridge.py`, `e2e_view.py` and `e2e_share.py`. Set `PYTHONIOENCODING=utf-8`.
 - After pushing, GitHub Pages publishes in about a minute: poll
   `src/version.js`, then `python tools/e2e_api.py "https://h0bb3.github.io/corecad/?test=1"`
   and `python tools/e2e_bridge.py --live`.
@@ -43,6 +43,13 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
   break backslashes.
 
 ## Open threads
+
+- **Shared folders** (2026-11-28, STATUS.md "Shared folders and linked
+  imports"): built and tested here, waiting for the owner to merge and deploy
+  the vibedit pull request (the store, `/CoreCAD/folders`, relay 0.3.0).
+  Then: set `SHARE_LIVE = true` in `src/app.js`, add the eight commands to
+  `COMMANDS` in `tools/e2e_api.py`, and check a top folder made from the
+  live folders page.
 
 - **The headset**: the in-page QR scanner (`view.html`, Scan a code) cannot
   work on the owner's Quest until it is updated: it was on Horizon OS v74

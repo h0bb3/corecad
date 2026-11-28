@@ -22,6 +22,8 @@ import { createDocument, makeFeature, addFeature, updateFeature, removeFeature, 
 import { validateFeature } from '../doc/features.js';
 import { validateDocument, upgrade } from '../doc/schema.js';
 import { gzipText } from '../core/pack.js';
+import { libraryRefusal, importOf, unlinkImport, copyBeside } from '../doc/library.js';
+import { SHARE_READS, createSharedCommands } from './shared.js';
 import { partById, featuresOf, worldOf, makePart, addPart, updatePart, removePart, partDependents, setParent, copyPart, unlinkPart, importParts, sceneOf, contentOf, descendantsOf, ancestorsOf, childrenOf, setPartColor, paintFaces, appearanceOf } from '../doc/parts.js';
 import { PALETTE, colorFrom } from './colors.js';
 import * as Mat from '../core/mat.js';
@@ -81,7 +83,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'measure', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray']);
+export const READS = new Set(['get_state', 'get_selection', 'measure', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -163,12 +165,13 @@ export const TOOLS = [
   ),
   tool(
     'import',
-    'Brings a file into the open project; nothing that is open is replaced (that is load_document). "step": the solids of a STEP file become a new part of fixed geometry: it has no history, and can be measured, cut, joined, combined and built on like any part (its flat faces take sketches, its edges fillets). "corecad": the parts of another CoreCAD project are added with their histories and stay editable; when it has several parts they come in a group named after it. What comes in stands where it stood in its file: place it with move_part, name it with edit_part.',
+    'Brings a file into the open project; nothing that is open is replaced (that is load_document). "step": the solids of a STEP file become a new part of fixed geometry: it has no history, and can be measured, cut, joined, combined and built on like any part (its flat faces take sketches, its edges fillets). "corecad" with content: the parts of another CoreCAD project are added with their histories and stay editable; when it has several parts they come in a group named after it. "corecad" with a link to a shared file (where the page has shared folders): a linked import, a group of that file\'s parts as its newest version has them, which cannot be changed here and is brought to a newer version with update_import (unlink_part makes it the project\'s own). What comes in stands where it stood in its file: place it with move_part, name it with edit_part.',
     {
       format: str('What the content is.', { enum: ['step', 'corecad'] }),
       content: { description: 'step: the text of the STEP file (it begins with ISO-10303-21;). corecad: the project as get_document gives it, as an object or as its JSON text.' },
+      link: str('corecad, instead of content: the link to a shared file (as list_shared gives it), for a linked import.'),
     },
-    ['format', 'content']
+    ['format']
   ),
   tool('fillet', 'Rounds edges of a body with a radius.', { edges: EDGES_ARG, radius: numb('Millimetres.') }, ['edges', 'radius']),
   tool('chamfer', 'Bevels edges of a body by a distance.', { edges: EDGES_ARG, distance: numb('Millimetres.') }, ['edges', 'distance']),
@@ -231,7 +234,7 @@ export const TOOLS = [
     ['color']
   ),
   tool('edit_part', 'Renames a part, or hides or shows it (with everything under it). Hidden parts are not exported.', { part: PART_ARG, name: str('A new name.'), hidden: bool('true hides it, false shows it.') }),
-  tool('unlink_part', 'Turns a linked copy into a part of its own, with its own history, in the same place.', { part: PART_ARG }),
+  tool('unlink_part', 'Turns a linked copy into a part of its own, with its own history, in the same place. A linked import (import with a link): it becomes the project\'s own, to change, and no longer follows its file.', { part: PART_ARG }),
   tool('delete_part', 'Deletes a part with its history and everything under it. If linked copies or combine features elsewhere use it, say with_dependents to delete those too, or the command lists them and changes nothing.', { part: PART_ARG, with_dependents: bool('Also delete the linked copies and combine features that use it.') }),
   tool('delete_feature', 'Deletes a feature. If others are built on it they must go too: say so with with_dependents, or the command lists them and changes nothing.', { id: str('The feature\'s id; or "this", as for edit_feature.'), with_dependents: bool('Also delete what is built on it.') }, ['id']),
   tool('undo', 'Takes back the last change.'),
@@ -756,8 +759,10 @@ export function createCommands(app) {
       return {
         id: p.id,
         name: p.name,
-        kind: p.group ? 'group' : p.link ? 'linked copy' : fs.length ? 'part' : 'empty',
+        kind: p.source ? 'linked import' : p.group ? 'group' : p.link ? 'linked copy' : fs.length ? 'part' : 'empty',
         ...(p.link ? { copy_of: p.link } : {}),
+        ...(p.source ? { from_file: shared?.sourceRow(p) ?? { file: p.source.name, version: p.source.version } } : {}),
+        ...(!p.source && importOf(d, p.id) ? { in_import: importOf(d, p.id).id } : {}),
         ...(p.group ? { contains: childrenOf(d, p.id).map((x) => x.id) } : {}),
         parent: p.parent ?? null,
         position: round(p.pos),
@@ -893,8 +898,20 @@ export function createCommands(app) {
     };
   };
 
+  // Shared folders and files, when the page has a store (app.share).
+  const shared = app.share
+    ? createSharedCommands({ doc, store, app, share: app.share, settled: (...x) => settled(...x), free: () => free(), commit: (...x) => commit(...x), partOf: (x) => partOf(x), partOutcome: (...x) => partOutcome(...x), stateInfo: () => stateInfo() })
+    : null;
+  const tools = shared ? [...TOOLS, ...shared.tools] : TOOLS;
+
   /** Makes `next` the document. A sketch-only change needs no trial: the solver has accepted it. */
   async function commit(next, label, id, partId = null) {
+    const refused = libraryRefusal(doc(), next);
+    if (refused) {
+      store.cancelPreview(); // a feature tried first is not left showing
+      await settled();
+      throw Error(refused);
+    }
     store.commit(next, label);
     const st = await settled();
     if (st.error) throw Error(st.error);
@@ -1643,6 +1660,13 @@ export function createCommands(app) {
         await commit(next, 'Import ' + placed.parts.at(-1).name, made.feature.id, part.part.id);
         return outcome(made.feature.id);
       }
+      if (a.format === 'corecad' && a.link !== undefined) {
+        if (a.content !== undefined) throw Error('Give "content" or "link", not both.');
+        if (!shared) throw Error('This page has no shared folders: a link cannot be imported here.');
+        return shared.importLink(a.link);
+      }
+      if (a.link !== undefined) throw Error('A link is imported with format "corecad".');
+      if (a.content === undefined) throw Error('import needs "content".');
       if (a.format === 'corecad') {
         let other = a.content;
         if (typeof other === 'string') {
@@ -1764,7 +1788,7 @@ export function createCommands(app) {
       free();
       await settled();
       const p = partOf(a.part),
-        c = copyPart(doc(), p.id, { linked: !!a.linked });
+        c = copyBeside(doc(), p.id, { linked: !!a.linked });
       return partChange(c.doc, (a.linked ? 'Linked copy of ' : 'Copy of ') + p.name, c.id, { copy_of: p.id });
     },
     async set_color(a) {
@@ -1805,8 +1829,14 @@ export function createCommands(app) {
     async unlink_part(a) {
       free();
       await settled();
-      const p = partOf(a.part),
-        u = unlinkPart(doc(), p.id);
+      const p = partOf(a.part);
+      if (p.source) {
+        await commit(unlinkImport(doc(), p.id), 'Unlink ' + p.name, null, p.id);
+        return partOutcome(p.id);
+      }
+      const g = importOf(doc(), p.id);
+      if (g) throw Error(`${p.name} is part of "${g.name}", a linked import: unlink that (unlink_part with it), and all of it becomes the project's own.`);
+      const u = unlinkPart(doc(), p.id);
       return partChange(u.doc, 'Unlink ' + p.name, u.id);
     },
     async delete_part(a) {
@@ -1948,14 +1978,15 @@ export function createCommands(app) {
       if (typeof a.on !== 'boolean') throw Error('"on" is true or false.');
       return { xray: app.setXray(a.on) };
     },
+    ...(shared ? shared.impl : {}),
   };
 
   // One command at a time, in the order they were asked: a preview of one must not meet the commit of another.
   let queue = Promise.resolve();
   function run(name, args = {}) {
     const job = queue.then(async () => {
-      const spec = TOOLS.find((t) => t.name === name);
-      if (!spec || !impl[name]) return { ok: false, error: `Unknown command "${name}". Commands: ${TOOLS.map((t) => t.name).join(', ')}.` };
+      const spec = tools.find((t) => t.name === name);
+      if (!spec || !impl[name]) return { ok: false, error: `Unknown command "${name}". Commands: ${tools.map((t) => t.name).join(', ')}.` };
       try {
         if (args === null || typeof args !== 'object' || Array.isArray(args)) throw Error('The arguments must be an object.');
         const unknown = Object.keys(args).filter((k) => !(k in spec.input.properties));
@@ -1972,7 +2003,7 @@ export function createCommands(app) {
   }
   /** The same commands as functions that throw: corecad.commands.extrude({ distance: 10 }). */
   const commands = Object.fromEntries(
-    TOOLS.map((t) => [
+    tools.map((t) => [
       t.name,
       async (args) => {
         const r = await run(t.name, args);
@@ -1981,5 +2012,5 @@ export function createCommands(app) {
       },
     ])
   );
-  return { tools: TOOLS, run, commands, shapes: SHAPE_TYPES };
+  return { tools, run, commands, shapes: SHAPE_TYPES };
 }

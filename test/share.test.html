@@ -1,0 +1,136 @@
+<!doctype html><meta charset="utf-8"><title>Shared files and linked imports</title><script type="module">
+import {test,eq,ok,throws,run} from './harness.js';
+import {createDocument,makeFeature,addFeature,updateFeature} from '../src/doc/model.js';
+import {validateDocument,serialize,parse} from '../src/doc/schema.js';
+import {makePart,addPart,updatePart,removePart,partById,copyPart,descendantsOf,setParent} from '../src/doc/parts.js';
+import {addImport,updateImport,unlinkImport,libraryRefusal,importOf,validateSource,copyBeside} from '../src/doc/library.js';
+import {parseAddress,isTicket} from '../src/share/client.js';
+import {b64url,fromB64url,newId,linkKeys,tokenHash,seal,unseal,sealText,unsealText,LABEL,gzip,gunzip,utf8,fromUtf8} from '../src/share/crypto.js';
+import {addDrawing} from '../src/drawing/model.js';
+
+const LINK='AAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBB';
+/** A library file: a plate with a sketch and an extrusion, and a pin. */
+function libraryFile(extra){
+ let d=createDocument('Bolts');
+ const plate=makePart(d,{name:'Plate'});d=addPart(plate.doc,plate.part);
+ const sk=makeFeature(d,'sketch',{part:plate.part.id});d=addFeature(sk.doc,sk.feature);
+ const ex=makeFeature(d,'extrude',{part:plate.part.id,sketch:sk.feature.id,profiles:[{loop:['e1'],at:[0,0]}]});d=addFeature(ex.doc,ex.feature);
+ const pin=makePart(d,{name:'Pin',parent:plate.part.id,pos:[5,0,0]});d=addPart(pin.doc,pin.part);
+ if(extra){const m=makePart(d,{name:extra});d=addPart(m.doc,m.part);}
+ return d;
+}
+function project(){let d=createDocument('Machine');const m=makePart(d,{name:'Frame'});return addPart(m.doc,m.part);}
+
+test('links and tickets are read as people pass them on',async()=>{
+ const a=parseAddress('https://h0bb3.github.io/corecad/#shared='+LINK);
+ eq([a.link,a.node,a.text],['AAAAAAAAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAA',LINK]);
+ eq(a.secret.length,16);
+ eq(parseAddress(LINK+'/CCCCCCCCCCCCCCCCCCCCCC').node,'CCCCCCCCCCCCCCCCCCCCCC');
+ await throws(()=>parseAddress('My library'),/not a link/);
+ await throws(()=>parseAddress('https://h0bb3.github.io/corecad/'),/not a link/);
+ ok(isTicket('abcdefghijklmnopqrstuv'));ok(!isTicket(LINK));
+});
+
+test('seals: what is sealed for one thing does not open as another',async()=>{
+ const key=crypto.getRandomValues(new Uint8Array(32));
+ const s=await sealText(key,'Bracket',LABEL.name('id1'));
+ eq(await unsealText(key,s,LABEL.name('id1')),'Bracket');
+ let refused=null;try{await unsealText(key,s,LABEL.name('id2'));}catch(e){refused=e;}
+ ok(refused&&/could not be opened/.test(refused.message),'a name moved to another id is refused');
+ const other=crypto.getRandomValues(new Uint8Array(32));
+ refused=null;try{await unsealText(other,s,LABEL.name('id1'));}catch(e){refused=e;}
+ ok(refused,'another key does not open it');
+ // two seals of the same text differ: nothing about equal names shows
+ ok(s!==await sealText(key,'Bracket',LABEL.name('id1')));
+ // a link's secret gives a token and a key, and the token's hash; none of them is the secret
+ const secret=fromB64url('BBBBBBBBBBBBBBBBBBBBBB'),k=await linkKeys(secret);
+ eq(k.token.length,43);eq(k.wrap.length,32);eq((await tokenHash(k.token)).length,43);
+ ok(k.token!==b64url(secret));
+ eq(newId().length,22);
+ eq(fromUtf8(await gunzip(await gzip(utf8('ÅÄÖ Ø ×'.repeat(50))))),'ÅÄÖ Ø ×'.repeat(50));
+ eq(b64url(fromB64url('-_AZaz09')),'-_AZaz09');
+});
+
+test('a linked import: a group of the file\'s parts, as they are in its version',()=>{
+ const lib=libraryFile(),made=addImport(project(),lib,{link:LINK,name:'Bolts',version:3});
+ const d=made.doc,g=partById(d,made.id);
+ eq(validateDocument(d),[]);
+ eq([g.name,g.group,g.source.version,g.source.name,g.source.link],['Bolts',true,3,'Bolts',LINK]);
+ eq(descendantsOf(d,g.id).map(x=>partById(d,x).name).sort(),['Pin','Plate']);
+ eq(Object.keys(g.source.parts).sort(),lib.parts.map(p=>p.id).sort());
+ eq(Object.keys(g.source.features).sort(),lib.features.map(f=>f.id).sort());
+ // the file's ids are renamed, and what referred to them follows
+ const plate=partById(d,g.source.parts[lib.parts[0].id]),ex=d.features.find(f=>f.type==='extrude'&&f.part===plate.id);
+ eq(ex.sketch,g.source.features[lib.features[0].id]);
+ eq(plate.parent,g.id);
+ // it goes through a save
+ eq(parse(serialize(d)).parts.find(p=>p.source).source.version,3);
+ // a name it brings that is taken here gets a number, the import's own too
+ const twice=addImport(d,lib,{link:LINK,name:'Bolts',version:3});
+ eq(partById(twice.doc,twice.id).name,'Bolts (2)');
+ ok(twice.doc.parts.some(p=>p.name==='Plate (2)'));
+});
+
+test('what is in a linked import cannot be changed; the import itself can',()=>{
+ const made=addImport(project(),libraryFile(),{link:LINK,name:'Bolts',version:1}),d=made.doc,g=partById(d,made.id);
+ const plate=d.parts.find(p=>p.name==='Plate'),ex=d.features.find(f=>f.type==='extrude'&&f.part===plate.id);
+ const refuse=(next,pattern)=>{const r=libraryRefusal(d,next);ok(r&&pattern.test(r),r);};
+ refuse(updatePart(d,plate.id,{pos:[1,2,3]}),/Plate is part of "Bolts", a linked import of version 1 of "Bolts"/);
+ refuse(updateFeature(d,ex.id,{flip:true}),/Extrude1 of Plate is part of/);
+ const sk=makeFeature(d,'sketch',{part:plate.id});refuse(addFeature(sk.doc,sk.feature),/Sketch\d+ of Plate is part of/);
+ refuse(removePart(d,plate.id),/cannot be taken out of/);
+ const frame=d.parts.find(p=>p.name==='Frame');refuse(setParent(d,frame.id,plate.id),/Frame cannot be put into/);
+ const c=copyPart(d,plate.id);refuse(c.doc,/cannot be put into/);
+ // a copy of a part in it stands beside it, where the part stands: linked (ten bolts from one), or its own
+ for(const linked of [true,false]){
+  const b=copyBeside(d,plate.id,{linked});eq(libraryRefusal(d,b.doc),null);
+  const made=partById(b.doc,b.id);eq(made.parent,null);eq(importOf(b.doc,b.id),null);eq(!!made.link,linked);
+  eq(validateDocument(b.doc),[]);
+ }
+ // the import as a whole: moved, renamed, coloured, hidden, taken away, unlinked
+ for(const next of [updatePart(d,g.id,{pos:[0,50,0],name:'M8 set',color:'#ff0000',hidden:true}),removePart(d,g.id),unlinkImport(d,g.id),updatePart(d,frame.id,{pos:[9,9,9]})])eq(libraryRefusal(d,next),null);
+ // unlinked, it is the project's own
+ const own=unlinkImport(d,g.id);eq(partById(own,g.id).source,undefined);eq(libraryRefusal(own,updatePart(own,plate.id,{pos:[1,2,3]})),null);
+ eq(importOf(d,plate.id).id,g.id);eq(importOf(d,frame.id),null);
+ // a copy of the whole import is an import of the same file, with its own ids
+ const cg=copyPart(d,g.id);const copy=partById(cg.doc,cg.id);
+ eq(copy.source.version,1);ok(Object.values(copy.source.parts).every(x=>descendantsOf(cg.doc,cg.id).includes(x)),'the copy\'s map names the copy\'s parts');
+ eq(validateDocument(cg.doc),[]);
+});
+
+test('a newer version replaces what is in it and keeps the ids of what is still there',async()=>{
+ const first=libraryFile(),made=addImport(project(),first,{link:LINK,name:'Bolts',version:1});
+ let d=made.doc;const g=partById(d,made.id),plateId=g.source.parts[first.parts[0].id];
+ // things outside built on it: a linked copy of the plate, a drawing of it
+ const link=copyPart(d,plateId,{linked:true});
+ d=updatePart(link.doc,link.id,{parent:null});
+ d=addDrawing(d,plateId,'2026-11-28').doc;
+ // version 2: the same parts and one more
+ const second=libraryFile('Washer');
+ const u=updateImport(d,g.id,second,2,'Bolts');
+ eq([u.kept,u.added,u.removed],[2,1,0]);
+ const g2=partById(u.doc,g.id);eq(g2.source.version,2);
+ eq(g2.source.parts[first.parts[0].id],plateId,'the plate keeps its id');
+ ok(partById(u.doc,link.id).link===plateId&&u.doc.drawings[0].part===plateId);
+ eq(descendantsOf(u.doc,g.id).map(x=>partById(u.doc,x).name).sort(),['Pin','Plate','Washer']);
+ eq(validateDocument(u.doc),[]);
+ eq(libraryRefusal(d,u.doc),null,'an update is no change to refuse');
+ // a version without the plate is refused while the drawing and the copy use it
+ const none=removePart(second,second.parts[0].id); // the file's plate (and the pin on it) taken out: only the washer is left
+ await throws(()=>updateImport(u.doc,g.id,none,3,'Bolts'),/no longer has Plate, Pin, which the linked copy Plate copy, the drawing .* use/);
+ // and back to version 1, the washer gone again
+ const back=updateImport(u.doc,g.id,first,1,'Bolts');
+ eq([back.kept,back.added,back.removed],[2,0,1]);eq(validateDocument(back.doc),[]);
+});
+
+test('a source is checked when a project is read',()=>{
+ const made=addImport(project(),libraryFile(),{link:LINK,name:'Bolts',version:1}),d=made.doc;
+ const bad=(patch)=>validateDocument({...d,parts:d.parts.map(p=>p.id===made.id?{...p,...patch}:p)});
+ ok(bad({source:{...partById(d,made.id).source,link:'My library'}}).some(e=>/names the link/.test(e)));
+ ok(bad({source:{...partById(d,made.id).source,version:0}}).some(e=>/names the link/.test(e)));
+ ok(bad({source:{...partById(d,made.id).source,parts:{x:'o1'}}}).some(e=>/which of its file's ids/.test(e)));
+ eq(validateSource({group:undefined,source:{}},'P'),['P: only a group is a linked import.']);
+});
+
+run();
+</script>

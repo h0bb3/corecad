@@ -1,22 +1,28 @@
-// A stand-alone host for the CoreCAD bridge (relay.js): for running your own, and for the tests.
+// A stand-alone host for the CoreCAD bridge (relay.js) and the store (store.js): for running your
+// own, and for the tests.
 //
 //   PORT=8787 BASE=/CoreCAD node server.js
 //
 //   POST  {BASE}/mcp/<code>     the MCP endpoint a client connects to
 //   WS    {BASE}/ws             where a CoreCAD tab connects
 //   GET   {BASE}                one line about what this is
+//   POST  {BASE}/store/<op>     shared folders and files (with STORE_DIR)
 //
 // ORIGINS: comma-separated pages that may connect as a tab (default: the public CoreCAD).
 // ALLOW_LOCAL=1: also pages on localhost (development).
+// STORE_DIR: where the store keeps its files; without it there is no store.
+// STORE_DEV=1: "Authorization: Bearer dev" is a signed-in person (development, tests).
 // Put it behind TLS (a reverse proxy): the code in the address is the key.
 'use strict';
 
 const http = require('node:http');
 const { WebSocketServer } = require('ws');
 const { createRelay } = require('./relay.js');
+const { createStore } = require('./store.js');
 
-function start({ port = 8787, base = '/CoreCAD', host = '127.0.0.1', relayOptions = {} } = {}) {
+function start({ port = 8787, base = '/CoreCAD', host = '127.0.0.1', relayOptions = {}, storeOptions = null } = {}) {
   const relay = createRelay(relayOptions);
+  const store = storeOptions ? createStore(storeOptions) : null;
   const prefix = base.replace(/\/+$/, '').toLowerCase();
   const wss = new WebSocketServer({ noServer: true, maxPayload: relayOptions.maxMessageBytes ?? 8 * 1024 * 1024 });
 
@@ -40,6 +46,7 @@ function start({ port = 8787, base = '/CoreCAD', host = '127.0.0.1', relayOption
       path = url.pathname.replace(/\/+$/, '').toLowerCase();
     if (tooMany(req)) return res.writeHead(429, { 'Content-Type': 'application/json' }).end('{"error":"rate limit exceeded"}');
     if (path === prefix && req.method === 'GET') return relay.info(req, res);
+    if (store && (path === prefix + '/store' || path.startsWith(prefix + '/store/'))) return store.handle(req, res, url.pathname.replace(/\/+$/, '').slice(prefix.length + '/store'.length).replace(/^\//, ''));
     if (!path.startsWith(prefix + '/mcp')) return res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"error":"not found"}');
     const code = url.pathname.replace(/\/+$/, '').slice(prefix.length + '/mcp'.length).replace(/^\//, '') || url.searchParams.get('code');
     if (req.method !== 'POST') return relay.handleMcp(req, res, code);
@@ -75,9 +82,11 @@ function start({ port = 8787, base = '/CoreCAD', host = '127.0.0.1', relayOption
       resolve({
         port: server.address().port,
         relay,
+        store,
         close: () =>
           new Promise((done) => {
             relay.close();
+            store?.close();
             clearInterval(sweep);
             wss.close();
             server.closeAllConnections?.();
@@ -97,5 +106,13 @@ if (require.main === module) {
     host: process.env.HOST || '127.0.0.1',
     base: process.env.BASE || '/CoreCAD',
     relayOptions: { ...(origins.length ? { origins } : {}), allowLocalOrigins: process.env.ALLOW_LOCAL === '1' },
-  }).then((s) => console.log(`CoreCAD bridge listening on :${s.port}${process.env.BASE || '/CoreCAD'}`));
+    storeOptions: process.env.STORE_DIR
+      ? {
+          dir: process.env.STORE_DIR,
+          ...(origins.length ? { origins } : {}),
+          allowLocalOrigins: process.env.ALLOW_LOCAL === '1',
+          identify: (req) => (process.env.STORE_DEV === '1' && req.headers.authorization === 'Bearer dev' ? 'dev' : null),
+        }
+      : null,
+  }).then((s) => console.log(`CoreCAD bridge listening on :${s.port}${process.env.BASE || '/CoreCAD'}${s.store ? ' (with a store)' : ''}`));
 }

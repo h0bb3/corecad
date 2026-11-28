@@ -10,6 +10,7 @@ import { setDimensions } from '../src/sketch/solver.js';
 import { findBody, findFace, findEdges, sidesOf, describeFaces, describeEdges } from '../src/api/select.js';
 import { toContent, addressFor, relayUrl, newCode, createBridge, activity, QUIET_MS } from '../src/api/bridge.js';
 import { TOOLS, READS } from '../src/api/commands.js';
+import { SHARE_TOOLS } from '../src/api/shared.js';
 
 const xy = (s, id) => { const p = indexSketch(s).point(id); return [p.x, p.y]; };
 const ends = (s, id) => { const e = indexSketch(s).entity(id); return [xy(s, e.a), xy(s, e.b)]; };
@@ -216,7 +217,7 @@ test('an agent at work: what the person is told, and for how long', () => {
   eq(activity({ status: 'on', busy: 0, last: { name: 'extrude', ok: true, at } }, reads, 1_000_100), { busy: false, text: 'An agent is at work · last: extrude', until: 1_000_000 + QUIET_MS }, 'between two commands it is still at work: it thinks');
   eq(activity({ status: 'on', busy: 0, last: { name: 'fillet', ok: false, at } }, reads, 1_000_100).text, 'An agent is at work · last: fillet (refused)');
   eq(activity({ status: 'on', busy: 0, last: { name: 'extrude', ok: true, at } }, reads, 1_000_000 + QUIET_MS), null, 'and after a while of nothing it is not');
-  ok([...READS].every(name => TOOLS.some(t => t.name === name)), 'the commands that only look are commands');
+  ok([...READS].every(name => [...TOOLS, ...SHARE_TOOLS].some(t => t.name === name)), 'the commands that only look are commands');
   ok(!READS.has('extrude') && !READS.has('undo') && !READS.has('load_document') && READS.has('screenshot') && READS.has('set_section'));
 });
 

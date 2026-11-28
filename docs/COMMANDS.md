@@ -54,6 +54,9 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | a hole | `add_sketch` on the face, `add_to_sketch` with a circle, `extrude` with `operation: "cut"` (a cut on a face goes into the body) |
 | a part that was made elsewhere | `import` with the text of its STEP file |
 | the parts of another project | `import` with that project (`get_document` gives one) |
+| a part from a library that follows it | `import` with the link of a shared file, then `update_import` when its file is newer |
+| a shared file copied to change freely | `open_shared`, then `save_shared` to a folder with a new name |
+| a new link instead of one that leaked | `share_link`, then `remove_link` with the old one's id |
 | a thread, a spring | `add_sketch` on a plane the axis lies in, `add_to_sketch` with one tooth (or the wire's outline) and the axis line, `revolve` with a `rise`: one feature for all the turns ([Threads](#threads-revolve-with-a-rise)) |
 | a part in a group | `move_part` with `parent` |
 | taking a group away | `move_part` with `parent` for each part in it, then `delete_part` |
@@ -252,6 +255,63 @@ does that).
 
 The person has the same as the **Import** button, which takes a `.step`,
 `.stp` or `.corecad` file.
+
+## Shared folders and files
+
+Where the page has a store (at vibedit.app; until it is deployed there, only
+with `?store=` and a store on the same computer), projects are kept in shared
+folders, reached by link. Eight commands, and `import` with a link.
+
+- **A link** is an address that ends in `#shared=` and the id of a folder or
+  file with a 128-bit secret: `https://h0bb3.github.io/corecad/#shared=<id>.<secret>`.
+  What is under it is reached as `…#shared=<id>.<secret>/<id of the thing>`:
+  `list_shared` gives those. A browser never sends what follows the `#`, and
+  the page seals everything before it is sent (a key for each folder and
+  file; AES-GCM), so the store cannot read a name, a model or a note, and
+  never sees a link. A link is never made from a name.
+- **What a link may do** is kept by the store with it, and `list_shared`
+  says it: `"view"` reads; `"edit"` also makes folders and files, saves,
+  renames and uses the bin; `"owner"` also makes links of every kind and
+  takes off any link at or under it. A link reaches the folder or file it was
+  made for and what is under it, never what is above. Any link makes view
+  links (`share_link`), and those go when the link that made them is taken
+  off (`remove_link`). Revoking is taking a link off; replacing one is
+  `share_link` and then `remove_link`.
+- **A top folder** needs a ticket: a person signs in at
+  https://vibedit.app/CoreCAD/folders and makes one there (an agent cannot:
+  ask the person). `add_shared_folder { in: ticket, name }` answers with the
+  owner link, which the page keeps; it is not to be given out. What is in a
+  top folder counts against its owner's space (200 MB). In a folder,
+  `add_shared_folder { in: link, name }`.
+- **Saving**: `save_shared { to: folder, name }` saves the open project as a
+  new file; `save_shared { to: file }` as a new version of the file the
+  project was opened from (`open_shared`) or last saved to. Every version is
+  kept. A save is refused when someone saved a newer version since: nothing
+  of theirs is overwritten. `open_shared { link, version }` opens any version.
+- **The bin**: `edit_shared { deleted: true }`. What is in it is still listed
+  and read, takes no new versions, and is gone for good after 30 days;
+  `deleted: false` takes it out. `edit_shared { name }` renames.
+- **A linked import**: `import { format: "corecad", link }` brings a shared
+  file's parts in as a group that shows the newest version of that file.
+  Nothing in it can be changed in the project (a command that would is
+  refused with the reason); the group itself is moved, named, coloured,
+  hidden, copied and deleted like any; a copy of a part in it (`copy_part`,
+  linked or not) stands beside it, where the part stands: ten bolts from one
+  bolt of a library. `get_state` says which version it shows
+  (`from_file`) and whether a newer one is known (`newer`); `update_import`
+  brings it to the newest or to the version named, and keeps the ids of the
+  parts that are still in the file, so linked copies, cuts and drawings of
+  them go on. `unlink_part` on the group makes it the project's own. The
+  project keeps a view link of that one file, made through the link given,
+  so a project passed on gives no more than that: and it stops when the link
+  it was made through is taken off.
+
+The person has the same in the **Shared** button: the places this browser
+was given links to, a folder's contents with Open and Import for each file,
+New folder, Save project here, Save version, the versions of a file, links
+(View link, Edit link, Owner link, Take off), Rename and the bin. A page
+opened with a `#shared=` address shows what it opens, and takes the link out
+of the address bar.
 
 ## Looking inside
 
@@ -522,7 +582,7 @@ Arguments in brackets are optional.
 | `remove_from_sketch` | [sketch], ids | Removes entities, dimensions or constraints. |
 | `extrude` | [sketch], [profiles], [distance], [through_all], [operation], [distance2], [flip] | Extrudes regions of a sketch: new body, join, cut or intersect. |
 | `revolve` | [sketch], [profiles], axis, [angle], [rise], [left_handed], [operation], [flip] | Turns regions of a sketch about a line of that sketch: new body, join, cut or intersect. With a `rise` they also move along the line as they turn: a thread. |
-| `import` | format, content | Brings a STEP file in as a part of fixed geometry, or the parts of another CoreCAD project with their histories. |
+| `import` | format, content or link | Brings a STEP file in as a part of fixed geometry, or the parts of another CoreCAD project with their histories; with a link to a shared file, as a linked import. |
 | `fillet` | edges, radius | Rounds edges. |
 | `chamfer` | edges, distance | Bevels edges. |
 | `edit_feature` | id, and what to change | Changes a feature's parameters, name or suppression. |
@@ -534,7 +594,7 @@ Arguments in brackets are optional.
 | `copy_part` | [part], [linked] | A copy of its own, or a linked copy that follows the original, where the original stands. |
 | `set_color` | color, [part], [faces] | A colour for a part, or for single faces. |
 | `edit_part` | [part], [name], [hidden] | Renames a part, hides or shows it. |
-| `unlink_part` | [part] | Turns a linked copy into a part of its own. |
+| `unlink_part` | [part] | Turns a linked copy into a part of its own; a linked import into the project's own. |
 | `delete_part` | [part], [with_dependents] | Deletes a part with its history and what is under it. |
 | `undo`, `redo` | - | As the buttons. |
 | `cancel_edit` | - | Closes a sketch or dialog that is open in the page, discarding. |
@@ -561,6 +621,19 @@ Arguments in brackets are optional.
 | `get_drawing` | [drawing] | The drawing: paper, scale, sheets, frame, title block, views with their sheets, boxes and what they cross, dimensions, symbols, datums, tolerances. |
 | `reload_app` | - | Reloads the tab so that it runs the newest CoreCAD; the project is kept. |
 
+Where the page has a store ([Shared folders and files](#shared-folders-and-files)):
+
+| Command | Arguments | What it does |
+|---|---|---|
+| `add_shared_folder` | in, name | A folder in a folder (its link), or a top folder (a ticket from vibedit.app/CoreCAD/folders): then its owner link. |
+| `list_shared` | link | What a link opens: a folder's contents with their links, or a file's versions; its access, the bin, the links it may see. |
+| `open_shared` | link, [version] | Opens a shared file as the project (replacing the open one). |
+| `save_shared` | to, [name] | Saves the project as a new file in a folder, or as a new version of the file it came from. |
+| `edit_shared` | link, [name], [deleted] | Renames, or puts in the bin and takes out. |
+| `share_link` | link, access, [note] | A new view, edit or owner link. |
+| `remove_link` | link, id | Takes a link off, and the view links made with it. |
+| `update_import` | part, [version] | A linked import to the newest version of its file, or another. |
+
 `edit_feature` takes, for an extrusion: `distance`, `through_all`,
 `distance2` (0 for none), `operation`, `flip`; for a revolve: `angle`,
 `rise`, `left_handed`, `axis`, `operation`, `flip`; for a fillet: `radius`; for a chamfer:
@@ -577,6 +650,12 @@ page stays half to each side until it is given a `distance2`.
 - `src/api/select.js`: faces and edges by description, where the part
   stands (pure).
 - `src/doc/parts.js`: parts, their hierarchy, copies and what is shown (pure).
+- `src/doc/library.js`: linked imports: made, kept from changes, updated (pure).
+- `src/api/shared.js`: the commands for shared folders; `src/share/`: the
+  seals (`crypto.js`), the client of the store (`client.js`), what the page
+  remembers and the Shared dialog (`page.js`); `bridge/store.js`: the store.
+- `test/share.test.html` and `bridge/test/store.test.js`; `tools/e2e_share.py`
+  goes the whole way with a store on this computer.
 - `src/api/measure3d.js`: sizes of faces and edges, and what lies between two (pure).
 - `src/api/dimensions.js`: the driving numbers of a feature and where they
   are on the model, for the page's Dimensions view (pure).

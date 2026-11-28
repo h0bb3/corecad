@@ -28,6 +28,11 @@ What it does:
   at and measured like the outside.
 - **Import**: a STEP file as a part of fixed geometry, and the parts of
   another CoreCAD project with their histories.
+- **Shared folders** (built 2026-11-28, waiting for the store to be deployed
+  at vibedit.app): projects kept by link in folders that are sealed in the
+  browser; view, edit and owner links that can be taken off; every version
+  kept, a save over a newer one refused; the bin; linked imports from a
+  library that stay as their file has them until updated.
 - **Colours** for parts and for single faces. **Export** as 3MF (an object
   for each part), STL and STEP, of everything or of one part. Project files,
   and an autosave in the browser.
@@ -39,7 +44,7 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 56 commands behind `window.corecad.run`
+- **For an agent**: 56 commands behind `window.corecad.run` (64 where the page has a store)
   ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
   ([bridge/README.md](../bridge/README.md)): 57 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
@@ -1119,6 +1124,79 @@ its part.
 Not verified: a printed PDF measured with a ruler; a large or complicated
 part (an imported one, a thread: a thread's helix is drawn as the many edges
 it has, and may be slow to project).
+
+## Shared folders and linked imports (2026-11-28)
+
+The owner proposed keeping and sharing models the way the bridge shares a
+tab: folders with random ids, holding files and folders, browsed downwards,
+with names people read and that never open anything; and, with it, a linked
+read-only import to make a library of. Agreed on, with what was proposed to
+them: links of three kinds that can be taken off, every version kept and a
+save over a newer one refused, everything sealed in the browser so that the
+store (on the owner's own server) cannot read it, and a top folder only for
+someone signed in there, with a quota, against the store being used as free
+space.
+
+- **The store** (`bridge/store.js`, 0.1.0; for vibedit.app as a copy, as the
+  relay is): folders and files as nodes with random ids, each with its sealed
+  name, its key sealed with its folder's key, its links (the hash of a token,
+  the kind, the folder's key sealed for that link, a sealed note, and which
+  link made it), and for a file its versions as sealed bytes. A request names
+  a link and its token; the store checks that what it asks for is at or under
+  that link's folder, and what the kind allows. A top folder takes a ticket,
+  which only a signed-in vibedit identity gets (10 minutes, once); the
+  folders and bytes under it count for that identity (200 MB, 5000 things, 20
+  top folders), and it can delete one for good from the folders page. The bin
+  is emptied after 30 days.
+- **The seals** (`src/share/crypto.js`): a 32-byte key for each folder and
+  file, AES-GCM with a label that names what was sealed and for which id
+  (a name, a key, a link, a note, a version of a file); a link's 16-byte
+  secret gives by HKDF the token for the store and the key its folder's key is
+  sealed with. The client (`src/share/client.js`) unseals down the path from
+  the link's folder to what was asked for, in one request.
+- **Linked imports** (`src/doc/library.js`): a group with a `source` (the
+  file's view link, name and version, and which of the file's ids are which
+  here). The store's commit refuses any change inside one while it stays the
+  same version of the same file (`libraryRefusal`, also for the page's own
+  buttons); an update replaces what is in it and keeps the ids of what is
+  still there, and is refused while something outside uses a part the new
+  version no longer has. A copy of the group is an import too.
+- **Commands** (`src/api/shared.js`, only where the page has a store):
+  `add_shared_folder`, `list_shared`, `open_shared`, `save_shared`,
+  `edit_shared`, `share_link`, `remove_link`, `update_import`; `import` takes
+  a `link`, and `unlink_part` a linked import. 64 commands then: the relay
+  took 64 tools at most, so it is 0.3.0 now and takes 128.
+- **By hand**: the Shared button and dialog; Update and Unlink for a selected
+  linked import, whose row says "v3 of Bolts · v4 is out"; the bar says
+  "Shared file Plate · v2" for a project from the store. A `#shared=` address
+  opens the dialog there (also put into an open tab) and is taken out of the
+  address bar. The page looks for newer versions of its linked imports when
+  the project changes and every two minutes.
+- **Not live yet**: the store goes to vibedit.app with a pull request in
+  vibedit (the store's copy, its mount at `/CoreCAD/store`, the page
+  `/CoreCAD/folders` where a signed-in person makes tickets and sees their
+  space, relay 0.3.0). Until it is deployed, `SHARE_LIVE` in `src/app.js` is
+  false and the page has shared folders only with `?store=` naming a store on
+  the same computer (never another host: the page would send it the tokens
+  of the links it knows).
+
+Verification: `bridge/test/store.test.js` (9 tests, through the page's own
+client: tickets, folders, files and versions, a stale save refused, what a
+view, an edit and an owner link may do, links made through a link going
+with it, the last owner link kept, the bin, quotas, the bin emptied after
+30 days, no name, model, note or secret in the store's files, a name moved to
+another folder refused by the page, CORS). `test/share.test.html` (6 tests:
+links, seals, a linked import made, kept from changes, updated with its ids
+and back, a source checked). `tools/e2e_share.py`: the whole way in the page
+with a store on this computer, commands and the dialog by hand. vibedit's own
+test of the mount (4 tests: tickets need a sign-in, a 3 MB file through its
+JSON parser, where the files are, who may call it from a browser).
+
+Not verified: the store at vibedit.app (not deployed); a ticket coming from
+the folders page to the CoreCAD tab that opened it (the page posts it to
+h0bb3.github.io; when the window went through the Google sign-in it may not
+know its opener any more, and then the ticket is pasted); two people saving
+the same file in the same second; a project near 16 MB.
 
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 
