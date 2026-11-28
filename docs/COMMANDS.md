@@ -344,6 +344,15 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   the right to its left, each lined up with the front view. The answer gives
   the view's box on the paper, so the next one can be placed beside it;
   `move_view` moves it with its dimensions.
+- **Lined up.** `align_view` lines a view up with another that looks across
+  the paper the same way (the top view under the front view: each point of
+  the part at the same x) or up it the same way (the views from the left and
+  the right beside it: the same height); sections the same way. It then
+  moves only along that line, goes with the other view when that one moves,
+  and stays lined up when the model changes; `with: null` frees it where it
+  stands. An iso view or a detail is lined up with none, nor views on
+  different sheets; a view moved to another sheet is freed, and those lined
+  up with it.
 - **Sections.** `add_section_view` cuts the part along a straight line
   across a view from a side (`cut: "horizontal"` or `"vertical"` on the
   paper), `through` a coordinate of space along the axis the line runs
@@ -395,6 +404,12 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   general tolerances of the title block. `edit_drawing_dimension` gives one
   its own, written after the number: `"±0.1"` (`"+-0.1"` is written so too),
   `"+0.2/-0"`, or a fit such as `"H7"` (Ø8H7).
+- **Where a size stands.** The page puts each size outside its view, each new
+  one further out. `edit_drawing_dimension { at: [x, y] }` puts its number
+  there instead: the dimension line runs under it (and on under the number
+  when it stands past an end), a leader goes out to it, an angle's arc runs
+  through it. It is kept from the middle of its view, so it goes with the
+  view; `at: null` puts it back. `get_drawing` gives each size's `at`.
 - **Revisions.** `add_revision` adds a row to the revision table above the
   title block: the next letter, today, what changed (`description`) and
   `by` whom; the title block's REV is the newest letter.
@@ -437,7 +452,13 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   pointer, red where it would reach past the frame, with its size and what
   to do when it is too large, and a click on the paper places it; a view is
   dragged to move it, and a selected view moves to another sheet with *Move
-  to*; **Add view**, *Section*, a click on a view where the cut is to
+  to*; a view placed or dropped within 6 mm of the line on which it lines up
+  with another is lined up with it (a dashed guide shows it), and *Lined up
+  with* on a selected view lines it up or frees it; the number of a size is
+  dragged to move it, and *Put back* puts it where the page puts it; *Take
+  off* (or Delete) takes off what is selected; the wheel zooms about the
+  pointer, a drag on the paper (or with the right or middle button) moves it,
+  and **Whole sheet** shows all of it again; **Add view**, *Section*, a click on a view where the cut is to
   go (near a hole it goes through the hole's centre) and a click where the
   section is to stand makes a section; **Size**, then a click on a line of a view (an edge, a face
   seen from its side, a hole) and on a second one, draws the distance between
@@ -450,8 +471,8 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   number of a size, names the next datum; **Tolerance** and such a click asks
   for the characteristic, the value and the datums; Delete takes off the
   selected view, size, symbol, datum or tolerance; **Sheet…** sets the title
-  block and the notes, and adds or takes off revisions; **Delete** deletes
-  the drawing.
+  block and the notes, and adds or takes off revisions; **Delete drawing**
+  deletes the drawing.
 - Not drawn (yet): sections along a bent line or of an iso view, broken
   views, welding symbols, modifiers in a tolerance frame (Ⓜ, Ⓛ; write them
   in the notes), sheets of different sizes in one drawing.
@@ -524,7 +545,7 @@ Arguments in brackets are optional.
 | `set_xray` | on | Draws the solids see-through, or solid again. |
 | `add_drawing` | [part] | An empty sheet (A4, frame and title block) for views of a part, at the scale its views fit. |
 | `edit_drawing` | [drawing], [name], [part], [sheet], [scale], [sheets], and the fields of the title block | Its name, part, paper, scale, number of sheets; drawing number, revision, date, owner, drawn and approved by, material, general tolerances, surface finish, notes. |
-| `edit_drawing_dimension` | dimension, tolerance | A tolerance written after a size's number (±0.1, H7), or none. |
+| `edit_drawing_dimension` | dimension, [tolerance], [at] | A tolerance written after a size's number (±0.1, H7), or none; where its number stands, or back where the page puts it. |
 | `delete_drawing` | drawing | Deletes a drawing. |
 | `add_view` | [drawing], look, at, [sheet] | A view of the part from one side (or iso) with its middle at a place on a sheet. |
 | `add_section_view` | view, cut, [through], [flip], at, [sheet] | The part cut along a line across a view, hatched, named SECTION A-A; the cutting line on that view. |
@@ -532,6 +553,7 @@ Arguments in brackets are optional.
 | `add_revision` | [drawing], description, [by] | A row of the revision table: the next letter, today. |
 | `add_surface_symbol` | view, face, [value], [process] | The ISO 1302 surface symbol on a face seen as a line. |
 | `move_view` | view, at, [sheet] | Moves a view with what is on it, on its sheet or to another. |
+| `align_view` | view, with | Lines a view up with another (the same x, or the same height), or frees it. |
 | `add_drawing_dimension` | view, from, [to], [along] | A size in a view, measured from the model (a thread: M30×3.5); refused where it would be seen shortened. |
 | `add_datum` | [view], [face] or [dimension], [letter] | A datum (ISO 5459) on a face or on what a size sizes. |
 | `add_geometric_tolerance` | [view], [face] or [dimension], characteristic, value, [datums] | A geometric tolerance (ISO 1101) in its frame. |

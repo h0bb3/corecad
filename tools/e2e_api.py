@@ -22,7 +22,7 @@ COMMANDS = ('get_state get_selection measure get_document load_document new_docu
             'extrude revolve import fillet chamfer edit_feature '
             'add_part add_group combine move_part copy_part set_color edit_part unlink_part delete_part delete_feature '
             'undo redo reload_app cancel_edit export screenshot set_view set_section set_xray '
-            'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing').split()
+            'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view align_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing').split()
 GONE = ['add_box', 'add_cylinder', 'add_sphere', 'hole', 'ungroup', 'list_dimensions']
 
 
@@ -1460,6 +1460,87 @@ def run(p, url='index.html?test=1'):
     assert [x['letter'] for x in left['datums']] == ['A', 'C'] and len(left['tolerances']) == 2, left
     call('load_document', document=was)
     step('datums and geometric tolerances (ISO 5459, ISO 1101): on faces and on sizes, by command and by hand; what a characteristic cannot refer to is refused')
+
+    # ---- views lined up, sizes moved and taken off by hand, the sheet zoomed and moved
+    was = call('get_document')
+    call('new_document', name='Lined up')
+    block('Plate', [60, 40, 10])                                                        # x -30..30, y -20..20, z 0..10
+    call('add_drawing')
+    front = call('add_view', look='front', at=[110, 150])['view']
+    top = call('add_view', look='top', at=[100, 80])['view']
+    t = call('align_view', view=top['id'], **{'with': front['id']})['view']
+    assert t['at'] == [110, 80] and t['aligned'] == {'with': front['id'], 'same': 'x'}, t
+    call('move_view', view=front['id'], at=[120, 150])
+    assert call('get_drawing')['views'][1]['at'] == [120, 80], 'it goes with the view it is lined up with'
+    assert call('move_view', view=top['id'], at=[0, 70])['view']['at'] == [120, 70], 'along its line only'
+    iso = call('add_view', look='iso', at=[240, 120])['view']
+    fails('align_view', 'share no direction', view=iso['id'], **{'with': front['id']})
+    fails('align_view', 'already', view=front['id'], **{'with': top['id']})
+    fails('align_view', 'needs "with"', view=top['id'])
+    assert 'aligned' not in call('align_view', view=top['id'], **{'with': None})['view']
+    # by hand: the view from the right placed near the height of the front view is lined up with it
+    choose = '{ const s = document.getElementById("%s"); s.value = "%s"; s.dispatchEvent(new Event("change", { bubbles: true })); }'
+    p.js(choose % ('sheet-view', 'right'))
+    p.move(*paper(50, 153))
+    p.wait('!!document.querySelector("#sheet-ghost .guide")')
+    p.click(*paper(50, 153))
+    settle('corecad.doc.drawings[0].views.length === 4 && corecad.doc.drawings[0].views[3].align === "%s"' % front['id'])
+    r = call('get_drawing')['views'][3]
+    assert r['at'] == [50, 150] and r['aligned']['same'] == 'y', r
+    # the top view dragged near the line under the front view: lined up with it when dropped
+    x0, y0 = paper(120, 75)
+    x1, y1 = paper(117, 85)
+    p.drag(x0, y0, x1, y1)
+    settle('corecad.doc.drawings[0].views[1].align === "%s"' % front['id'])
+    t = call('get_drawing')['views'][1]
+    assert t['at'][0] == 120 and abs(t['at'][1] - 80) <= 1, t
+    p.screenshot(ROOT / '.scratch' / 'e2e_api_aligned.png')
+    # a size: moved by command and with its view; back; by hand dragged, then taken off with the button
+    m = call('add_drawing_dimension', view=front['id'], **{'from': 'left', 'to': 'right'})['dimension']
+    assert m['at'] == [120, 166], m
+    moved = call('edit_drawing_dimension', dimension=m['id'], at=[130, 180])['dimension']
+    assert moved['at'] == [130, 180] and moved['placed'] is True, moved
+    call('move_view', view=front['id'], at=[110, 150])
+    assert call('get_drawing')['dimensions'][0]['at'] == [120, 180], 'it goes with its view'
+    assert 'placed' not in call('edit_drawing_dimension', dimension=m['id'], at=None)['dimension']
+    fails('edit_drawing_dimension', 'Say what to change', dimension=m['id'])
+    p.key('Escape')
+    x0, y0 = paper(110, 166.3)
+    x1, y1 = paper(110, 178.3)
+    p.drag(x0, y0, x1, y1)
+    settle('!!corecad.doc.drawings[0].dims[0].offset')
+    g = call('get_drawing')['dimensions'][0]
+    assert abs(g['at'][0] - 110) <= 1 and abs(g['at'][1] - 178) <= 1, g
+    p.wait('!!document.querySelector("[data-action=sheet-put-back]")')
+    p.click('[data-action="sheet-take-off"]')
+    settle('corecad.doc.drawings[0].dims.length === 0')
+    # zoomed with the wheel about the pointer; moved with the right button and by dragging the paper; a click still finds what is under it
+    def paper_at(x, y):
+        return p.js(f'(() => {{ const svg = document.querySelector("#sheet .sheet-paper svg"), q = new DOMPoint({x}, 210 - {y}).matrixTransform(svg.getScreenCTM()); return [q.x, q.y]; }})()')
+    viewbox = lambda: [float(x) for x in p.js('document.querySelector("#sheet .sheet-paper svg").getAttribute("viewBox")').split()]
+    assert viewbox() == [0, 0, 297, 210] and p.js('document.querySelector("[data-action=sheet-fit]").hidden') is True
+    cx, cy = paper_at(110, 150)
+    p.wheel(cx, cy, -500)
+    z = viewbox()
+    assert z[2] < 297 * 0.6, z
+    nx, ny = paper_at(110, 150)
+    assert abs(nx - cx) < 2 and abs(ny - cy) < 2, 'the point under the pointer stays under it'
+    assert p.js('document.querySelector("[data-action=sheet-fit]").hidden') is False
+    a = paper_at(110, 150)
+    p.drag(a[0], a[1], a[0] + 120, a[1], button='right')
+    z2 = viewbox()
+    assert z2[0] < z[0] - 5 and z2[2] == z[2], (z, z2)
+    b = paper_at(60, 120)                                                               # empty paper, in sight
+    p.drag(b[0], b[1], b[0], b[1] - 80)
+    z3 = viewbox()
+    assert z3[1] > z2[1] + 5, (z2, z3)
+    p.click(*paper_at(100, 150))
+    p.wait('document.getElementById("sheet-help").textContent.includes("front view")')
+    p.screenshot(ROOT / '.scratch' / 'e2e_api_zoomed.png')
+    p.click('[data-action="sheet-fit"]')
+    assert viewbox() == [0, 0, 297, 210]
+    call('load_document', document=was)
+    step('views lined up by command and by hand (placed or dragged near the line), going with each other; a size moved, put back, dragged and taken off; the sheet zoomed and moved')
 
     # ---- one way to do each thing: these commands and no others; making takes neither a name, a place nor contents
     names = p.js('corecad.tools.map(t => t.name)')

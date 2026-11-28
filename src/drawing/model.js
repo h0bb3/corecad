@@ -5,7 +5,8 @@
 //
 //   doc.drawings = [{ id: 'd1', name: 'Drawing 1', part: 'o1', sheet: 'A4', scale: 1, sheets?: 2,
 //                     fields: { number: 'B-102', date: '2026-11-28', material: 'PETG', ... },   (FIELDS)
-//                     views: [{ id: 'v2', look: 'front', at: [x, y], sheet?: 2 },   (sheet: which sheet it is on; left out, the first)
+//                     views: [{ id: 'v2', look: 'front', at: [x, y], sheet?: 2, align?: 'v1' },   (sheet: which sheet it is on;
+//                              left out, the first; align: the view it is lined up with, see alignmentOf)
 //                             { id: 'v4', look: 'section', at: [x, y],
 //                               section: { of: 'v2', cut: 'horizontal' | 'vertical', through: z, flip: false, letter: 'A' } },
 //                             { id: 'v5', look: 'detail', at: [x, y],
@@ -13,7 +14,7 @@
 //                     revisions: [{ id: 'r6', rev: 'A', description: 'First issue', date: '2026-11-28', by: 'TO' }],
 //                     symbols: [{ id: 's7', view: 'v2', face: pick, value: 'Ra 1.6', process: 'any' | 'removal' | 'no_removal' }],
 //                     dims:  [{ id: 'm3', view: 'v2', from: pick, to: pick | null, along: null | 'horizontal' | 'vertical',
-//                               tolerance?: '±0.1' }],
+//                               tolerance?: '±0.1', offset?: [dx, dy] }],   (offset: where its number was put, from the middle of its view)
 //                     datums: [{ id: 'a8', view: 'v2', on: pick | { dim: 'm3' }, letter: 'A' }],   (ISO 5459)
 //                     frames: [{ id: 'g9', view: 'v2', on: pick | { dim: 'm3' }, characteristic: 'flatness',
 //                                value: '0.05', datums: ['A'] }] }]                                  (ISO 1101)
@@ -138,6 +139,31 @@ export function axesOf(look) {
   return { x: l.x, y: cross(l.dir, l.x), n: l.dir };
 }
 
+/**
+ * How two views can be lined up, as first angle projection lines them up: 'across' when they look across the
+ * paper the same way (the top view below the front view: a point of the part stands at the same x in both),
+ * 'up' when they look up it the same way (the views from the left and the right beside the front view: the
+ * same y); null when they share neither (an iso view, a detail, a view at a slant to the other).
+ */
+export function alignmentOf(drawing, a, b) {
+  if (!a || !b || a.look === 'detail' || b.look === 'detail' || a.look === 'iso' || b.look === 'iso') return null;
+  const p = viewAxes(drawing, a),
+    q = viewAxes(drawing, b),
+    same = (u, w) => Math.abs(u[0] * w[0] + u[1] * w[1] + u[2] * w[2] - 1) < 1e-9;
+  return same(p.x, q.x) ? 'across' : same(p.y, q.y) ? 'up' : null;
+}
+/** Why a view cannot be lined up with another, as a sentence; null when it can. */
+export function alignProblem(drawing, view, other) {
+  if (!other) return 'There is no such view on this drawing.';
+  if (other.id === view.id) return 'A view is not lined up with itself.';
+  if (sheetOfView(other) !== sheetOfView(view)) return 'Those two are on different sheets.';
+  if (!alignmentOf(drawing, view, other)) return `The ${viewName(view)} view and the ${viewName(other)} view share no direction on the paper: only views that look across it or up it the same way are lined up (not an iso view, not a detail).`;
+  for (let at = other, seen = 0; at?.align && seen < 99; seen++) {
+    if (at.align === view.id) return `The ${viewName(other)} view is lined up with the ${viewName(view)} view already, through the views between them.`;
+    at = drawing.views.find((x) => x.id === at.align);
+  }
+  return null;
+}
 /** A scale as it is written on a drawing: 1:2, 1:1, 5:1. */
 export function scaleText(s) {
   const t = (v) => String(+v.toFixed(3));
@@ -255,15 +281,49 @@ export function addSymbol(doc, drawingId, { view, face, value, process = 'any' }
     symbol = { id, view, face, value, process };
   return { doc: withDrawing(next, drawingId, (x) => ({ ...x, symbols: [...(x.symbols ?? []), symbol] })), symbol };
 }
-/** Moves a view on its sheet, or with `sheet` to another sheet of its drawing. */
+/** Moves a view on its sheet, or with `sheet` to another sheet of its drawing (it is then lined up with none, nor any with it). */
 export const moveView = (doc, viewId, at, sheet = undefined) => ({
+  ...doc,
+  drawings: drawingsOf(doc).map((d) => {
+    const v0 = d.views.find((v) => v.id === viewId),
+      away = v0 && sheet !== undefined && sheet !== sheetOfView(v0);
+    return {
+      ...d,
+      views: d.views.map((v) => {
+        if (v.id === viewId) {
+          const { sheet: _, align: a, ...rest } = v;
+          return placed({ ...rest, at: [...at], ...(a && !away ? { align: a } : {}) }, sheet ?? sheetOfView(v));
+        }
+        if (away && v.align === viewId) {
+          const { align: _, ...rest } = v;
+          return rest;
+        }
+        return v;
+      }),
+    };
+  }),
+});
+/** Lines a view up with another (alignmentOf), or with null with none. */
+export const alignView = (doc, viewId, withId) => ({
   ...doc,
   drawings: drawingsOf(doc).map((d) => ({
     ...d,
     views: d.views.map((v) => {
       if (v.id !== viewId) return v;
-      const { sheet: _, ...rest } = v;
-      return placed({ ...rest, at: [...at] }, sheet ?? sheetOfView(v));
+      const { align: _, ...rest } = v;
+      return withId ? { ...rest, align: withId } : rest;
+    }),
+  })),
+});
+/** Puts the number of a dimension where it is to stand, as an offset from the middle of its view; with null back where the sheet puts it. */
+export const placeDim = (doc, dimId, offset) => ({
+  ...doc,
+  drawings: drawingsOf(doc).map((d) => ({
+    ...d,
+    dims: d.dims.map((m) => {
+      if (m.id !== dimId) return m;
+      const { offset: _, ...rest } = m;
+      return offset ? { ...rest, offset: [...offset] } : rest;
     }),
   })),
 });
@@ -306,7 +366,13 @@ export function removeItems(doc, drawingId, ids) {
   const kept = (x) => !gone.has(x.id) && !gone.has(x.view) && !gone.has(x.on?.dim);
   return withDrawing(doc, drawingId, (d) => ({
     ...d,
-    views: d.views.filter((v) => !gone.has(v.id)),
+    views: d.views
+      .filter((v) => !gone.has(v.id))
+      .map((v) => {
+        if (!gone.has(v.align)) return v;
+        const { align: _, ...rest } = v;
+        return rest;
+      }),
     dims: d.dims.filter((m) => !gone.has(m.id) && !gone.has(m.view)),
     ...(d.revisions ? { revisions: d.revisions.filter((r) => !gone.has(r.id)) } : {}),
     ...(d.symbols ? { symbols: d.symbols.filter((s) => !gone.has(s.id) && !gone.has(s.view)) } : {}),
@@ -396,6 +462,7 @@ export function validateDrawings(doc) {
       if (!v || !fresh(v.id, 'v')) errors.push(`${name}: invalid or duplicate view id.`);
       else if ((!LOOKS[v.look] && v.look !== 'section' && v.look !== 'detail') || !Array.isArray(v.at) || v.at.length !== 2 || !v.at.every(Number.isFinite)) errors.push(`${name}, ${v.id}: a view looks from one of ${LOOK_NAMES.join(', ')}, or is a section, and stands at two numbers.`);
       else if (v.sheet !== undefined && !(Number.isInteger(v.sheet) && v.sheet >= 2 && v.sheet <= sheetsOf(d))) errors.push(`${name}, ${v.id}: it is on a sheet the drawing does not have.`);
+      else if (v.align !== undefined && (typeof v.align !== 'string' || alignProblem(d, v, d.views.find((x) => x.id === v.align)))) errors.push(`${name}, ${v.id}: it is lined up with a view it cannot be lined up with.`);
       else if (v.look === 'section') {
         const s = v.section,
           of = d.views.find((x) => x.id === s?.of);
@@ -415,6 +482,7 @@ export function validateDrawings(doc) {
       else if (!pickOk(m.from) || !(m.to === null || solidPickOk(m.to)) || (m.from.kind === 'thread' && m.to !== null)) errors.push(`${name}, ${m.id}: it measures a face, an edge or a thread, or between two faces or edges.`);
       else if (![null, 'horizontal', 'vertical'].includes(m.along)) errors.push(`${name}, ${m.id}: "along" is horizontal, vertical or null.`);
       else if (m.tolerance !== undefined && (typeof m.tolerance !== 'string' || !m.tolerance)) errors.push(`${name}, ${m.id}: a tolerance is a text.`);
+      else if (m.offset !== undefined && !(Array.isArray(m.offset) && m.offset.length === 2 && m.offset.every(Number.isFinite))) errors.push(`${name}, ${m.id}: where its number stands is two numbers.`);
     }
     for (const r of d.revisions ?? [])
       if (!r || !fresh(r.id, 'r') || !/^[A-Z]$/.test(r.rev ?? '') || typeof r.description !== 'string' || typeof r.date !== 'string' || !(r.by === undefined || typeof r.by === 'string'))

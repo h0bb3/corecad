@@ -39,9 +39,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 55 commands behind `window.corecad.run`
+- **For an agent**: 56 commands behind `window.corecad.run`
   ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 56 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 57 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -1119,6 +1119,53 @@ its part.
 Not verified: a printed PDF measured with a ruler; a large or complicated
 part (an imported one, a thread: a thread's helix is drawn as the many edges
 it has, and may be slow to project).
+
+## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
+
+The owner: views must be lined up with each other; sizes moved and taken off
+by hand; zoom and pan on the sheet. (The scale in the bar answered "a way to
+make it fit": they had not seen it.)
+
+- **Lined up** (`align_view`, `align` on a view): a view lined up with
+  another that shares its across direction (the top view under the front
+  view) or its up direction (the side views beside it) takes the coordinate
+  that puts each point of the part on the same line, from the middles of the
+  two views' lines (`atOf` in `layout.js`), and keeps its own the other way.
+  So it goes with the other view, and stays lined up when the model changes.
+  `move_view` keeps the lined-up coordinate as it stands, and freeing keeps
+  the view where it stands. By hand: a view placed (its outline under the
+  pointer) or dragged within 6 mm of such a line snaps to it, with a dashed
+  guide, and is lined up when dropped (two commands, two undo steps); *Lined
+  up with* in the help line of a selected view. A view moved to another
+  sheet is freed, and those lined up with it; a view taken off frees those
+  lined up with it.
+- **Sizes moved** (`edit_drawing_dimension { at }`, `offset` on a size, kept
+  from the middle of its view): the dimension line runs under the number,
+  and on under it past an end; a leader goes out to it; an angle's arc
+  through it. A moved size still takes its level, so the others do not jump.
+  By hand: the number is dragged; *Put back*; *Take off* in the help line
+  for anything selected (Delete did it before, but nothing on the page said
+  so); the bar's Delete is now **Delete drawing**.
+- **Zoom and pan**: the wheel zooms about the pointer (to a twentieth of the
+  sheet at most), a drag on empty paper or with the right or middle button
+  moves it, **Whole sheet** shows all of it. Clicks find the same things
+  zoomed. The help line now lies over the top of the paper instead of
+  pushing it down: it moved the paper under a drag that started by selecting
+  something.
+- 56 commands (`align_view`).
+
+Verification: `test/drawing.test.html` (20 tests; new: lined up and going
+with the other view, what cannot be lined up, freed when the other goes or
+moves to another sheet; a size put by hand with its line under it, a leader
+out to it, going with its view). `tools/e2e_api.py`: by command (lined up,
+moved along its line only, refused for an iso view and for a loop) and by
+hand (a view placed near the line, a view dragged near it, a number dragged
+12 mm, *Take off*), the wheel about the pointer, panning both ways, a click
+on a view when zoomed. Screenshots looked at.
+
+Not verified: a touch screen (pinch to zoom is not there), lining up a
+section by hand when its cut part is narrower than the part (the outline
+under the pointer is the whole part's).
 
 ## Drawings that fit, thread sizes, datums and tolerances, sheets (2026-11-28)
 

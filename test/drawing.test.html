@@ -277,6 +277,33 @@ test('datums and geometric tolerances: on faces and on sizes, with their frames'
  // a round face seen from its side is a line too: its upper outline
  doc=D.addSymbol(doc,'d1',{view:f.id,face:D.pickRefFrom(body,'face',holeFace(body)),value:'Ra 0.8'}).doc;eq((await drawings.sheet(doc,build,'d1')).symbols[0].text,'Ra 0.8');
 });
+test('views lined up: the top under the front, the left beside it; they go with it',async()=>{
+ const {d:d0,p,build}=await plate();let {doc}=D.addDrawing(d0,p);let f,t,l,i;
+ ({doc,view:f}=D.addView(doc,'d1','front',[110,150]));({doc,view:t}=D.addView(doc,'d1','top',[60,80]));({doc,view:l}=D.addView(doc,'d1','left',[230,10]));({doc,view:i}=D.addView(doc,'d1','iso',[230,80]));
+ const dr=()=>D.drawingById(doc,'d1');
+ eq([D.alignmentOf(dr(),t,f),D.alignmentOf(dr(),l,f),D.alignmentOf(dr(),i,f),D.alignmentOf(dr(),t,l)],['across','up',null,null]);
+ doc=D.alignView(doc,t.id,f.id);doc=D.alignView(doc,l.id,f.id);eq(validateDocument(doc),[]);
+ let s=await drawings.sheet(doc,build,'d1');
+ near(s.views[1].at,[110,80],1e-9,'the top view under the front view: the same x');near(s.views[2].at,[230,150],1e-9,'the left view beside it: the same height');
+ doc=D.moveView(doc,f.id,[120,140]);s=await drawings.sheet(doc,build,'d1');near(s.views[1].at,[120,80],1e-9);near(s.views[2].at,[230,140],1e-9,'they go with it');
+ eq(D.alignProblem(dr(),f,dr().views[1]),'The top view is lined up with the front view already, through the views between them.');
+ ok(/share no direction/.test(D.alignProblem(dr(),i,f)));eq(validateDocument(D.alignView(doc,i.id,f.id)).length,1);
+ eq(D.removeItems(doc,'d1',[f.id]).drawings[0].views.map(v=>v.align??null),[null,null,null],'lined up with a view taken off: with none');
+ let d2=D.editDrawing(doc,'d1',{sheets:2});d2=D.moveView(d2,f.id,[110,150],2);eq(D.drawingById(d2,'d1').views.map(v=>v.align??null),[null,null,null,null],'to another sheet: lined up with none, nor any with it');
+});
+test('a size put where the person wants it: its line under its number, and it goes with its view',async()=>{
+ const {d:d0,p,build,body}=await plate();let {doc}=D.addDrawing(d0,p);let f,t,m,r;
+ ({doc,view:f}=D.addView(doc,'d1','front',[120,140]));({doc,view:t}=D.addView(doc,'d1','top',[100,70]));
+ ({doc,dim:m}=D.addDim(doc,'d1',{view:f.id,from:D.pickRefFrom(body,'face',faceBy(body,[-1,0,0])),to:D.pickRefFrom(body,'face',faceBy(body,[1,0,0]))}));
+ ({doc,dim:r}=D.addDim(doc,'d1',{view:t.id,from:D.pickRefFrom(body,'edge',rim(body,10))}));
+ doc=D.placeDim(doc,m.id,[5,25]);doc=D.placeDim(doc,r.id,[-40,10]);eq(validateDocument(doc),[]);
+ let s=await drawings.sheet(doc,build,'d1');near(s.dims[0].at,[125,165],1e-9,'the number where it was put, from the middle of its view');eq([s.dims[0].placed,s.dims[0].text],[true,'60']);
+ ok(s.items.some(i=>i.t==='path'&&i.w===0.25&&i.pts.length===4&&i.pts[1]===164&&i.pts[3]===164&&i.pts[0]===90&&i.pts[2]===150),'its line runs under it, from side to side');
+ near(s.dims[1].at,[60,80],1e-9,'a leader goes out to it');
+ doc=D.moveView(doc,f.id,[100,140]);near((await drawings.sheet(doc,build,'d1')).dims[0].at,[105,165],1e-9,'it goes with its view');
+ eq(D.placeDim(doc,m.id,null).drawings[0].dims[0].offset,undefined);
+ eq(validateDocument(D.placeDim(doc,m.id,[1])).length,1);
+});
 test('the letters of the typeface',()=>{
  near(textWidth('Ø8',10),(778+556)/100,1e-9);eq(writable('⌀ 8 → x'),'Ø 8 ? x');eq(winAnsi('Ø°×'),[0xd8,0xb0,0xd7]);
 });

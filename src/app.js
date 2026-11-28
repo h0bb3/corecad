@@ -59,7 +59,7 @@ import { createBridge, activity } from './api/bridge.js';
 import { createMirror, checkInput } from './api/mirror.js';
 import { BUILD, published, freshReload } from './update.js';
 import { createDrawings } from './drawing/make.js';
-import { drawingsOf, drawingById, scaleText, SHEETS, SCALES, FIELDS, FIELD_NAMES, CHARACTERISTIC_NAMES, viewAxes, axesOf, planeOf, sheetsOf, sheetOfView } from './drawing/model.js';
+import { drawingsOf, drawingById, scaleText, SHEETS, SCALES, FIELDS, FIELD_NAMES, CHARACTERISTIC_NAMES, viewAxes, axesOf, planeOf, sheetsOf, sheetOfView, viewName, alignmentOf, alignProblem } from './drawing/model.js';
 import { MARGIN } from './drawing/layout.js';
 import { clickables, thingAt } from './drawing/pick.js';
 import { sheetToSVG } from './drawing/svg.js';
@@ -3394,13 +3394,17 @@ let sheetMode = null,
   sheetDrag = null,
   sheetPage = 1,
   sheetHover = null,
-  lastCharacteristic = 'flatness';
+  lastCharacteristic = 'flatness',
+  // the part of the paper shown, [x, y, w, h] as the SVG has it (y down), when zoomed in; and a pan under way
+  sheetZoom = null,
+  sheetPan = null;
 function showSheet(drawingId) {
   const next = drawingId && drawingById(store.state.doc, drawingId) ? drawingId : null;
   if (next !== openSheet) {
     sheetMode = null;
     sheetPick = null;
     sheetPage = 1;
+    sheetZoom = null;
   }
   openSheet = next;
   sheetSeen = null;
@@ -3439,7 +3443,37 @@ function ghostSize() {
       y0 = Math.min(y0, y);
       y1 = Math.max(y1, y);
     }
-  return { w: (x1 - x0) * d.scale, h: (y1 - y0) * d.scale };
+  return { w: (x1 - x0) * d.scale, h: (y1 - y0) * d.scale, c: [(x0 + x1) / 2, (y0 + y1) / 2] };
+}
+/**
+ * Where a view would stand lined up with another: when `at` is within 6 mm of the line on which a view of the sheet
+ * lines it up (alignmentOf), on that line. `probe` is the view (or what it would be), `c` its middle in its own mm.
+ */
+function snapTo(d, probe, c, at) {
+  let best = null;
+  for (const sv of sheetNow.sheet.views) {
+    const w = sv.box && sv.id !== probe.id ? d.views.find((x) => x.id === sv.id) : null,
+      how = w ? alignmentOf(d, probe, w) : null;
+    if (!how || (probe.id !== '+' && alignProblem(d, probe, w))) continue;
+    const k = how === 'across' ? 0 : 1,
+      line = sv.at[k] + d.scale * (c[k] - sv.centre[k]),
+      off = Math.abs(at[k] - line);
+    if (off <= 6 && (!best || off < best.off)) best = { off, k, line, with: sv.id };
+  }
+  if (!best) return { at };
+  const out = [...at];
+  out[best.k] = best.line;
+  return { at: out, with: best.with };
+}
+/** Where what is being placed would stand: at the pointer, or lined up with a view (snapTo). */
+function snapped(at) {
+  const m = sheetMode,
+    d = sheetNow?.drawing;
+  if (!d || !(m?.kind === 'place' || (m?.kind === 'section' && m.line))) return { at };
+  const g = ghostSize();
+  if (!g?.c) return { at };
+  const probe = m.kind === 'place' ? { id: '+', look: m.look } : { id: '+', look: 'section', section: { of: m.of, cut: m.cut, through: m.through, flip: false, letter: 'A' } };
+  return snapTo(d, probe, g.c, at);
 }
 /** The room inside the frame of the paper, in mm. */
 const frameRoom = () => [sheetNow.sheet.size[0] - MARGIN.left - MARGIN.right, sheetNow.sheet.size[1] - MARGIN.top - MARGIN.bottom];
@@ -3542,9 +3576,8 @@ async function renderSheet() {
       sheetMode?.kind === 'datum' ? 'active' : ''
     }" title="A datum (A, B, …) for tolerances to refer to: click a face seen as a line, or the number of a size">Datum</button><button data-action="sheet-gdt" class="${
       sheetMode?.kind === 'gdt' ? 'active' : ''
-    }" title="A geometric tolerance (flatness, position, …) in its frame: click a face seen as a line, or the number of a size">Tolerance</button><button data-action="sheet-setup" title="What the title block and the notes say, and the revisions">Sheet…</button><button data-action="sheet-delete" title="Delete this drawing (Undo brings it back)">Delete</button><span class="bar-gap"></span><button data-action="sheet-pdf" title="The drawing as a PDF, to print at 100 %: it is then at its scale">PDF</button><button data-action="sheet-close" title="Back to the model · Esc">Close</button></div><div class="sheet-help" id="sheet-help"${
-    sheetHint() || sheetPick ? '' : ' hidden'
-  }></div><div class="sheet-paper">${sheet ? sheetToSVG(sheet).replace(/ width="[\d.]+mm" height="[\d.]+mm"/, '') : `<p class="sheet-problem">${esc(problem)}</p>`}</div>`;
+    }" title="A geometric tolerance (flatness, position, …) in its frame: click a face seen as a line, or the number of a size">Tolerance</button><button data-action="sheet-setup" title="What the title block and the notes say, and the revisions">Sheet…</button><button data-action="sheet-fit" title="The whole sheet again (scroll zooms; drag the paper, or with the right or middle button, to move it)"${sheetZoom ? '' : ' hidden'}>Whole sheet</button><button data-action="sheet-delete" title="Delete this drawing (Undo brings it back)">Delete drawing</button><span class="bar-gap"></span><button data-action="sheet-pdf" title="The drawing as a PDF, to print at 100 %: it is then at its scale">PDF</button><button data-action="sheet-close" title="Back to the model · Esc">Close</button></div><div class="sheet-help-slot"><div class="sheet-help" id="sheet-help"${sheetHint() || sheetPick ? '' : ' hidden'}></div></div><div class="sheet-paper" title="Scroll to zoom; drag the paper (or with the right or middle button) to move it">${sheet ? sheetToSVG(sheet).replace(/ width="[\d.]+mm" height="[\d.]+mm"/, '') : `<p class="sheet-problem">${esc(problem)}</p>`}</div>`;
+  applyZoom();
   renderSheetMarks();
 }
 /** The help line, and the marks over the sheet: what is selected, the first line of a size. */
@@ -3562,7 +3595,7 @@ function renderSheetMarks() {
   }
   const P = (p) => `${p[0].toFixed(2)} ${(h - p[1]).toFixed(2)}`,
     out = [];
-  let move = '';
+  let more = '';
   if (sheetMode?.kind === 'section' && sheetMode.line) out.push(`<path d="M${P(sheetMode.line[0])}L${P(sheetMode.line[1])}" class="mark"/>`);
   const first = sheetMode?.kind === 'size' ? sheetMode.first : null;
   if (first) {
@@ -3575,36 +3608,51 @@ function renderSheetMarks() {
   }
   let text = sheetHint();
   if (sheetPick?.kind === 'view') {
-    const v = sheetNow.sheet.views.find((x) => x.id === sheetPick.id);
+    const v = sheetNow.sheet.views.find((x) => x.id === sheetPick.id),
+      own = d.views.find((x) => x.id === sheetPick.id);
     if (v?.box) {
       const [x0, y0, x1, y1] = v.box,
-        dx = sheetDrag?.dx ?? 0,
-        dy = sheetDrag?.dy ?? 0;
+        dx = sheetDrag?.kind === 'view' ? sheetDrag.dx : 0,
+        dy = sheetDrag?.kind === 'view' ? sheetDrag.dy : 0;
       out.push(`<rect x="${x0 - 3 + dx}" y="${h - y1 - 3 - dy}" width="${x1 - x0 + 6}" height="${y1 - y0 + 6}" class="mark-box"/>`);
+      // what it is lined up with, or will be when it is dropped here
+      const w = sheetNow.sheet.views.find((x) => x.id === (sheetDrag?.with ?? own?.align));
+      if (w) out.push(`<path d="M${P(w.at)}L${P([v.at[0] + dx, v.at[1] + dy])}" class="guide"/>`);
     }
-    text ||= `The ${v?.look ?? ''} view (${sheetPick.id}): drag it to move it, Delete takes it off with its sizes.`;
-    const pages = sheetsOf(d);
+    const how = own?.align ? alignmentOf(d, own, d.views.find((x) => x.id === own.align)) : null;
+    text ||= `The ${own ? viewName(own) : ''} view (${sheetPick.id}): drag it to move it${how ? ` (along its line: it is lined up with ${own.align})` : ', near the line of another view and it is lined up with it'}.`;
+    const pages = sheetsOf(d),
+      partners = own ? d.views.filter((w) => !alignProblem(d, own, w)) : [];
+    if (own && !sheetMode && (partners.length || own.align))
+      more += ` <label>Lined up with <select id="sheet-align"><option value="">nothing</option>${partners
+        .map((w) => `<option value="${w.id}"${w.id === own.align ? ' selected' : ''}>the ${esc(viewName(w))} view (${w.id})</option>`)
+        .join('')}</select></label>`;
     if (pages > 1 && !sheetMode)
-      move = ` <label>Move to <select id="sheet-move-to">${Array.from({ length: pages }, (_, i) => `<option value="${i + 1}"${i + 1 === sheetPage ? ' selected' : ''}>sheet ${i + 1}</option>`).join('')}</select></label>`;
+      more += ` <label>Move to <select id="sheet-move-to">${Array.from({ length: pages }, (_, i) => `<option value="${i + 1}"${i + 1 === sheetPage ? ' selected' : ''}>sheet ${i + 1}</option>`).join('')}</select></label>`;
   }
   if (sheetPick?.kind === 'datum' || sheetPick?.kind === 'frame') {
     const row = (sheetPick.kind === 'datum' ? sheetNow.sheet.datums : sheetNow.sheet.frames).find((x) => x.id === sheetPick.id);
     if (row?.box) out.push(`<rect x="${row.box[0] - 1}" y="${h - row.box[3] - 1}" width="${row.box[2] - row.box[0] + 2}" height="${row.box[3] - row.box[1] + 2}" class="mark-box"/>`);
     const what = sheetPick.kind === 'datum' ? `Datum ${row?.letter ?? ''}` : `${CHARACTERISTIC_LABELS[row?.characteristic] ?? 'Tolerance'} ${row?.value ?? ''}${row?.datums?.length ? ' to ' + row.datums.join(', ') : ''}`;
-    text ||= `${what} (${sheetPick.id})${row?.problem ? ': ' + row.problem : ''}. Delete takes it off.`;
+    text ||= `${what} (${sheetPick.id})${row?.problem ? ': ' + row.problem : ''}.`;
   }
   let tolerance = null;
   if (sheetPick?.kind === 'dim') {
     const m = sheetNow.sheet.dims.find((x) => x.id === sheetPick.id),
       own = d.dims.find((x) => x.id === sheetPick.id);
-    if (m?.at) out.push(`<rect x="${m.at[0] - m.width / 2 - 1}" y="${h - m.at[1] - 4}" width="${m.width + 2}" height="5" class="mark-box" transform="rotate(${-m.angle} ${m.at[0]} ${h - m.at[1]})"/>`);
-    text ||= `${m?.text ?? sheetPick.id}${m?.problem ? ': ' + m.problem : ''}. Delete takes it off.`;
+    if (m?.at) {
+      const x = m.at[0] + (sheetDrag?.kind === 'dim' ? sheetDrag.dx : 0),
+        y = m.at[1] + (sheetDrag?.kind === 'dim' ? sheetDrag.dy : 0);
+      out.push(`<rect x="${x - m.width / 2 - 1}" y="${h - y - 4}" width="${m.width + 2}" height="5" class="mark-box" transform="rotate(${-m.angle} ${x} ${h - y})"/>`);
+    }
+    text ||= `${m?.text ?? sheetPick.id}${m?.problem ? ': ' + m.problem : ''}${m?.at ? '. Drag the number to move it' : ''}.`;
     tolerance = own?.tolerance ?? '';
+    if (own?.offset) more += ` <button data-action="sheet-put-back" title="Back where the sheet puts it by itself">Put back</button>`;
   }
   if (sheetPick?.kind === 'symbol') {
     const sym = sheetNow.sheet.symbols.find((x) => x.id === sheetPick.id);
     if (sym?.at) out.push(`<rect x="${sym.at[0] - 9}" y="${h - sym.at[1] - 10}" width="18" height="12" class="mark-box"/>`);
-    text ||= `Surface symbol ${sym?.text ?? ''}${sym?.problem ? ': ' + sym.problem : ''}. Delete takes it off.`;
+    text ||= `Surface symbol ${sym?.text ?? ''}${sym?.problem ? ': ' + sym.problem : ''}.`;
   }
   if (sheetMode?.kind === 'detail' && sheetMode.centre) {
     const C = sheetMode.centre.paper,
@@ -3627,6 +3675,8 @@ function renderSheetMarks() {
       sheetMode.datums ?? ''
     )}" placeholder="A B" autocomplete="off" spellcheck="false" title="The letters of the datums it refers to, the primary first; none for form (flatness, straightness, roundness, cylindricity)"> <button data-action="sheet-gdt-put">Put it there</button> (Enter). Esc stops.`;
   }
+  // whatever is selected can be taken off (Delete does the same)
+  if (sheetPick && !sheetMode) more += ` <button data-action="sheet-take-off" title="Take it off the drawing · Delete">Take off</button>`;
   marks.innerHTML = out.join('');
   renderGhost();
   help.hidden = !text && !surface;
@@ -3638,7 +3688,16 @@ function renderSheetMarks() {
   help.innerHTML =
     esc(text) +
     (tolerance !== null ? ` <label>Tolerance <input id="sheet-tolerance" value="${esc(tolerance)}" placeholder="±0.1, H7, 6g" title="Written after the number: ±0.1, +0.2/-0, a fit such as H7, or a thread's class such as 6g. Enter applies it; empty takes it away." autocomplete="off" spellcheck="false"></label>` : '') +
-    move;
+    more;
+}
+/** The part of the paper shown: all of it, or what is zoomed in on. */
+function applyZoom() {
+  const svg = $('#sheet .sheet-paper svg');
+  if (!svg || !sheetNow) return;
+  const [w, h] = sheetNow.sheet.size;
+  svg.setAttribute('viewBox', (sheetZoom ?? [0, 0, w, h]).map((x) => +x.toFixed(3)).join(' '));
+  const fit = $('#sheet [data-action="sheet-fit"]');
+  if (fit) fit.hidden = !sheetZoom;
 }
 /** The outline of what is being placed, where the pointer is: red where it would reach past the frame. */
 function renderGhost() {
@@ -3653,10 +3712,14 @@ function renderGhost() {
   const size = sheetHover ? ghostSize() : null,
     [w, h] = sheetNow.sheet.size;
   if (!size) return void (g.innerHTML = '');
-  const [x, y] = sheetHover;
-  if (size.r) return void (g.innerHTML = `<circle cx="${x}" cy="${h - y}" r="${size.r}" class="ghost"/>`);
-  const inside = x - size.w / 2 >= MARGIN.left && x + size.w / 2 <= w - MARGIN.right && y - size.h / 2 >= MARGIN.bottom && y + size.h / 2 <= h - MARGIN.top;
-  g.innerHTML = `<rect x="${x - size.w / 2}" y="${h - y - size.h / 2}" width="${size.w}" height="${size.h}" class="ghost${inside ? '' : ' bad'}"/>`;
+  if (size.r) return void (g.innerHTML = `<circle cx="${sheetHover[0]}" cy="${h - sheetHover[1]}" r="${size.r}" class="ghost"/>`);
+  const s = snapped(sheetHover),
+    [x, y] = s.at,
+    inside = x - size.w / 2 >= MARGIN.left && x + size.w / 2 <= w - MARGIN.right && y - size.h / 2 >= MARGIN.bottom && y + size.h / 2 <= h - MARGIN.top,
+    other = s.with ? sheetNow.sheet.views.find((v) => v.id === s.with) : null;
+  g.innerHTML =
+    `<rect x="${x - size.w / 2}" y="${h - y - size.h / 2}" width="${size.w}" height="${size.h}" class="ghost${inside ? '' : ' bad'}"/>` +
+    (other ? `<path d="M${other.at[0]} ${h - other.at[1]}L${x} ${h - y}" class="guide"/>` : '');
 }
 /** A point of the pointer on the paper, in mm from its lower left corner, and how many mm a few pixels are. */
 function paperPoint(e) {
@@ -3677,7 +3740,7 @@ function sheetThings() {
     if (!sv?.box) return [];
     const ax = viewAxes(drawing, v),
       cut = v.look === 'section' ? planeOf(drawing, v) : null,
-      toPaper = (p) => [v.at[0] + sv.scale * (p[0] * ax.x[0] + p[1] * ax.x[1] + p[2] * ax.x[2] - sv.centre[0]), v.at[1] + sv.scale * (p[0] * ax.y[0] + p[1] * ax.y[1] + p[2] * ax.y[2] - sv.centre[1])];
+      toPaper = (p) => [sv.at[0] + sv.scale * (p[0] * ax.x[0] + p[1] * ax.x[1] + p[2] * ax.x[2] - sv.centre[0]), sv.at[1] + sv.scale * (p[0] * ax.y[0] + p[1] * ax.y[1] + p[2] * ax.y[2] - sv.centre[1])];
     return clickables(bodies, ax, toPaper, cut).map((t) => ({ ...t, view: v.id }));
   });
   // a thread: its lines at the crests and the roots, before the faces near them
@@ -3704,16 +3767,54 @@ async function sizeFrom(first, second = null) {
   await sheetCommand('add_drawing_dimension', { view: first.view, from: refOf(first.thing), ...(second ? { to: refOf(second.thing) } : {}) });
   renderSheetMarks();
 }
+/** Starts moving the paper under the pointer. */
+function startPan(e) {
+  const svg = $('#sheet .sheet-paper svg'),
+    m = svg?.getScreenCTM();
+  if (!m) return;
+  const [w, h] = sheetNow.sheet.size;
+  sheetPan = { x: e.clientX, y: e.clientY, from: sheetZoom ?? [0, 0, w, h], k: m.a, moved: false };
+  e.target.setPointerCapture?.(e.pointerId);
+}
+id('sheet').addEventListener('contextmenu', (e) => {
+  if (e.target.closest('.sheet-paper')) e.preventDefault();
+});
+id('sheet').addEventListener(
+  'wheel',
+  (e) => {
+    const svg = e.target.closest('.sheet-paper') && $('#sheet .sheet-paper svg');
+    if (!svg || !sheetNow) return;
+    e.preventDefault();
+    // about the point under the pointer; out to the whole sheet at most, in to a twentieth of it
+    const [W, H] = sheetNow.sheet.size,
+      z = sheetZoom ?? [0, 0, W, H],
+      q = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()),
+      w = Math.min(W, Math.max(W / 20, z[2] * Math.exp(e.deltaY * 0.0015))),
+      f = w / z[2];
+    sheetZoom = w >= W - 1e-6 ? null : [q.x - (q.x - z[0]) * f, q.y - (q.y - z[1]) * f, w, z[3] * f];
+    applyZoom();
+  },
+  { passive: false }
+);
 id('sheet').addEventListener('pointerdown', async (e) => {
-  if (!e.target.closest('.sheet-paper') || e.button !== 0 || !sheetNow) return;
+  if (!e.target.closest('.sheet-paper') || !sheetNow) return;
+  if (e.button === 1 || e.button === 2) {
+    e.preventDefault();
+    return startPan(e);
+  }
+  if (e.button !== 0) return;
   const q = paperPoint(e);
   if (!q) return;
   const d = sheetNow.drawing;
   if (sheetMode?.kind === 'place') {
-    const look = sheetMode.look;
+    const look = sheetMode.look,
+      s = snapped(q.at);
     sheetMode = null;
-    const r = await sheetCommand('add_view', { drawing: d.id, look, at: q.at.map((x) => Math.round(x)), sheet: sheetPage });
-    if (r) sheetPick = { kind: 'view', id: r.view.id };
+    const r = await sheetCommand('add_view', { drawing: d.id, look, at: s.at.map((x) => Math.round(x)), sheet: sheetPage });
+    if (r) {
+      sheetPick = { kind: 'view', id: r.view.id };
+      if (s.with) await sheetCommand('align_view', { view: r.view.id, with: s.with });
+    }
     renderSheetMarks();
     return;
   }
@@ -3760,10 +3861,14 @@ id('sheet').addEventListener('pointerdown', async (e) => {
   }
   if (sheetMode?.kind === 'section') {
     if (sheetMode.line) {
-      const { of, through } = sheetMode;
-      const r = await sheetCommand('add_section_view', { view: of, cut: sheetMode.cut, through, at: q.at.map((x) => Math.round(x)), sheet: sheetPage });
+      const { of, through } = sheetMode,
+        s = snapped(q.at);
+      const r = await sheetCommand('add_section_view', { view: of, cut: sheetMode.cut, through, at: s.at.map((x) => Math.round(x)), sheet: sheetPage });
       sheetMode = null;
-      if (r) sheetPick = { kind: 'view', id: r.view.id };
+      if (r) {
+        sheetPick = { kind: 'view', id: r.view.id };
+        if (s.with) await sheetCommand('align_view', { view: r.view.id, with: s.with });
+      }
       renderSheetMarks();
       return;
     }
@@ -3778,7 +3883,7 @@ id('sheet').addEventListener('pointerdown', async (e) => {
       ax = viewAxes(d, v),
       m = k === 1 ? ax.y : ax.x,
       axis = m.findIndex((x) => Math.abs(x) > 0.5),
-      through = +((sv.centre[k] + (on - v.at[k]) / sv.scale) / m[axis]).toFixed(3);
+      through = +((sv.centre[k] + (on - sv.at[k]) / sv.scale) / m[axis]).toFixed(3);
     sheetMode = {
       ...sheetMode,
       of: sv.id,
@@ -3804,6 +3909,8 @@ id('sheet').addEventListener('pointerdown', async (e) => {
   const dim = dimAt(q.at);
   if (dim) {
     sheetPick = { kind: 'dim', id: dim.id };
+    sheetDrag = { kind: 'dim', id: dim.id, from: q.at, dx: 0, dy: 0 };
+    e.target.setPointerCapture?.(e.pointerId);
     renderSheetMarks();
     return;
   }
@@ -3824,12 +3931,21 @@ id('sheet').addEventListener('pointerdown', async (e) => {
   const view = sheetNow.sheet.views.find((v) => v.box && q.at[0] >= v.box[0] - 3 && q.at[0] <= v.box[2] + 3 && q.at[1] >= v.box[1] - 3 && q.at[1] <= v.box[3] + 3);
   sheetPick = view ? { kind: 'view', id: view.id } : null;
   if (view) {
-    sheetDrag = { id: view.id, from: q.at, dx: 0, dy: 0 };
+    sheetDrag = { kind: 'view', id: view.id, from: q.at, dx: 0, dy: 0 };
     e.target.setPointerCapture?.(e.pointerId);
-  }
+  } else startPan(e); // the paper itself: a drag moves it
   renderSheetMarks();
 });
 id('sheet').addEventListener('pointermove', (e) => {
+  if (sheetPan) {
+    const dx = (e.clientX - sheetPan.x) / sheetPan.k,
+      dy = (e.clientY - sheetPan.y) / sheetPan.k;
+    if (!sheetPan.moved && Math.hypot(dx, dy) * sheetPan.k < 4) return;
+    sheetPan.moved = true;
+    const z = sheetPan.from;
+    sheetZoom = [z[0] - dx, z[1] - dy, z[2], z[3]];
+    return applyZoom();
+  }
   if (!sheetDrag) {
     // the outline of what is being placed follows the pointer
     if (!['place', 'section', 'detail'].includes(sheetMode?.kind)) return;
@@ -3838,17 +3954,47 @@ id('sheet').addEventListener('pointermove', (e) => {
   }
   const q = paperPoint(e);
   if (!q) return;
-  sheetDrag.dx = q.at[0] - sheetDrag.from[0];
-  sheetDrag.dy = q.at[1] - sheetDrag.from[1];
+  let dx = q.at[0] - sheetDrag.from[0],
+    dy = q.at[1] - sheetDrag.from[1];
+  sheetDrag.with = null;
+  if (sheetDrag.kind === 'view') {
+    const d = sheetNow.drawing,
+      own = d.views.find((x) => x.id === sheetDrag.id),
+      sv = sheetNow.sheet.views.find((x) => x.id === sheetDrag.id),
+      how = own?.align ? alignmentOf(d, own, d.views.find((x) => x.id === own.align)) : null;
+    if (how === 'across') dx = 0; // a view lined up moves along its line only
+    else if (how === 'up') dy = 0;
+    else if (own && sv) {
+      // near the line of another view: lined up with it when dropped
+      const s = snapTo(d, own, sv.centre, [sv.at[0] + dx, sv.at[1] + dy]);
+      if (s.with) {
+        dx = s.at[0] - sv.at[0];
+        dy = s.at[1] - sv.at[1];
+        sheetDrag.with = s.with;
+      }
+    }
+  }
+  sheetDrag.dx = dx;
+  sheetDrag.dy = dy;
   renderSheetMarks();
 });
 id('sheet').addEventListener('pointerup', async () => {
+  const pan = sheetPan;
+  sheetPan = null;
+  if (pan) return;
   const drag = sheetDrag;
   sheetDrag = null;
   if (!drag) return;
   if (Math.hypot(drag.dx, drag.dy) < 1) return renderSheetMarks();
-  const v = sheetNow?.drawing.views.find((x) => x.id === drag.id);
-  if (v) await sheetCommand('move_view', { view: v.id, at: [Math.round(v.at[0] + drag.dx), Math.round(v.at[1] + drag.dy)] });
+  if (drag.kind === 'dim') {
+    const m = sheetNow?.sheet.dims.find((x) => x.id === drag.id);
+    if (m?.at) await sheetCommand('edit_drawing_dimension', { dimension: m.id, at: [+(m.at[0] + drag.dx).toFixed(1), +(m.at[1] + drag.dy).toFixed(1)] });
+    return;
+  }
+  const sv = sheetNow?.sheet.views.find((x) => x.id === drag.id);
+  if (!sv) return;
+  const r = await sheetCommand('move_view', { view: sv.id, at: [Math.round(sv.at[0] + drag.dx), Math.round(sv.at[1] + drag.dy)] });
+  if (r && drag.with) await sheetCommand('align_view', { view: sv.id, with: drag.with });
 });
 id('sheet').addEventListener('change', async (e) => {
   const d = drawingById(store.state.doc, openSheet);
@@ -3866,6 +4012,7 @@ id('sheet').addEventListener('change', async (e) => {
     sheetSeen = null;
     return renderSheet();
   }
+  if (e.target.id === 'sheet-align' && sheetPick?.kind === 'view') return sheetCommand('align_view', { view: sheetPick.id, with: e.target.value || null });
   if (e.target.id === 'sheet-move-to' && sheetPick?.kind === 'view') {
     const v = d.views.find((x) => x.id === sheetPick.id),
       n = Number(e.target.value);
@@ -3878,6 +4025,7 @@ id('sheet').addEventListener('change', async (e) => {
     return;
   }
   if (e.target.id !== 'sheet-view' || !e.target.value) return;
+  sheetPan = null;
   const [look, cut] = e.target.value.split(':');
   sheetMode = look === 'section' ? { kind: 'section', cut } : look === 'detail' ? { kind: 'detail' } : { kind: 'place', look };
   sheetPick = null;
@@ -3950,6 +4098,17 @@ actions['sheet-surface-put'] = async () => {
   await sheetCommand('add_surface_symbol', { view: face.view, face: refOf(face.thing), value, process });
   renderSheetMarks();
 };
+actions['sheet-fit'] = () => {
+  sheetZoom = null;
+  applyZoom();
+};
+actions['sheet-take-off'] = () => {
+  if (!sheetPick) return;
+  const ids = [sheetPick.id];
+  sheetPick = null;
+  sheetCommand('remove_from_drawing', { ids });
+};
+actions['sheet-put-back'] = () => sheetPick?.kind === 'dim' && sheetCommand('edit_drawing_dimension', { dimension: sheetPick.id, at: null });
 actions['sheet-datum'] = () => {
   sheetMode = sheetMode?.kind === 'datum' ? null : { kind: 'datum' };
   sheetPick = null;

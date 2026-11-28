@@ -294,9 +294,13 @@ export const TOOLS = [
   ),
   tool(
     'edit_drawing_dimension',
-    'Gives a dimension of a drawing a tolerance, written after its number: "±0.1", "+0.2/-0", or a fit such as "H7" (Ø8H7). What has none falls under the general tolerances of the title block (edit_drawing).',
-    { dimension: str('The dimension\'s id, such as "m5" (get_drawing).'), tolerance: { type: ['string', 'null'], description: 'The tolerance as it is to be written; null or "" takes it away.' } },
-    ['dimension', 'tolerance']
+    'Changes a dimension of a drawing: its tolerance, written after its number ("±0.1", "+0.2/-0", or a fit such as "H7": Ø8H7; what has none falls under the general tolerances of the title block), and where its number stands: its dimension line then runs through there (a leader goes out to it, an angle\'s arc through it), and it goes with its view when the view moves.',
+    {
+      dimension: str('The dimension\'s id, such as "m5" (get_drawing).'),
+      tolerance: { type: ['string', 'null'], description: 'The tolerance as it is to be written; null or "" takes it away.' },
+      at: { type: ['array', 'null'], items: { type: 'number' }, description: 'Where its number is to stand: [x, y] on the paper, in mm from the lower left corner. null: back where the sheet puts it by itself.' },
+    },
+    ['dimension']
   ),
   tool('delete_drawing', 'Deletes a drawing with its views and dimensions. The model is not touched.', { drawing: str('The drawing: id or name.') }, ['drawing']),
   tool(
@@ -355,9 +359,15 @@ export const TOOLS = [
   ),
   tool(
     'move_view',
-    'Moves a view on its sheet, or to another sheet of its drawing, with its dimensions and what else is on it.',
+    'Moves a view on its sheet, or to another sheet of its drawing, with its dimensions and what else is on it. A view lined up with another (align_view) moves only along its line: the other coordinate is the one that lines it up. To another sheet, it is lined up with none, nor any with it.',
     { view: str('The view\'s id, such as "v2" (get_drawing).'), at: VEC('Where its middle stands on the paper: [x, y] in mm from the lower left corner.'), sheet: numb('To another sheet: its number. Left out: it stays on its sheet.') },
     ['view', 'at']
+  ),
+  tool(
+    'align_view',
+    'Lines a view up with another, as first angle projection has them: the top view under the front view with each point of the part at the same x, the views from the left and the right beside it at the same height (sections and the view from below the same way). It then moves only along that line (move_view keeps its other coordinate), goes with the other view when that one moves, and stays lined up when the model changes. Views that share neither direction on the paper (an iso view, a detail) are not lined up; nor are views on different sheets.',
+    { view: str('The view to line up, such as "v3".'), with: { type: ['string', 'null'], description: 'The view it is lined up with, such as "v2"; null: with none, it stays where it is.' } },
+    ['view', 'with']
   ),
   tool(
     'add_drawing_dimension',
@@ -1031,6 +1041,8 @@ export function createCommands(app) {
     if (!(Number.isInteger(n) && n >= 1 && n <= k)) throw Error(`${d.name} has ${k === 1 ? 'one sheet' : `sheets 1 to ${k}`}: there is no sheet ${n} (edit_drawing with "sheets" gives it more).`);
     return n;
   }
+  /** Where a view stands on its sheet now (a view lined up with another where that puts it). */
+  const standing = async (d, v) => (await sheetOf(d, Drawing.sheetOfView(v))).views.find((x) => x.id === v.id)?.at ?? v.at;
   /** A datum or a tolerance frame is on a face of a view, or on a dimension: what the command names. */
   function markOn(a, what) {
     if ((a.face === undefined) === (a.dimension === undefined)) throw Error(`A ${what} is on a face (give "view" and "face") or on a dimension (give "dimension"): one of them.`);
@@ -1076,11 +1088,12 @@ export function createCommands(app) {
       views: d.views.map((v) => {
         const row = all('views').find((x) => x.id === v.id),
           box = row?.box;
-        return { id: v.id, look: v.look, ...(v.detail ? { detail: { letter: v.detail.letter, of: v.detail.of, scale: Drawing.scaleText(v.detail.scale) } } : {}), ...(v.section ? { section: { letter: v.section.letter, of: v.section.of, cut: v.section.cut, through: v.section.through, ...(v.section.flip ? { flip: true } : {}) } } : {}), sheet: Drawing.sheetOfView(v), at: v.at, ...(box ? { box: round(box, 2), size: round([box[2] - box[0], box[3] - box[1]], 2) } : { empty: 'the part shows nothing from here' }), ...(row?.crosses ? { crosses: row.crosses } : {}) };
+        const how = v.align ? Drawing.alignmentOf(d, v, d.views.find((x) => x.id === v.align)) : null;
+        return { id: v.id, look: v.look, ...(v.detail ? { detail: { letter: v.detail.letter, of: v.detail.of, scale: Drawing.scaleText(v.detail.scale) } } : {}), ...(v.section ? { section: { letter: v.section.letter, of: v.section.of, cut: v.section.cut, through: v.section.through, ...(v.section.flip ? { flip: true } : {}) } } : {}), sheet: Drawing.sheetOfView(v), at: round(row?.at ?? v.at, 3), ...(how ? { aligned: { with: v.align, same: how === 'across' ? 'x' : 'y' } } : {}), ...(box ? { box: round(box, 2), size: round([box[2] - box[0], box[3] - box[1]], 2) } : { empty: 'the part shows nothing from here' }), ...(row?.crosses ? { crosses: row.crosses } : {}) };
       }),
       dimensions: d.dims.map((m) => {
         const x = all('dims').find((y) => y.id === m.id);
-        return { id: m.id, view: m.view, ...(m.along ? { along: m.along } : {}), ...(m.tolerance ? { tolerance: m.tolerance } : {}), ...(x?.problem ? { problem: x.problem } : { shows: x?.text, value: x?.value }) };
+        return { id: m.id, view: m.view, ...(m.along ? { along: m.along } : {}), ...(m.tolerance ? { tolerance: m.tolerance } : {}), ...(x?.problem ? { problem: x.problem } : { shows: x?.text, value: x?.value, at: x?.at && round(x.at, 2), ...(m.offset ? { placed: true } : {}) }) };
       }),
       revisions: (d.revisions ?? []).map((r) => ({ id: r.id, rev: r.rev, description: r.description, date: r.date, ...(r.by ? { by: r.by } : {}) })),
       symbols: (d.symbols ?? []).map((x) => {
@@ -1273,7 +1286,7 @@ export function createCommands(app) {
       const [x0, y0, x1, y1] = sv.box;
       if (a.around[0] < x0 - 1 || a.around[0] > x1 + 1 || a.around[1] < y0 - 1 || a.around[1] > y1 + 1)
         throw Error(`[${a.around}] is not on the ${Drawing.viewName(of)} view: it fills [${round([x0, y0, x1, y1], 1)}] on the paper.`);
-      const ownAt = of.at,
+      const ownAt = sv.at,
         centre = [sv.centre[0] + (a.around[0] - ownAt[0]) / sv.scale, sv.centre[1] + (a.around[1] - ownAt[1]) / sv.scale],
         scale = a.scale ?? 2 * sv.scale,
         { doc: next, view: v } = Drawing.addDetailView(doc(), d.id, { of: of.id, centre: round(centre, 4), radius: round(a.radius / sv.scale, 4), scale, at: a.at, sheet: page }),
@@ -1351,7 +1364,11 @@ export function createCommands(app) {
       await settled();
       const { drawing: d, view: v } = viewOf(a.view);
       if (!Array.isArray(a.at) || a.at.length !== 2 || !a.at.every(Number.isFinite)) throw Error('"at" is [x, y] on the paper, in mm from its lower left corner.');
-      const info = await drawingChange(Drawing.moveView(doc(), v.id, a.at, sheetArg(d, a.sheet, Drawing.sheetOfView(v))), `Move the ${v.look} view of ${d.name}`, d);
+      // a view lined up with another keeps the coordinate that lines it up: kept as it stands, so that it stays there when it is freed
+      const at = [...a.at],
+        how = v.align ? Drawing.alignmentOf(d, v, d.views.find((x) => x.id === v.align)) : null;
+      if (how) at[how === 'across' ? 0 : 1] = (await standing(d, v))[how === 'across' ? 0 : 1];
+      const info = await drawingChange(Drawing.moveView(doc(), v.id, at, sheetArg(d, a.sheet, Drawing.sheetOfView(v))), `Move the ${v.look} view of ${d.name}`, d);
       return { view: info.views.find((x) => x.id === v.id), drawing: info };
     },
     async add_drawing_dimension(a) {
@@ -1376,11 +1393,45 @@ export function createCommands(app) {
       await settled();
       const hit = Drawing.itemById(doc(), String(a.dimension));
       if (!hit?.dim) throw Error(`There is no dimension "${a.dimension}" on any drawing (get_drawing lists them).`);
-      if (a.tolerance !== null && typeof a.tolerance !== 'string') throw Error('"tolerance" is a text, such as "±0.1" or "H7", or null.');
-      const t = (a.tolerance ?? '').trim().replace(/^\+-/, '±');
-      if (t.length > 24) throw Error('That tolerance is long for a dimension: put it in the notes (edit_drawing).');
-      const info = await drawingChange(Drawing.editDim(doc(), hit.dim.id, t || null), `Tolerance of ${hit.dim.id}`, hit.drawing);
+      if (a.tolerance === undefined && a.at === undefined) throw Error('Say what to change: "tolerance", or "at" (where its number stands).');
+      let next = doc();
+      if (a.tolerance !== undefined) {
+        if (a.tolerance !== null && typeof a.tolerance !== 'string') throw Error('"tolerance" is a text, such as "±0.1" or "H7", or null.');
+        const t = (a.tolerance ?? '').trim().replace(/^\+-/, '±');
+        if (t.length > 24) throw Error('That tolerance is long for a dimension: put it in the notes (edit_drawing).');
+        next = Drawing.editDim(next, hit.dim.id, t || null);
+      }
+      if (a.at !== undefined) {
+        if (a.at !== null && !(Array.isArray(a.at) && a.at.length === 2 && a.at.every(Number.isFinite))) throw Error('"at" is [x, y] on the paper, in mm from its lower left corner, or null.');
+        let offset = null;
+        if (a.at) {
+          // kept from the middle of its view, so that it goes with the view
+          const v = hit.drawing.views.find((x) => x.id === hit.dim.view),
+            sv = (await sheetOf(hit.drawing, Drawing.sheetOfView(v))).views.find((x) => x.id === v.id);
+          offset = round([a.at[0] - sv.at[0], a.at[1] - sv.at[1]], 3);
+        }
+        next = Drawing.placeDim(next, hit.dim.id, offset);
+      }
+      const info = await drawingChange(next, `${a.at !== undefined ? 'Move' : 'Tolerance of'} ${hit.dim.id}`, hit.drawing);
       return { dimension: info.dimensions.find((x) => x.id === hit.dim.id), drawing: info };
+    },
+    async align_view(a) {
+      free();
+      await settled();
+      const { drawing: d, view: v } = viewOf(a.view);
+      if (a.with === null || a.with === undefined) {
+        if (a.with === undefined) throw Error('Give "with": the view it is lined up with, or null for none.');
+        // freed where it stands
+        const at = round(await standing(d, v), 3),
+          info = await drawingChange(Drawing.moveView(Drawing.alignView(doc(), v.id, null), v.id, at), `Free the ${Drawing.viewName(v)} view`, d);
+        return { view: info.views.find((x) => x.id === v.id), drawing: info };
+      }
+      const other = d.views.find((x) => x.id === String(a.with));
+      if (!other) throw Error(`There is no view "${a.with}" on ${d.name}. Views: ${d.views.map((x) => `${x.id} (${Drawing.viewName(x)})`).join(', ')}.`);
+      const problem = Drawing.alignProblem(d, v, other);
+      if (problem) throw Error(problem);
+      const info = await drawingChange(Drawing.alignView(doc(), v.id, other.id), `Line up the ${Drawing.viewName(v)} view with the ${Drawing.viewName(other)} view`, d);
+      return { view: info.views.find((x) => x.id === v.id), drawing: info };
     },
     async remove_from_drawing(a) {
       free();

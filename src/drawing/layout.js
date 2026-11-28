@@ -7,7 +7,7 @@
 // What is drawn:
 //   { t: 'path', pts: [x0, y0, x1, y1, ...], w: width, dash?: [on, off, ...], fill?: true, closed?: true }
 //   { t: 'text', x, y, text, size, anchor: 'start' | 'middle' | 'end', angle: degrees }
-import { SHEETS, SCALES, viewAxes, viewName, planeOf, sourceOf, scaleText, sheetOfView, sheetsOf } from './model.js';
+import { SHEETS, SCALES, viewAxes, viewName, planeOf, sourceOf, scaleText, sheetOfView, sheetsOf, alignmentOf } from './model.js';
 import { textWidth } from './font.js';
 import { between } from '../api/measure3d.js';
 import { placedTopo } from '../api/select.js';
@@ -189,9 +189,32 @@ export function composeSheet({ drawing, names, lines, bodies, picks, page = 1 })
     later = [], // each view drawn, for its datums and tolerances
     feet = [], // where its sizes and symbols are, that those must not cover
     sheetOfId = (id) => sheetOfView(drawing.views.find((x) => x.id === id) ?? {});
-  for (const v of drawing.views) {
-    if (sheetOfView(v) !== page) continue;
-    const own = lines.get(v.id),
+  // where each view stands: a view lined up with another takes the coordinate that lines the part up from it
+  // (the same x for a point of the part in the top view as in the front view), and keeps its own the other way
+  const centres = new Map(
+      drawing.views.map((v) => {
+        if (v.look === 'detail') return [v.id, v.detail.centre];
+        const b = boundsOf(lines.get(v.id));
+        return [v.id, b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [0, 0]];
+      })
+    ),
+    standing = new Map(),
+    atOf = (v, depth = 0) => {
+      if (standing.has(v.id)) return standing.get(v.id);
+      const at = [...v.at],
+        w = v.align ? drawing.views.find((x) => x.id === v.align) : null,
+        how = w && depth < 50 ? alignmentOf(drawing, v, w) : null;
+      if (how) {
+        const k = how === 'across' ? 0 : 1;
+        at[k] = atOf(w, depth + 1)[k] + s * (centres.get(v.id)[k] - centres.get(w.id)[k]);
+      }
+      standing.set(v.id, at);
+      return at;
+    };
+  for (const v0 of drawing.views) {
+    if (sheetOfView(v0) !== page) continue;
+    const v = { ...v0, at: atOf(v0) },
+      own = lines.get(v.id),
       detail = v.look === 'detail' ? v.detail : null,
       sv = detail ? detail.scale : s, // a detail has a scale of its own
       b = boundsOf(own),
@@ -205,7 +228,7 @@ export function composeSheet({ drawing, names, lines, bodies, picks, page = 1 })
         : b
         ? [v.at[0] + sv * (b[0] - c[0]), v.at[1] + sv * (b[1] - c[1]), v.at[0] + sv * (b[2] - c[0]), v.at[1] + sv * (b[3] - c[1])]
         : null;
-    views.push({ id: v.id, look: v.look, box, centre: c, scale: sv, ...((v.section ?? v.detail) ? { letter: (v.section ?? v.detail).letter } : {}) });
+    views.push({ id: v.id, look: v.look, at: v.at, box, centre: c, scale: sv, ...((v.section ?? v.detail) ? { letter: (v.section ?? v.detail).letter } : {}), ...(v.align ? { align: v.align } : {}) });
     if (!b) continue;
     const place = (pl) => {
         const out = new Array(pl.length);
@@ -276,15 +299,17 @@ export function composeSheet({ drawing, names, lines, bodies, picks, page = 1 })
         continue;
       }
       const label = g.thread ? threadText(g.value, g.thread, m.tolerance) : withTolerance(g.kind === 'angle' ? fmt(g.value) + '°' : g.prefix + fmt(g.value), m.tolerance),
+        // where the number was put, when it was: from the middle of the view, so that it goes with the view
+        put = m.offset ? [v.at[0] + m.offset[0], v.at[1] + m.offset[1]] : null,
         at =
           g.kind === 'leader'
-            ? leader(S(g.c), g.r * sv, mid, label, path, text)
+            ? leader(S(g.c), g.r * sv, mid, label, path, text, put)
             : g.kind === 'angle'
-            ? angleDim(S2(g.vertex), g.u1, g.u2, g.reach * sv, levels.angle++, label, path, text)
-            : linearDim(S(g.a), S(g.b), g.dir, box, mid, levels, label, path, text);
+            ? angleDim(S2(g.vertex), g.u1, g.u2, g.reach * sv, levels.angle++, label, path, text, put)
+            : linearDim(S(g.a), S(g.b), g.dir, box, mid, levels, label, path, text, put);
       drawn.set(m.id, { kind: g.kind, at, width: textWidth(label, TEXT) });
       feet.push(...(at.foot ?? [textBox(at, textWidth(label, TEXT), at.angle)]));
-      dims.push({ id: m.id, view: v.id, value: +g.value.toFixed(4), text: label, at: at.map((x) => +x.toFixed(3)), angle: at.angle, width: +textWidth(label, TEXT).toFixed(3) });
+      dims.push({ id: m.id, view: v.id, value: +g.value.toFixed(4), text: label, at: at.map((x) => +x.toFixed(3)), angle: at.angle, width: +textWidth(label, TEXT).toFixed(3), ...(m.offset ? { placed: true } : {}) });
     }
     // surface symbols on the faces of this view
     for (const sym of (drawing.symbols ?? []).filter((x) => x.view === v.id)) {
@@ -691,8 +716,8 @@ function angleOf(picks, ax, look) {
   return { kind: 'angle', vertex, u1: w1.u, u2: w2.u, reach: Math.min(w1.far, w2.far), value, prefix: '' };
 }
 /** An angle: an arc round the corner between the two lines, arrows at its ends, the degrees outside it. */
-function angleDim(V, u1, u2, reach, level, label, path, text) {
-  const r = Math.max(10, 0.6 * reach) + STEP * level,
+function angleDim(V, u1, u2, reach, level, label, path, text, put = null) {
+  const r = put ? Math.max(5, Math.hypot(put[0] - V[0], put[1] + 1.2 - V[1]) - 3) : Math.max(10, 0.6 * reach) + STEP * level,
     a1 = Math.atan2(u1[1], u1[0]);
   let da = Math.atan2(u2[1], u2[0]) - a1;
   while (da > Math.PI) da -= 2 * Math.PI;
@@ -807,7 +832,7 @@ const u2 = (a, b) => {
   return [d[0] / l, d[1] / l];
 };
 /** A dimension line between A and B (on the paper), out from the view, with its extension lines. */
-function linearDim(A, B, dir, box, mid, levels, label, path, text) {
+function linearDim(A, B, dir, box, mid, levels, label, path, text, put = null) {
   let P, Q, nrm;
   if (dir === 'horizontal') {
     if (A[0] > B[0]) [A, B] = [B, A];
@@ -834,6 +859,17 @@ function linearDim(A, B, dir, box, mid, levels, label, path, text) {
     P = [A[0] + nrm[0] * o, A[1] + nrm[1] * o];
     Q = [B[0] + nrm[0] * o, B[1] + nrm[1] * o];
   }
+  if (put) {
+    // moved by hand: the dimension line runs under where its number was put (it still takes its level, so that
+    // the others stay where they were)
+    const d0 = dir === 'horizontal' ? [1, 0] : dir === 'vertical' ? [0, 1] : u2(A, B),
+      a0 = readable(d0),
+      L0 = [put[0] - a0.up[0], put[1] - a0.up[1]],
+      n0 = [-d0[1], d0[0]],
+      off = (X) => (L0[0] - X[0]) * n0[0] + (L0[1] - X[1]) * n0[1];
+    P = [A[0] + n0[0] * off(A), A[1] + n0[1] * off(A)];
+    Q = [B[0] + n0[0] * off(B), B[1] + n0[1] * off(B)];
+  }
   // extension lines: from just off the part to just past the dimension line
   for (const [from, to] of [
     [A, P],
@@ -858,14 +894,24 @@ function linearDim(A, B, dir, box, mid, levels, label, path, text) {
     arrow(Q, [-u[0], -u[1]], path);
   }
   // the number above the line, read from below or from the right
-  let angle = (Math.atan2(u[1], u[0]) * 180) / Math.PI;
-  if (angle > 90.001) angle -= 180;
-  if (angle <= -90.001) angle += 180;
-  const up = [-Math.sin((angle * Math.PI) / 180), Math.cos((angle * Math.PI) / 180)],
-    w = textWidth(label, TEXT);
+  const { angle, up } = readable(u),
+    w = textWidth(label, TEXT),
+    foot = [segBox(P, Q), segBox(A, P), segBox(B, Q)];
   let at = [(P[0] + Q[0]) / 2 + up[0] * 1, (P[1] + Q[1]) / 2 + up[1] * 1],
     beyond = null;
-  if (w > length - 2) {
+  if (put) {
+    // where it was put; past an end the line goes on under it
+    at = [...put];
+    const t = (put[0] - P[0]) * u[0] + (put[1] - P[1]) * u[1];
+    if (t - w / 2 < 0 || t + w / 2 > length) {
+      const t0 = Math.min(0, t - w / 2 - 1),
+        t1 = Math.max(length, t + w / 2 + 1),
+        line = [P[0] + u[0] * t0, P[1] + u[1] * t0, P[0] + u[0] * t1, P[1] + u[1] * t1];
+      path(line, WIDTH.thin);
+      foot.push(segBox(line.slice(0, 2), line.slice(2)));
+      beyond = t < length / 2 ? 'P' : 'Q';
+    }
+  } else if (w > length - 2) {
     // it does not fit between the arrows: beside the end of the line
     const far = (Q[0] - P[0]) * Math.cos((angle * Math.PI) / 180) + (Q[1] - P[1]) * Math.sin((angle * Math.PI) / 180) >= 0 ? Q : P,
       r = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)];
@@ -873,17 +919,33 @@ function linearDim(A, B, dir, box, mid, levels, label, path, text) {
     beyond = far === Q ? 'Q' : 'P';
   }
   text(at[0], at[1], label, TEXT, 'middle', angle);
-  return Object.assign(at, { angle, P, Q, u, beyond, foot: [segBox(P, Q), segBox(A, P), segBox(B, Q), textBox(at, w, angle)] });
+  return Object.assign(at, { angle, P, Q, u, beyond, foot: [...foot, textBox(at, w, angle)] });
+}
+/** How text along a direction is turned to be read from below or from the right: its angle, and which way is up from it. */
+function readable(d) {
+  let angle = (Math.atan2(d[1], d[0]) * 180) / Math.PI;
+  if (angle > 90.001) angle -= 180;
+  if (angle <= -90.001) angle += 180;
+  return { angle, up: [-Math.sin((angle * Math.PI) / 180), Math.cos((angle * Math.PI) / 180)] };
 }
 /** A diameter or radius seen round: a leader from the circle out to the number. */
-function leader(C, r, mid, label, path, text) {
-  const d = [C[0] - mid[0], C[1] - mid[1]],
-    sx = d[0] < -E ? -1 : 1,
-    sy = d[1] < -E ? -1 : 1,
-    u = [sx / Math.SQRT2, sy / Math.SQRT2],
-    tip = [C[0] + u[0] * r, C[1] + u[1] * r],
-    knee = [C[0] + u[0] * (r + 7), C[1] + u[1] * (r + 7)],
-    w = textWidth(label, TEXT),
+function leader(C, r, mid, label, path, text, put = null) {
+  const w = textWidth(label, TEXT);
+  let sx, u, knee;
+  if (put) {
+    // to where its number was put: the shoulder under it, away from the circle
+    sx = put[0] < C[0] - E ? -1 : 1;
+    knee = [put[0] - sx * (1 + w / 2), put[1] - 1];
+    const l = Math.hypot(knee[0] - C[0], knee[1] - C[1]) || 1;
+    u = [(knee[0] - C[0]) / l, (knee[1] - C[1]) / l];
+  } else {
+    const d = [C[0] - mid[0], C[1] - mid[1]],
+      sy = d[1] < -E ? -1 : 1;
+    sx = d[0] < -E ? -1 : 1;
+    u = [sx / Math.SQRT2, sy / Math.SQRT2];
+    knee = [C[0] + u[0] * (r + 7), C[1] + u[1] * (r + 7)];
+  }
+  const tip = [C[0] + u[0] * r, C[1] + u[1] * r],
     end = [knee[0] + sx * (w + 2), knee[1]];
   path([tip[0], tip[1], knee[0], knee[1], end[0], end[1]], WIDTH.thin);
   arrow(tip, [-u[0], -u[1]], path);

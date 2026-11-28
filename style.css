@@ -1403,8 +1403,8 @@ main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 10px 16px;
+  gap: 6px 8px;
+  padding: 10px 14px;
   font-size: 11px;
   color: var(--muted);
   background: #fcfefd;
@@ -1419,7 +1419,7 @@ main {
 }
 .sheet-bar button {
   font-size: 11px;
-  padding: 5px 12px;
+  padding: 5px 8px;
 }
 .sheet-note {
   color: #a0562b;
@@ -1430,6 +1430,8 @@ main {
   padding: 18px;
   display: flex;
   justify-content: center;
+  overflow: hidden;
+  touch-action: none;
 }
 .sheet-paper svg {
   width: 100%;
@@ -1458,7 +1460,17 @@ main {
   height: 16px;
   background: #d0ded9;
 }
+/* the help line lies over the top of the paper, so that the paper does not move when it comes and goes */
+.sheet-help-slot {
+  position: relative;
+  height: 0;
+  z-index: 2;
+}
 .sheet-help {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
   padding: 7px 16px;
   font-size: 11px;
   color: #22413d;
@@ -1488,6 +1500,13 @@ main {
 .sheet-paper svg .ghost.bad {
   fill: #c0392b10;
   stroke: #c0392b;
+}
+.sheet-paper svg .guide {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 0.3;
+  stroke-dasharray: 1.5 1.5;
+  pointer-events: none;
 }
 .sheet-paper svg .mark-box {
   fill: #147d7010;
