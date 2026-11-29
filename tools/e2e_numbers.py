@@ -55,6 +55,7 @@ def run(p, url='index.html?test=1'):
         return (socket + 2 * wall) * 20 * (depth + wall) - socket * (8 + 2 * clearance) * depth - 4 * r * r * (1 - math.pi / 4) * (depth + wall)
 
     # ---- the numbers, and two parts made from them
+    call('new_document', name='Tablet holder')                      # from nothing, whatever the page held
     call('edit_document', name='Tablet holder', description='A holder for a tablet: its socket takes the tail with a clearance all round.')
     for name, value in [('tail', 20), ('clearance', 0.2), ('wall', 3), ('depth', 12), ('socket', 'tail + 2 * clearance')]:
         call('set_number', name=name, value=value)
@@ -91,9 +92,11 @@ def run(p, url='index.html?test=1'):
     fillet = rounded['id']
 
     st = call('get_state')
+    name = {f['id']: f['name'] for f in st['features']}
+    holder_block = next(f['id'] for f in st['features'] if f['part'] == holder and f['type'] == 'extrude')
     by = {n['name']: n for n in st['numbers']}
-    assert by['socket']['used_by'] == [f'dimension {dim(h, "horizontal distance", 26.4)["id"]} of Sketch2', f'dimension {dim(top, "horizontal distance", 20.4)["id"]} of Sketch3'], by['socket']
-    assert sorted(by['wall']['used_by']) == sorted([f'dimension {dim(h, "horizontal distance", 26.4)["id"]} of Sketch2', 'the distance of Extrude2', 'the radius of Fillet1']), by['wall']
+    assert by['socket']['used_by'] == [f'dimension {dim(h, "horizontal distance", 26.4)["id"]} of {name[h]}', f'dimension {dim(top, "horizontal distance", 20.4)["id"]} of {name[top]}'], by['socket']
+    assert sorted(by['wall']['used_by']) == sorted([f'dimension {dim(h, "horizontal distance", 26.4)["id"]} of {name[h]}', f'the distance of {name[holder_block]}', f'the radius of {name[fillet]}']), by['wall']
     assert next(f for f in st['features'] if f['id'] == fillet)['formulas'] == {'radius': 'wall / 2'}
     assert dim(top, 'horizontal distance', 20.4)['formula'] == 'socket'
     step('named numbers made and described; two parts with sizes worked out from them; get_state says what uses each')
@@ -110,7 +113,7 @@ def run(p, url='index.html?test=1'):
     call('redo')
     # what the model cannot take is refused, and nothing changes
     fails('set_number', 'a size is more than 0', name='wall', value=-20)
-    fails('set_number', 'That would break Fillet1', name='wall', value=30)
+    fails('set_number', f'That would break {name[fillet]}', name='wall', value=30)
     fails('set_number', 'socket uses socket', name='socket', value='socket + 1')
     fails('set_number', 'There is no number named "nothing"', name='socket', value='nothing * 2')
     fails('set_number', 'differs only in capitals', name='Wall', value=1)
