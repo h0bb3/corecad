@@ -358,8 +358,8 @@ The person has the same as the **Import** button, which takes a `.step`,
 
 ## Shared folders and files
 
-Where the page has a store (at vibedit.app; until it is deployed there, only
-with `?store=` and a store on the same computer), projects are kept in shared
+Where the page has a store (the one at vibedit.app, since 2026-11-29; with
+`?store=`, a store on the same computer instead), projects are kept in shared
 folders, reached by link. Eight commands, and `import` with a link.
 
 - **A link** is an address that ends in `#shared=` and the id of a folder or

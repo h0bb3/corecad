@@ -76,8 +76,8 @@ Verified on this build, 2026-11-26:
   local relay into the page) and `e2e_view.py` (a tab and a page that watches
   it, through a local relay). `npm test` in `bridge/`: 12 tests of the relay.
 - On the public site: `e2e_api.py` against the published page, and
-  `e2e_bridge.py --live` through the public relay. The relay there is 0.2.0
-  since 2026-11-26: a tab on the public page and a page that watches it,
+  `e2e_bridge.py --live` through the public relay. The relay there is 0.3.0
+  since 2026-11-29 (0.2.0 from 2026-11-26): a tab on the public page and a page that watches it,
   through it (the QR code is drawn, the same triangles arrive, a click there
   is the selection here, a cut made there is the cut here, the tab going
   away is said). In the first minutes
@@ -1179,11 +1179,11 @@ space.
   opens the dialog there (also put into an open tab) and is taken out of the
   address bar. The page looks for newer versions of its linked imports when
   the project changes and every two minutes.
-- **Not live yet**: the store goes to vibedit.app with a pull request in
-  vibedit (the store's copy, its mount at `/CoreCAD/store`, the page
+- **Live since 2026-11-29**: the store is at vibedit.app (pull request #3 in
+  vibedit: the store's copy, its mount at `/CoreCAD/store`, the page
   `/CoreCAD/folders` where a signed-in person makes tickets and sees their
-  space, relay 0.3.0). Until it is deployed, `SHARE_LIVE` in `src/app.js` is
-  false and the page has shared folders only with `?store=` naming a store on
+  space, relay 0.3.0), and `SHARE_LIVE` in `src/app.js` is true. With it
+  false the page has shared folders only with `?store=` naming a store on
   the same computer (never another host: the page would send it the tokens
   of the links it knows).
 
@@ -1199,7 +1199,8 @@ with a store on this computer, commands and the dialog by hand. vibedit's own
 test of the mount (4 tests: tickets need a sign-in, a 3 MB file through its
 JSON parser, where the files are, who may call it from a browser).
 
-Not verified: the store at vibedit.app (not deployed); a ticket coming from
+Not verified: a top folder made with a ticket from the live folders page (it
+takes a person signed in at vibedit); a ticket coming from
 the folders page to the CoreCAD tab that opened it (the page posts it to
 h0bb3.github.io; when the window went through the Google sign-in it may not
 know its opener any more, and then the ticket is pasted); two people saving
@@ -1247,9 +1248,9 @@ throughout its hierarchy and its history, as comments do in code.
   and to keep them true. In the page: over the actions of the selected part or
   feature, in the tips of the list, and the **Describe** dialog (it replaced
   Rename; the project's name opens it too).
-- 60 commands (68 with shared folders). The public relay is 0.2.0 and takes
-  64: enough while shared folders are off, and the pull request in vibedit
-  that brings the store brings 0.3.0, which takes 128.
+- 60 commands (68 with shared folders). The public relay was 0.2.0 and took
+  64: enough while shared folders were off; the pull request in vibedit
+  that brought the store brought 0.3.0, which takes 128 (live 2026-11-29).
 - Tests: `test/joints.test.html` (7), `tools/e2e_joints.py` (a cabinet door
   turned on the line of its edge to 90°, its box checked; a button pressed
   3 mm along the normal of its top face; a pin that slides out of the hole it

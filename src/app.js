@@ -72,10 +72,10 @@ const $ = (s) => document.querySelector(s),
   id = (s) => document.getElementById(s),
   store = createStore();
 // Shared folders and files (src/share/), kept by the store at vibedit.app.
-// SHARE_LIVE: the store is deployed there. Until it is, shared folders are only there with
-// ?store=<a store on this computer> (development, tests): a store elsewhere is never taken from the
-// address, for this page would send it the tokens of the links it knows.
-const SHARE_LIVE = false;
+// SHARE_LIVE: the store is deployed there (since 2026-11-29). Set it to false and shared folders are
+// only there with ?store=<a store on this computer> (development, tests): a store elsewhere is never
+// taken from the address, for this page would send it the tokens of the links it knows.
+const SHARE_LIVE = true;
 const SHARE_STORE = (() => {
   const asked = new URLSearchParams(location.search).get('store');
   if (asked && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(asked)) return asked;

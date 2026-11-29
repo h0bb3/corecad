@@ -22,9 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
-from e2e_api import COMMANDS  # noqa: E402
+from e2e_api import COMMANDS, SHARED  # noqa: E402
 
-SHARED = 'add_shared_folder list_shared open_shared save_shared edit_shared share_link remove_link update_import'.split()
 
 
 def node_path():
@@ -75,7 +74,7 @@ def run(p, port, store_dir):
         return part, call('extrude', distance=h)['id']
 
     names = [t['name'] for t in p.js('corecad.tools')]
-    assert sorted(names) == sorted(COMMANDS + SHARED), sorted(set(names) ^ set(COMMANDS + SHARED))
+    assert names == COMMANDS, sorted(set(names) ^ set(COMMANDS))
     assert 64 < len(names) <= 128, 'relay 0.3.0 takes 128 tools; 0.2.0 took 64, too few with a store: the store needs 0.3.0'
     assert not p.js('document.getElementById("shared-button").hidden')
     step(f'{len(names)} commands with a store: the {len(SHARED)} for shared folders are there, and the Shared button')

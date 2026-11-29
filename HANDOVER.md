@@ -51,11 +51,10 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
   headset.
 
 - **Shared folders** (2026-11-28, STATUS.md "Shared folders and linked
-  imports"): built and tested here, waiting for the owner to merge and deploy
-  the vibedit pull request (the store, `/CoreCAD/folders`, relay 0.3.0).
-  Then: set `SHARE_LIVE = true` in `src/app.js`, add the eight commands to
-  `COMMANDS` in `tools/e2e_api.py`, and check a top folder made from the
-  live folders page.
+  imports"): live since 2026-11-29 (the store, `/CoreCAD/folders` and relay
+  0.3.0 at vibedit.app; `SHARE_LIVE = true` in `src/app.js`). Not checked: a
+  top folder made with a ticket from the live folders page, which takes the
+  owner signed in there.
 
 - **The headset**: the in-page QR scanner (`view.html`, Scan a code) cannot
   work on the owner's Quest until it is updated: it was on Horizon OS v74
