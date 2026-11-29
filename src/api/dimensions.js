@@ -37,7 +37,8 @@ function cornerOf(sketch, profile) {
  * @property {string} feature   the feature it belongs to
  * @property {string} key       which of its numbers: a sketch constraint's id, or 'distance', 'diameter', 'size.0', ...
  * @property {number} value
- * @property {string} text      as shown: '60', 'Ø 8', 'R 4', '(12.5)'
+ * @property {string} text      as shown: '60', 'Ø 8', 'R 4', '(12.5)'; with the formula it is worked out from: '24 = socket'
+ * @property {string} [formula] the formula of named numbers it is worked out from (doc/numbers.js)
  * @property {string} unit      'mm' or '°'
  * @property {string} what      in words: 'horizontal distance', 'extrusion distance', 'hole diameter', ...
  * @property {number[][]} line  the points of its dimension line, in space (empty for a number without one)
@@ -53,7 +54,13 @@ function cornerOf(sketch, profile) {
  *                            (its distance is then drawn along an edge the extrusion made, from a corner of the outline) }
  * @returns {Dimension[]}
  */
-export function dimensionsOf(f, { frame = null, matrix = Mat.IDENTITY, sketch = null } = {}) {
+export function dimensionsOf(f, context = {}) {
+  return driving(f, context).map((d) => {
+    const formula = f.type === 'sketch' ? f.constraints.find((c) => c.id === d.key)?.formula : f.formulas?.[d.key];
+    return formula ? { ...d, formula, text: `${d.text} = ${formula}` } : d;
+  });
+}
+function driving(f, { frame = null, matrix = Mat.IDENTITY, sketch = null } = {}) {
   const P = (p) => Mat.point(matrix, p),
     item = (key, value, text, what, line, at, edit, unit = 'mm') => ({ feature: f.id, key, value, text, unit, what, line: line.map(P), at: P(at), edit }),
     change = (field) => ({ command: 'edit_feature', args: (value) => ({ id: f.id, [field]: value }) }),

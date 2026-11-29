@@ -1447,6 +1447,32 @@ main {
 .drawing-row .part-note {
   margin-left: auto;
 }
+/* A named number: its name, the formula it is worked out from, its value; typed over in place. */
+.number-row .feature-symbol {
+  font-weight: 600;
+}
+.number-row .part-note {
+  margin-left: auto;
+  max-width: 50%;
+}
+.number-row .number-value {
+  margin-left: 8px;
+  font: 11px 'SFMono-Regular', Consolas, monospace;
+  color: var(--ink, #27403f);
+  white-space: nowrap;
+}
+.number-row .part-note + .number-value {
+  margin-left: 6px;
+}
+.number-row .tree-name + .number-value {
+  margin-left: auto;
+}
+.number-row .number-input {
+  margin-left: auto;
+  width: 60%;
+  font: 12px 'SFMono-Regular', Consolas, monospace;
+  padding: 2px 6px;
+}
 
 .sheet-bar select {
   font-size: 11px;

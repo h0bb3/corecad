@@ -373,7 +373,7 @@ export function createEditor(initial, view, cb = {}) {
         prefix +
         formatNumber(measure(sketch, c)) +
         (c.type === 'angle' ? '°' : '') +
-        (c.driven ? ')' : '');
+        (c.driven ? ')' : c.formula ? ' = ' + c.formula : '');
       const s = pixel(g.label),
         w = ctx.measureText(text).width + 12;
       ctx.fillStyle = '#f0f4f4';
@@ -672,6 +672,7 @@ export function createEditor(initial, view, cb = {}) {
         const next = cloneSketch(sketch),
           old = next.constraints.find((x) => x.id === c.id);
         Object.assign(old, c, { value, driven });
+        if (c.formula === undefined || driven) delete old.formula; // a number of its own: no longer worked out from named numbers
         r = solveSketch(next);
       } else r = tryAddConstraint(sketch, { ...c, value, driven });
       if (!r.ok) {

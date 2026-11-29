@@ -91,6 +91,19 @@ others the least they can to keep the pin on its line, in steps, numerically
 joints that follow each other as one, `doc/loops.js`). The values are kept
 in the project; a pin that does not hold is shown, not refused.
 
+Named numbers: `numbers: [{name, value, description?}]` at the top of the
+project, `value` a number or a formula (text) of other named numbers with
+`+ - * /` and brackets. A sketch dimension worked out from them has
+`formula` beside its `value`; a feature has `formulas: {field: formula}`
+(extrude `distance`, `distance2`; revolve `angle`, `rise`; fillet `radius`;
+chamfer `distance`). The value is always what the formula gives: a file in
+which they disagree, a formula that names an unknown number, or a number
+worked out from itself is refused (`doc/numbers.js`, `validateNumbers`).
+Changing a number works the sizes out again and solves their sketches
+(`applyNumbers`); a size given a number of its own lets go of its formula
+when it is committed (`dropStale`, in the store). A formula is not part of a
+feature's geometry key.
+
 `meta.description`, a part's `description` and a feature's `description` are
 plain text (at most 4000 characters): what it is, what it is for and why. A
 feature's is not part of its geometry key: describing it rebuilds nothing.
@@ -284,9 +297,9 @@ own camera. In a headset the model's root stands in the room: a millimetre
 of the model is a millimetre of the room until it is sized by hand.
 
 Deferred: the brief's “should” tools (2D corner operations, trim, offset, mirror,
-named expressions, projected geometry, a section tool), plus imports,
+projected geometry, a section tool), plus imports,
 sweep, loft, shell, patterns, and mates between parts (parts are placed by
 position and rotation; joints move them about or along an axis, each alone). Revolve and measuring were deferred at first
-and are done since. Arithmetic in number fields
-is evaluated once, not retained as a parametric expression. Desktop mouse/keyboard
+and are done since, and so are named numbers. Arithmetic without a name
+in a number field is evaluated once. Desktop mouse/keyboard
 is the primary target. Any remaining limitations belong in `docs/STATUS.md`.

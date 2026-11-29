@@ -52,6 +52,7 @@ import { checkSection, halfSpace, sectionText, sectionAxis, reachAlong, SECTION_
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
+import { numberRows, numberByName, amountOf } from './doc/numbers.js';
 import { projectBlob, readProject, filename, download } from './persist.js';
 import { escapeHTML as esc, icon, tool, field, selectField, check, head } from './ui.js';
 import { createCommands, READS } from './api/commands.js';
@@ -174,7 +175,21 @@ const htmlNow = new Map();
 function setHTML(key, html) {
   if (htmlNow.get(key) === html) return;
   htmlNow.set(key, html);
+  const list = key === 'browser-actions' ? id('browser-content') : null,
+    top = list?.scrollTop;
   id(key).innerHTML = html;
+  // The actions under the list are lower now. When the list was scrolled to its end that would move it under
+  // the mouse (the second click of a double-click would land on the row above): room is made at its end instead.
+  if (list && list.scrollTop < top) {
+    let room = list.querySelector('.list-room');
+    if (!room) {
+      room = document.createElement('div');
+      room.className = 'list-room';
+      list.append(room);
+    }
+    room.style.height = room.offsetHeight + (top - list.scrollTop) + 'px';
+    list.scrollTop = top;
+  }
 }
 function toast(message) {
   id('toast').textContent = message;
@@ -556,10 +571,10 @@ function editDimension({ box, d }) {
   const input = document.createElement('input');
   input.className = 'dim-input';
   input.id = 'dim-input';
-  input.value = fmt(d.value, 6);
+  input.value = d.formula ?? fmt(d.value, 6);
   input.autocomplete = 'off';
   input.spellcheck = false;
-  input.title = `The ${d.what}, in ${d.unit === '°' ? 'degrees' : 'millimetres'}. Type a value or arithmetic: Enter applies it, Esc leaves it.`;
+  input.title = `The ${d.what}, in ${d.unit === '°' ? 'degrees' : 'millimetres'}. Type a value or arithmetic, or a formula of the project's named numbers (wall * 2): Enter applies it, Esc leaves it.`;
   input.style.left = box.x + box.w / 2 + 'px';
   input.style.top = box.y + box.h / 2 + 'px';
   input.addEventListener('keydown', (e) => {
@@ -583,19 +598,21 @@ function closeDimEdit() {
 }
 async function applyDimEdit() {
   const { d, input } = dimEdit,
-    value = parseNumber(input.value);
-  if (value === null) {
-    toast('Enter a number or arithmetic, such as 60/2.');
+    text = input.value.trim(),
+    value = parseNumber(text);
+  if (!text) {
+    toast('Enter a number, arithmetic such as 60/2, or a formula of named numbers.');
     return;
   }
-  if (Math.abs(value - d.value) < 1e-9) {
+  if (d.formula ? text === d.formula : value !== null && Math.abs(value - d.value) < 1e-9) {
     closeDimEdit();
     return;
   }
   // Through the command set: tried first, kept only if the model can be built with it, one undo step.
+  // What is not a number is a formula of named numbers, which the command works out.
   dimEdit.busy = true;
   quietShown = true;
-  const r = await api.run(d.edit.command, d.edit.args(value));
+  const r = await api.run(d.edit.command, d.edit.args(value ?? text));
   quietShown = false;
   if (dimEdit?.input !== input) return;
   dimEdit.busy = false;
@@ -1088,7 +1105,7 @@ function chosen() {
 function chosenDimension() {
   if (!selectedDim) return null;
   const d = shownDimensions().find((x) => x.feature === selectedDim.feature && x.key === selectedDim.key);
-  return d && { feature: d.feature, key: d.key, value: d.value, text: d.text, what: d.what, unit: d.unit, change: d.edit ? { command: d.edit.command, args: d.edit.args(d.value) } : null };
+  return d && { feature: d.feature, key: d.key, value: d.value, ...(d.formula ? { formula: d.formula } : {}), text: d.text, what: d.what, unit: d.unit, change: d.edit ? { command: d.edit.command, args: d.edit.args(d.formula ?? d.value) } : null };
 }
 /** The document that is on screen: with the feature, the sketch's new part or the placement being edited. */
 function viewDoc() {
@@ -1471,6 +1488,7 @@ function renderBrowser() {
           selectedPart,
           [...collapsed],
           openSheet,
+          numberEdit?.name,
         ]
   );
   if (signature === browserSignature) {
@@ -1535,7 +1553,7 @@ function renderBrowser() {
             DIMENSIONS.includes(c.type)
               ? `<span class="c-value">${c.driven ? '(' : ''}${fmt(measure(s, c))}${
                   c.driven ? ')' : ''
-                }</span>`
+                }${c.formula && !c.driven ? ' = ' + esc(c.formula) : ''}</span>`
               : ''
           }</div>`
       )
@@ -1644,7 +1662,7 @@ function renderBrowser() {
       (p) =>
         `<button class="tree-row" data-plane="${p}" title="Create a sketch on the ${p} plane"><span class="feature-symbol">▱</span><span class="tree-name">${p} plane</span></button>`
     )
-    .join('')}</div><div class="group-title">PARTS <b>${
+    .join('')}</div>${numbersSection(doc)}<div class="group-title">PARTS <b>${
     doc.parts.length
   }</b><button class="eye" data-action="new-part" title="Start a new, empty part: the next sketch goes into it">+</button></div><div class="tree-section">${
     partRows ||
@@ -1667,7 +1685,78 @@ function renderBrowser() {
       ? '<div class="browser-note">History is rolled back.<br><button data-action="end-history" title="Rebuild through the last feature">Return to end</button></div>'
       : ''
   }`;
+  if (numberEdit) wireNumberInput();
   renderFeatureActions();
+}
+// ------------------------------------------------------------------ named numbers in the list
+/** The named number being typed over in the list, and what has been typed: { name, text, busy }. */
+let numberEdit = null;
+/** The project's named numbers, each with its value and the formula it is worked out from; one may be typed over. */
+function numbersSection(doc) {
+  const rows = numberRows(doc);
+  if (!rows.length) return '';
+  return `<div class="group-title">NUMBERS <b>${rows.length}</b></div><div class="tree-section">${rows
+    .map((n) => {
+      const value = n.value === null ? '?' : fmt(n.value, 4),
+        title =
+          `${n.name} = ${n.formula ? `${n.formula} = ` : ''}${value}` +
+          (n.used_by.length ? `\nUsed by ${n.used_by.join(', ')}` : '\nNothing is worked out from it yet') +
+          '\nClick to change it: type a number, or a formula of the other numbers' +
+          (n.description ? '\n\n' + n.description : '');
+      return `<div role="button" tabindex="0" class="tree-row number-row" data-number="${esc(n.name)}" title="${esc(title)}"><span class="feature-symbol">#</span><span class="tree-name">${esc(
+        n.name
+      )}</span>${
+        numberEdit?.name === n.name
+          ? `<input id="number-input" class="number-input" autocomplete="off" spellcheck="false" title="A number, or a formula of the other named numbers (+ - * / and brackets) · Enter applies it, Esc leaves it">`
+          : `${n.formula ? `<span class="part-note">= ${esc(n.formula)}</span>` : ''}<span class="number-value">${value}</span>`
+      }</div>`;
+    })
+    .join('')}</div>`;
+}
+function wireNumberInput() {
+  const input = id('number-input');
+  if (!input) {
+    numberEdit = null;
+    return;
+  }
+  input.value = numberEdit.text;
+  input.addEventListener('input', () => numberEdit && (numberEdit.text = input.value));
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') applyNumberEdit();
+    else if (e.key === 'Escape') closeNumberEdit();
+  });
+  input.addEventListener('blur', () => numberEdit && !numberEdit.busy && setTimeout(() => numberEdit && !numberEdit.busy && document.activeElement !== id('number-input') && closeNumberEdit()));
+  input.focus();
+  input.select();
+}
+function closeNumberEdit() {
+  numberEdit = null;
+  renderBrowser();
+}
+async function applyNumberEdit() {
+  const { name } = numberEdit,
+    text = (id('number-input')?.value ?? '').trim(),
+    n = numberByName(store.state.doc, name);
+  if (!text) {
+    toast('Type a number, or a formula of the other named numbers.');
+    return;
+  }
+  const value = parseNumber(text) ?? text;
+  if (!n || value === n.value) {
+    closeNumberEdit();
+    return;
+  }
+  // Through the command set: tried first, kept only if the model can take it, one undo step.
+  numberEdit.busy = true;
+  const r = await api.run('set_number', { name, value });
+  if (numberEdit?.name !== name) return;
+  numberEdit.busy = false;
+  if (r.ok) closeNumberEdit();
+  else {
+    toast(r.error);
+    id('number-input')?.focus();
+  }
 }
 let shownError = '',
   shownRefusal = 0;
@@ -1962,8 +2051,8 @@ function dimensionDialog(source) {
     }${field(
       'dim-value',
       'Value',
-      fmt(c.value, 6),
-      'Driving size. Supports arithmetic such as 60/2 or 12.5.',
+      c.formula ?? fmt(c.value, 6),
+      'Driving size: a number, arithmetic such as 60/2, or a formula of the project\'s named numbers such as wall * 2 (it then follows them).',
       c.type === 'angle' ? '°' : 'mm'
     )}${check(
       'dim-driven',
@@ -1978,13 +2067,22 @@ function dimensionDialog(source) {
         closeModal();
         return;
       }
-      const value = parseNumber(id('dim-value').value),
-        driven = id('dim-driven').checked;
-      if (value === null || value <= 1e-6) {
-        toast('Enter a positive number or arithmetic expression.');
+      const driven = id('dim-driven').checked;
+      let given;
+      try {
+        given = driven ? { value: measure(editor.feature, c) } : amountOf(store.state.doc, id('dim-value').value, 'The value');
+      } catch (err) {
+        toast(err.message);
         return;
       }
-      if (editor.saveDimension(c, driven ? measure(editor.feature, c) : value, driven))
+      if (!driven && given.value <= 1e-6) {
+        toast('A size is more than 0.');
+        return;
+      }
+      // worked out from named numbers: the formula goes with it; a number of its own: it stands alone
+      if (given.formula) c.formula = given.formula;
+      else delete c.formula;
+      if (editor.saveDimension(c, given.value, driven))
         closeModal();
     }
   );
@@ -3356,7 +3454,7 @@ const actions = {
         ]
           .map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`)
           .join('') +
-        '</table><p>Number fields accept arithmetic, decimals with a dot or comma, and a trailing mm. Blue geometry can move; green geometry is constrained. Dimensions in parentheses are measurements. Double-click history entries to edit them.</p><p>A project is made of parts. Each part has its own history and its own place: select one in the list or in the view, and Move places it (arrows to move it, rings to turn it), Copy and Linked copy repeat it, Combine joins another part to it or cuts one out of it. Box, Cylinder and Sphere start a part without a sketch. A Group is a container: it has a place but no shape, and moves, turns, hides and colours the parts in it; drag parts onto it in the list.</p><p>Rest the mouse on a face or an edge to see how big it is; click one and Shift-click another for the distance or the angle between them. Dimensions (D) shows the numbers that drive the selected part where they are: click one, type, Enter.</p>',
+        '</table><p>Number fields accept arithmetic, decimals with a dot or comma, and a trailing mm. A dimension or a size of a feature also takes a formula of the project&#39;s named numbers (NUMBERS, above the parts), and then follows them. Blue geometry can move; green geometry is constrained. Dimensions in parentheses are measurements. Double-click history entries to edit them.</p><p>A project is made of parts. Each part has its own history and its own place: select one in the list or in the view, and Move places it (arrows to move it, rings to turn it), Copy and Linked copy repeat it, Combine joins another part to it or cuts one out of it. Box, Cylinder and Sphere start a part without a sketch. A Group is a container: it has a place but no shape, and moves, turns, hides and colours the parts in it; drag parts onto it in the list.</p><p>Rest the mouse on a face or an edge to see how big it is; click one and Shift-click another for the distance or the angle between them. Dimensions (D) shows the numbers that drive the selected part where they are: click one, type, Enter.</p>',
       '<button class="primary" data-modal="close" title="Close help">Got it</button>',
       closeModal,
       true
@@ -3365,7 +3463,7 @@ const actions = {
 let showPlanes = true;
 document.addEventListener('click', (e) => {
   const target = e.target.closest(
-    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-turn],[data-part],[data-drawing]'
+    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-turn],[data-part],[data-drawing],[data-number]'
   );
   if (!target || target.disabled) return;
   const d = target.dataset;
@@ -3409,6 +3507,14 @@ document.addEventListener('click', (e) => {
   }
   if (d.drawing) {
     showSheet(openSheet === d.drawing ? null : d.drawing);
+    return;
+  }
+  if (d.number !== undefined) {
+    if (e.target.closest('#number-input') || numberEdit?.busy) return;
+    const n = numberByName(store.state.doc, d.number);
+    if (!n) return;
+    numberEdit = { name: n.name, text: typeof n.value === 'string' ? n.value : fmt(n.value, 6), busy: false };
+    renderBrowser();
     return;
   }
   if (d.twist) {

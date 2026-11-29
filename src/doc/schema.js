@@ -5,6 +5,7 @@ import { validatePin, validatePins } from './loops.js';
 import { PART_ID, COLOR } from './parts.js';
 import { validateDrawings } from '../drawing/model.js';
 import { validateSource } from './library.js';
+import { validateNumbers } from './numbers.js';
 
 const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 
@@ -120,6 +121,7 @@ export function validateDocument(doc) {
       errors.push(`${f.name}: the sketch must come before its extrusion.`);
     if (sketch && sketch.part !== f.part) errors.push(`${f.name}: the sketch must be in the same part as its extrusion.`);
   }
+  if (!errors.length) errors.push(...validateNumbers(doc));
   errors.push(...validateDrawings(doc));
   return errors;
 }

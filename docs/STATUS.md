@@ -14,6 +14,9 @@ What it does:
 
 - **Sketches** on origin planes and flat faces, with constraints and driving
   dimensions, solved by CoreCAD's own solver.
+- **Named numbers**: sizes of the project with a name (a wall, a clearance),
+  each a number or a formula of the others; sketch dimensions and the sizes
+  of features are worked out from them and follow when they change.
 - **Solids**: extrude and revolve (new body, join, cut, intersect), fillet
   and chamfer, in an editable history with undo and redo. A revolve with a
   rise climbs its axis as it turns: a thread, a spring or a screw is one
@@ -38,8 +41,7 @@ What it does:
   at and measured like the outside.
 - **Import**: a STEP file as a part of fixed geometry, and the parts of
   another CoreCAD project with their histories.
-- **Shared folders** (built 2026-11-28, waiting for the store to be deployed
-  at vibedit.app): projects kept by link in folders that are sealed in the
+- **Shared folders** (live at vibedit.app since 2026-11-29): projects kept by link in folders that are sealed in the
   browser; view, edit and owner links that can be taken off; every version
   kept, a save over a newer one refused; the bin; linked imports from a
   library that stay as their file has them until updated.
@@ -54,9 +56,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 62 commands behind `window.corecad.run`, 70 where the page has a store
+- **For an agent**: 63 commands behind `window.corecad.run`, 71 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 71 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 72 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -64,13 +66,15 @@ What it does:
 - **In a headset, and on another device**: the Headset button shows the
   model in the room at its real size (WebXR); a headset or a phone that scans
   the QR code of the Connect dialog watches the tab's model live and points
-  at it. The owner has tried it in the headset: see below.
+  at it. The owner has tried it in the headset: see below. Since the
+  headset's system was updated (2026-11-29) the watching page reads the QR
+  code there itself, by the owner's word.
 - A tab notices a newer published build and reloads into it (the **Update**
   button, `reload_app`).
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 195 tests in 23 pages (2026-11-29); the kernel pages run
+- `python tools/run_tests.py`: 202 tests in 24 pages (2026-11-29); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -179,8 +183,8 @@ Not verified:
 ## Next
 
 Operations that the others cannot make up, none started: **shell**,
-**mirror**, **sweep**, **loft**, in that order unless the owner says
-otherwise. The kernel build has the classes for all four
+**mirror**, **sweep**, **loft**, in that order (the owner, 2026-11-29: named
+numbers first, which are done, then these). The kernel build has the classes for all four
 (`docs/kernel-classes.txt`: `BRepOffsetAPI_MakeThickSolid`,
 `BRepBuilderAPI_Transform`, `BRepOffsetAPI_MakePipe`,
 `BRepOffsetAPI_ThruSections`), but none of them has been run here: try each
@@ -203,11 +207,9 @@ Also raised on 2026-11-26, when the owner asked what is missing. None of it
 is decided or ordered, and it was reasoned from the command list and from a
 description of the tablet holder, not from the holder's files:
 
-- **Numbers with a name, shared between sketches, with arithmetic.** Today
-  every dimension stands alone and arithmetic in a field is worked out once.
-  A variation of a part is then every affected dimension changed one by one,
-  and a socket cannot follow its tail with a clearance
-  (`socket = tail + 2 × clearance`).
+- **Numbers with a name, shared between sketches, with arithmetic**: done
+  2026-11-29 (the log, "Named numbers"). Not done with them: a part's place
+  or a joint worked out from them.
 - **Import** of STL (a mesh as a solid of triangles): `StlAPI_Reader` is in
   the kernel build and has not been run here. STEP and CoreCAD projects are
   imported since 2026-11-27 (the log, "Import").
@@ -1355,6 +1357,66 @@ goes is not a fixed ratio of how far the crank turns.
 Not done: a part held at two points without a joint of its own (it hangs on
 one), ball joints, cams, a joint driven through time (an animation).
 
+## Named numbers (2026-11-29)
+
+The owner chose the order: named numbers first, then shell, mirror, sweep
+and loft. Why named numbers: a variation of a part was every affected
+dimension changed one by one, and a socket could not follow its tail with a
+clearance.
+
+- **`set_number`** makes a named number of the project, changes it, renames
+  it (`rename`, every formula with it), describes it and deletes it
+  (`value: null`, refused while something uses it). A value is a number or a
+  formula of other named numbers: `+ - * /` and brackets, no functions
+  (`src/core/num.js` reads them; `parseNumber` keeps reading plain
+  arithmetic for the page's fields). Kept as `numbers: [{name, value,
+  description?}]` in the project (`src/doc/numbers.js`).
+- **Sizes worked out from them**: wherever a command takes a size, a formula
+  may be given instead (`set_dimension`, `add_dimension`, `extrude`,
+  `revolve`, `fillet`, `chamfer`, `edit_feature`); it is kept beside the
+  number (`formula` on a sketch's dimension, `formulas` on a feature).
+  Arithmetic without a name is worked out once, as before.
+- **A number changed** works out every size again (`applyNumbers`): the
+  sketches are solved with their new dimensions, the features given their
+  new numbers, and the whole is built as a preview first; it is refused,
+  with the reason, when a size would be 0 or less, a sketch cannot take it,
+  or a feature that was whole would break. One undo step.
+- **A size given a number of its own** (by a command, by a person typing
+  over it, a cut made through everything) lets go of its formula: the store
+  does that for every commit (`dropStale`), so that no edit of the page can
+  leave a formula that disagrees with its number. A file in which they
+  disagree is refused when it is read.
+- **Brought in**: `import` of a project brings its numbers, sharing one of
+  the same name and value and renaming another (`tail_2`). A linked import
+  keeps its sizes without formulas: it is not changed here.
+- **In the page**: NUMBERS above the parts, each with its value and formula
+  (and what uses it, and its description, on hover); click one and type a
+  number or a formula. The Dimensions view shows a size's formula
+  (`24 = socket`) and takes one when it is typed over; so does a sketch's
+  dimension dialog, and the sketch shows it beside the number. Making and
+  naming them is done by an agent.
+- Found on the way, and mended: with the list of parts scrolled to its end,
+  a click on a row made the actions under the list lower, the list moved
+  down a row, and the second click of a double-click landed on the row
+  above (a double-click on a sketch opened Move for its part). Room is now
+  made at the end of the list instead (`setHTML`).
+- 63 commands (71 with shared folders).
+- Tests: `test/numbers.test.html` (7: formulas and what they say when they
+  are wrong; the fields' arithmetic as before; numbers made, chained,
+  renamed, deleted; a sketch and an extrusion that follow; a size typed over,
+  a file that disagrees; imports and linked imports; a value given as a
+  formula). `tools/e2e_numbers.py`: a tablet's tail and its holder made from
+  five numbers by command (sketches, an extrusion, a cut, a fillet), the
+  tail made longer and both parts following, undone; refused numbers (a
+  size below 0, a fillet broken, a number from itself, unknown names, names
+  in capitals); renamed, deleted, a size typed over; by hand: the list typed
+  over, a number on the model given a formula, a sketch's dimension given
+  one in its dialog; saved and read; brought into another project.
+
+Not done: a part's position or rotation, and a joint's value or limits,
+worked out from named numbers; functions in formulas; making a number in
+the page by hand.
+
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 
 The owner: views must be lined up with each other; sizes moved and taken off
@@ -1617,4 +1679,7 @@ OS v74 with Browser 38.2 (its updates had been off), which is older than the
 Browser that gives a page the headset's cameras (40.1 by what is written),
 and its Software update page crashes. Until it is updated the scanner cannot
 work there; the page that watches still does, from a bookmark.
+
+Later, 2026-11-29: the owner updated the headset's system, and reports that
+the QR code is read in the headset now.
 

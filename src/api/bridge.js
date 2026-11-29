@@ -20,7 +20,7 @@ export const INSTRUCTIONS =
   'A new part stands at the origin: edit_part names it, move_part places it, copy_part repeats it (linked: the copy follows the original), combine joins another part to it or cuts one out of it. ' +
   'add_group makes a container (a place and no shape: moving, turning, hiding, colouring or exporting it does that to what is in it); move_part puts parts into it. ' +
   'A mechanism is made with joints: put the moving part under what it moves on (move_part with parent), then add_joint: "revolute" turns it about an axis (a door, a lid, a lever, a wheel), "slider" slides it along one (a button, a piston, a drawer), the axis taken from a hole, a pin, an edge or a face; edit_joint moves it within its limits; follow_joint makes joints move together (gears, a rack), pin_part closes a loop (a crank and its rod). ' +
-  'Everything stays editable: set_dimension changes a sketch, edit_feature a feature, and what is built on it follows. ' +
+  'Everything stays editable: set_dimension changes a sketch, edit_feature a feature, and what is built on it follows; a size given as a formula of named numbers (set_number: wall, clearance) follows them. ' +
   'Every change answers with the bodies\' volumes and any problems: read them, and use screenshot to look at the result (set_view turns the camera). ' +
   'A command that cannot be built changes nothing and says why. Changes are undo steps in the user\'s page (undo). ' +
   'When the user says "this", "here" or "that": they have clicked something in the page or hold their mouse on it. get_selection tells what; ' +

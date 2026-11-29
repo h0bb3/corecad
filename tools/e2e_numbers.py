@@ -1,0 +1,246 @@
+"""Named numbers, the whole way: by command against the real kernel, and by hand in the page.
+
+Run with: python tools/e2e_numbers.py [address]. A tablet's tail and the holder it stands in: the
+holder's socket is the tail with a clearance on each side (socket = tail + 2 * clearance), its walls
+are `wall` thick, and both parts are `depth` deep. Changing the tail changes both parts; a number
+the model cannot take is refused with the reason; renaming changes every formula; a size given a
+number of its own lets go of its formula. Then by hand: the numbers in the list typed over, a
+number on the model given a formula, a sketch's dimension given one in its dialog. Pictures go to .scratch/.
+"""
+import json
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from browser import Browser, ROOT  # noqa: E402
+
+
+def run(p, url='index.html?test=1'):
+    p.goto(url)
+    p.wait('window.corecadReady && window.corecad && !corecad.busy', timeout=120)
+    shots = ROOT / '.scratch'
+    shots.mkdir(exist_ok=True)
+
+    def call(command, /, **args):
+        r = p.js(f'corecad.run({json.dumps(command)}, {json.dumps(args)})')
+        if not r['ok']:
+            raise AssertionError(f'{command}{args}: {r["error"]}')
+        return r['result']
+
+    def fails(command, pattern, /, **args):
+        r = p.js(f'corecad.run({json.dumps(command)}, {json.dumps(args)})')
+        assert not r['ok'], f'{command}{args} should have failed, gave {str(r)[:200]}'
+        assert pattern.lower() in r['error'].lower(), f'{command}: expected "{pattern}" in "{r["error"]}"'
+        return r['error']
+
+    def near(a, b, tol=0.01, what=''):
+        assert abs(a - b) <= tol, f'{what}: {a} is not {b}'
+
+    def step(text):
+        print('PASS ' + text)
+
+    def volume(pid):
+        return sum(b['volume'] for b in call('get_state')['bodies'] if b['part'] == pid)
+
+    def numbers():
+        return {n['name']: n for n in call('get_state').get('numbers', [])}
+
+    def dim(sketch, kind, value):
+        return next(d for d in call('get_sketch', sketch=sketch)['dimensions'] if d['type'] == kind and abs(d['value'] - value) < 1e-6)
+
+    def holder_volume(tail, clearance=0.2, wall=3, depth=12, r=0):
+        # the block, less its socket, less what the fillets of radius r take off its four upright edges
+        socket = tail + 2 * clearance
+        return (socket + 2 * wall) * 20 * (depth + wall) - socket * (8 + 2 * clearance) * depth - 4 * r * r * (1 - math.pi / 4) * (depth + wall)
+
+    # ---- the numbers, and two parts made from them
+    call('edit_document', name='Tablet holder', description='A holder for a tablet: its socket takes the tail with a clearance all round.')
+    for name, value in [('tail', 20), ('clearance', 0.2), ('wall', 3), ('depth', 12), ('socket', 'tail + 2 * clearance')]:
+        call('set_number', name=name, value=value)
+    made = call('set_number', name='clearance', description='Room for the tail on each side, as a 0.4 mm nozzle prints it.')
+    assert made['number'] == {'name': 'clearance', 'value': 0.2, 'description': 'Room for the tail on each side, as a 0.4 mm nozzle prints it.', 'used_by': ['the number socket']}, made['number']
+    assert numbers()['socket']['value'] == 20.4 and numbers()['socket']['formula'] == 'tail + 2 * clearance'
+
+    tail = call('add_part')['part']['id']
+    call('edit_part', part=tail, name='Tail')
+    s = call('add_sketch', plane='XY', part=tail)['id']
+    call('add_to_sketch', sketch=s, shapes=[{'type': 'rectangle', 'center': [0, 0], 'width': 20, 'height': 8}])
+    w = dim(s, 'horizontal distance', 20)['id']
+    call('set_dimension', sketch=s, dimension=w, value='tail')
+    call('extrude', sketch=s, distance='depth')
+    near(volume(tail), 20 * 8 * 12, what='the tail')
+
+    holder = call('add_part')['part']['id']
+    call('edit_part', part=holder, name='Holder')
+    call('move_part', part=holder, position=[0, 40, 0])
+    h = call('add_sketch', plane='XY', part=holder)['id']
+    call('add_to_sketch', sketch=h, shapes=[{'type': 'rectangle', 'center': [0, 0], 'width': 30, 'height': 20}])
+    call('set_dimension', sketch=h, dimension=dim(h, 'horizontal distance', 30)['id'], value='socket + 2 * wall')
+    block = call('extrude', sketch=h, distance='depth + wall')
+    assert block['status'] == 'ok', block
+    top = call('add_sketch', plane='top', part=holder)['id']
+    call('add_to_sketch', sketch=top, shapes=[{'type': 'rectangle', 'center': [0, 0], 'width': 20, 'height': 8.4}])
+    call('set_dimension', sketch=top, dimension=dim(top, 'horizontal distance', 20)['id'], value='socket')
+    call('set_dimension', sketch=top, dimension=dim(top, 'vertical distance', 8.4)['id'], value='8 + 2 * clearance')
+    cut = call('extrude', sketch=top, distance='depth', operation='cut')
+    assert cut['status'] == 'ok', cut
+    near(volume(holder), holder_volume(20), what='the holder with its socket')
+    rounded = call('fillet', edges={'part': holder, 'parallel': 'z', 'length': 15}, radius='wall / 2')
+    assert rounded['status'] == 'ok', rounded
+    fillet = rounded['id']
+
+    st = call('get_state')
+    by = {n['name']: n for n in st['numbers']}
+    assert by['socket']['used_by'] == [f'dimension {dim(h, "horizontal distance", 26.4)["id"]} of Sketch2', f'dimension {dim(top, "horizontal distance", 20.4)["id"]} of Sketch3'], by['socket']
+    assert sorted(by['wall']['used_by']) == sorted([f'dimension {dim(h, "horizontal distance", 26.4)["id"]} of Sketch2', 'the distance of Extrude2', 'the radius of Fillet1']), by['wall']
+    assert next(f for f in st['features'] if f['id'] == fillet)['formulas'] == {'radius': 'wall / 2'}
+    assert dim(top, 'horizontal distance', 20.4)['formula'] == 'socket'
+    step('named numbers made and described; two parts with sizes worked out from them; get_state says what uses each')
+
+    # ---- the tail grows: both parts follow, in one undo step
+    before = volume(holder)
+    out = call('set_number', name='tail', value=30)
+    assert {(c['feature'], c.get('dimension') or c.get('size')) for c in out['changed']} == {(s, w), (h, dim(h, 'horizontal distance', 36.4)['id']), (top, dim(top, 'horizontal distance', 30.4)['id'])}, out['changed']
+    assert out['number']['value'] == 30 and not out['problems'], out
+    near(volume(tail), 30 * 8 * 12, what='the tail, longer')
+    near(volume(holder), holder_volume(30, r=1.5), 0.5, what='the holder, wider, its socket with it')
+    assert call('undo')['undone'] == 'Set tail = 30'
+    near(volume(holder), before, 0.5, what='undone: as it was')
+    call('redo')
+    # what the model cannot take is refused, and nothing changes
+    fails('set_number', 'a size is more than 0', name='wall', value=-20)
+    fails('set_number', 'That would break Fillet1', name='wall', value=30)
+    fails('set_number', 'socket uses socket', name='socket', value='socket + 1')
+    fails('set_number', 'There is no number named "nothing"', name='socket', value='nothing * 2')
+    fails('set_number', 'differs only in capitals', name='Wall', value=1)
+    fails('set_number', 'cannot be a name', name='2nd', value=1)
+    assert numbers()['wall']['value'] == 3 and numbers()['socket']['formula'] == 'tail + 2 * clearance'
+    near(volume(holder), holder_volume(30, r=1.5), 0.5, what='refused: as it was')
+    call('set_number', name='wall', value=4)
+    near(volume(holder), holder_volume(30, wall=4, r=2), 0.5, what='thicker walls, and rounder corners')
+    call('undo')
+    step('the tail made longer: both parts follow, one undo step; a number the model cannot take is refused with the reason')
+
+    # ---- renamed: every formula with it; deleted only when nothing uses it
+    call('set_number', name='wall', rename='skin')
+    st = call('get_state')
+    assert next(f for f in st['features'] if f['id'] == fillet)['formulas'] == {'radius': 'skin / 2'}
+    assert dim(h, 'horizontal distance', 36.4)['formula'] == 'socket + 2 * skin'
+    assert 'wall' not in numbers() and numbers()['skin']['value'] == 3
+    fails('set_number', 'skin is used by', name='skin', value=None)
+    call('set_number', name='spare', value=1)
+    assert call('set_number', name='spare', value=None)['deleted'] == 'spare' and 'spare' not in numbers()
+    # sizes given as formulas wherever a size is given; a formula of unknown names is refused
+    call('edit_feature', id=fillet, radius='skin / 3')
+    assert next(f for f in call('get_state')['features'] if f['id'] == fillet)['formulas'] == {'radius': 'skin / 3'}
+    fails('extrude', 'There is no number named "dpth"', sketch=s, distance='dpth')
+    # a size given a number of its own lets go of its formula
+    call('set_dimension', sketch=s, dimension=w, value=25)
+    assert 'formula' not in next(d for d in call('get_sketch', sketch=s)['dimensions'] if d['id'] == w)
+    out = call('set_number', name='tail', value=31)
+    assert s not in {c['feature'] for c in out['changed']}, 'the tail stands alone now'
+    call('undo')
+    call('undo')
+    assert next(d for d in call('get_sketch', sketch=s)['dimensions'] if d['id'] == w)['formula'] == 'tail'
+    step('renamed, every formula with it; deleted only when unused; a size given a number of its own lets go of its formula')
+
+    # ---- by hand: the list of numbers, typed over
+    p.wait('!!document.querySelector(\'[data-number="tail"]\')')
+    assert p.js('document.querySelector(\'[data-number="socket"] .part-note\').textContent') == '= tail + 2 * clearance'
+    assert p.js('document.querySelector(\'[data-number="socket"] .number-value\').textContent') == '30.4'
+    assert 'Room for the tail' in p.js('document.querySelector(\'[data-number="clearance"]\').title')
+    p.js('document.querySelector(\'[data-number="tail"]\').scrollIntoView()')
+    p.click('[data-number="tail"]')
+    p.wait('!!document.getElementById("number-input")')
+    assert p.js('document.getElementById("number-input").value') == '30'
+    p.key('a', modifiers=2)
+    p.type('tail + nothing')
+    p.key('Enter')
+    p.wait('document.getElementById("toast").textContent.includes(\'There is no number named "nothing"\')')
+    assert p.js('!!document.getElementById("number-input")'), 'refused: it stays open to be typed again'
+    p.key('a', modifiers=2)
+    p.type('25')
+    p.key('Enter')
+    p.wait('!corecad.busy && !document.getElementById("number-input") && corecad.doc.numbers.find(n => n.name === "tail").value === 25', timeout=60)
+    near(volume(holder), holder_volume(25, r=1), 0.5, what='typed in the list')
+    assert call('undo')['undone'] == 'Set tail = 25'
+    call('redo')
+    p.screenshot(shots / 'numbers_list.png')
+    step('by hand: a number in the list typed over (a wrong formula refused, it stays open); the model follows, one undo step')
+
+    # ---- by hand: a number on the model given a formula
+    p.click(f'[data-part="{tail}"]')
+    call('set_view', view='home')
+    p.key('d')
+    labels = p.js('corecad.dimensions')
+    deep = next(l for l in labels if l['feature'] != s and l['text'] == '12 = depth')
+    p.click(deep['x'], deep['y'])
+    p.wait('!!document.getElementById("dim-input")')
+    assert p.js('document.getElementById("dim-input").value') == 'depth'
+    p.key('a', modifiers=2)
+    p.type('depth + skin')
+    p.key('Enter')
+    p.wait('!corecad.busy && !document.getElementById("dim-input")', timeout=60)
+    ex = next(f for f in call('get_state')['features'] if f['part'] == tail and f['type'] == 'extrude')
+    assert ex['formulas'] == {'distance': 'depth + skin'} and ex['distance'] == 15, ex
+    assert any(l['text'] == '15 = depth + skin' for l in p.js('corecad.dimensions'))
+    assert call('get_selection')['dimension']['formula'] == 'depth + skin'
+    p.screenshot(shots / 'numbers_on_model.png')
+    p.key('d')
+    step('by hand: a number on the model shows its formula, and takes a new one')
+
+    # ---- by hand: a sketch's dimension given a formula in its dialog
+    p.js(f'document.querySelector(\'[data-feature="{s}"]\').scrollIntoView()')
+    p.click(f'[data-feature="{s}"]', count=2)
+    p.wait('!!corecad.sketch')
+    p.js(f'document.querySelector(\'[data-cid="{w}"]\').scrollIntoView()')
+    p.click(f'[data-cid="{w}"]', count=2)
+    p.wait('!!document.getElementById("dim-value")')
+    assert p.js('document.getElementById("dim-value").value') == 'tail'
+    p.click('#dim-value')
+    p.key('a', modifiers=2)
+    p.type('tail - 2 * clearance')
+    p.click('[data-modal="save"]')
+    p.wait('!document.getElementById("dim-value")')
+    assert p.js(f'document.querySelector(\'[data-cid="{w}"] .c-value\').textContent') == '24.6 = tail - 2 * clearance'
+    p.key('Enter', modifiers=2)
+    p.wait('!corecad.busy && !corecad.editing', timeout=60)
+    assert next(d for d in call('get_sketch', sketch=s)['dimensions'] if d['id'] == w)['formula'] == 'tail - 2 * clearance'
+    near(volume(tail), 24.6 * 8 * 15, what='the tail, from its new formula')
+    call('set_number', name='clearance', value=0.3)
+    near(volume(tail), 24.4 * 8 * 15, what='and it follows the clearance')
+    step('by hand: a sketch dimension given a formula in its dialog; it follows the numbers')
+
+    # ---- saved and opened again; brought into another project
+    doc = call('get_document')
+    assert [n['name'] for n in doc['numbers']] == ['tail', 'clearance', 'skin', 'depth', 'socket'], doc['numbers']
+    call('new_document')
+    call('load_document', document=doc)
+    assert numbers()['socket']['value'] == 25.6 and not call('get_state')['features'][0].get('message')
+    call('new_document', name='Desk')
+    call('set_number', name='depth', value=12)
+    call('set_number', name='tail', value=99)
+    got = call('import', format='corecad', content=doc)
+    assert sorted(numbers()) == sorted(['depth', 'tail', 'tail_2', 'clearance', 'skin', 'socket']), sorted(numbers())
+    assert numbers()['socket']['formula'] == 'tail_2 + 2 * clearance', numbers()['socket']
+    assert not got['problems'], got['problems']
+    step('a project keeps its numbers; brought into another, the same number is shared and another renamed')
+
+    errors = p.errors()
+    assert not errors, errors
+    print('ALL NUMBER CHECKS PASSED')
+
+
+if __name__ == '__main__':
+    with Browser(size=(1400, 900)) as b:
+        try:
+            run(b.page, sys.argv[1] if len(sys.argv) > 1 else 'index.html?test=1')
+        except Exception as e:
+            b.page.screenshot(ROOT / '.scratch' / 'e2e_numbers_failure.png')
+            import traceback
+            where = traceback.extract_tb(e.__traceback__)[-1]
+            print('FAILED:', e or f'line {where.lineno}: {where.line}')
+            for line in b.page.errors():
+                print('  ', line)
+            sys.exit(1)

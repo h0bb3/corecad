@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
-COMMANDS = ('get_state get_selection measure get_document load_document new_document edit_document get_sketch list_faces list_edges '
+COMMANDS = ('get_state get_selection measure get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve import fillet chamfer edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
@@ -1551,12 +1551,13 @@ def run(p, url='index.html?test=1'):
     takes = p.js('Object.fromEntries(corecad.tools.map(t => [t.name, Object.keys(t.input.properties)]))')
     assert takes['add_part'] == [] and takes['add_group'] == [] and takes['copy_part'] == ['part', 'linked'] and takes['add_sketch'] == ['plane', 'part'], takes
     assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing', 'sheet'] and takes['export'] == ['format', 'drawing', 'part', 'per_part', 'download'], takes
-    assert [t for t in names if 'name' in takes[t] and t not in SHARED] == ['new_document', 'edit_document', 'edit_feature', 'edit_part', 'edit_drawing'], 'a name is given in one place'
+    assert [t for t in names if 'name' in takes[t] and t not in SHARED] == ['new_document', 'edit_document', 'set_number', 'edit_feature', 'edit_part', 'edit_drawing'], 'a name is given in one place (a named number is known by it)'
     assert [t for t in SHARED if 'name' in takes[t]] == ['add_shared_folder', 'save_shared', 'edit_shared'], 'a shared folder or file is named where it is made, and renamed'
-    assert [t for t in names if 'description' in takes[t]] == ['edit_document', 'edit_feature', 'edit_part', 'add_revision'], "a description is given where the name is (a revision has one too: what changed)"
+    assert [t for t in names if 'description' in takes[t]] == ['edit_document', 'set_number', 'edit_feature', 'edit_part', 'add_revision'], "a description is given where the name is (a revision has one too: what changed)"
     assert takes['add_joint'] == ['part', 'type', 'axis', 'flip', 'min', 'max'] and takes['edit_joint'] == ['part', 'value', 'min', 'max'], 'a joint is moved in one place'
     assert takes['follow_joint'] == ['part', 'follows', 'ratio'] and [t for t in names if 'ratio' in takes[t]] == ['follow_joint'], 'joints are linked in one place'
     assert takes['pin_part'] == ['part', 'axis', 'on'], 'a loop is closed in one place'
+    assert takes['set_number'] == ['name', 'value', 'rename', 'description'] and [t for t in names if 'rename' in takes[t]] == ['set_number'], 'a named number is made, changed, renamed and deleted in one place'
     assert takes['add_drawing'] == ['part'] and takes['add_view'] == ['drawing', 'look', 'at', 'sheet'], 'a drawing is made of a part; a view takes where it looks from and where it stands'
     assert [t for t in names if 'position' in takes[t]] == ['move_part'] and [t for t in names if 'shapes' in takes[t]] == ['add_to_sketch']
     for gone in GONE:

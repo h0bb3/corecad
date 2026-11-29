@@ -10,6 +10,7 @@
 // Pure functions of the document.
 import { partById, descendantsOf, renameRefs, copyPart, setParent } from './parts.js';
 import { unposed, keepValues, settleFollowers } from './joints.js';
+import { withoutFormulas } from './numbers.js';
 
 /** @typedef {{ link: string, name: string, version: number, parts: Record<string, string>, features: Record<string, string> }} Source
  *  link: a view link to the file (src/share/client.js). parts, features: the file's id -> the id here. */
@@ -86,7 +87,8 @@ function placed(doc, other, group, known) {
     const q = { ...renameRefs(p, features, parts), name: named(p.name) };
     return (p.parent ?? null) === null ? { ...q, parent: group } : q;
   });
-  const newFeatures = other.features.map((f) => renameRefs(f, features, parts)),
+  // its sizes as the file has them: the named numbers they are worked out from are the file's, not this project's
+  const newFeatures = other.features.map((f) => withoutFormulas(renameRefs(f, features, parts))),
     bodies = {};
   for (const [from, to] of features) if (other.bodies?.[from]) bodies[to] = structuredClone(other.bodies[from]);
   return { parts: newParts, features: newFeatures, bodies, pseq, seq, map: { parts: Object.fromEntries(parts), features: Object.fromEntries(features) } };

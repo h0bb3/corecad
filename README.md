@@ -106,6 +106,10 @@ and its own place.
   on the line it measures, with its overall size in grey. A number says what
   it is when the mouse is on it. Click a number, type, Enter.
 - Click a feature in the history and its own numbers are shown the same way.
+- **Numbers** above the parts are the project's named sizes (a wall, a
+  clearance): a size worked out from them shows its formula (`24 = socket`)
+  and follows them. Click a number in the list and type a value or a
+  formula of the others; a number on the model takes a formula the same way.
 
 ## Looking inside
 
@@ -224,6 +228,7 @@ python tools/e2e_export.py
 python tools/e2e_bridge.py   # the MCP bridge; this one needs Node
 python tools/e2e_share.py    # shared folders, with a store on this computer; Node too
 python tools/e2e_joints.py   # joints, gears, a crank and its rod, descriptions: by command and by hand
+python tools/e2e_numbers.py  # named numbers and the sizes worked out from them: by command and by hand
 ```
 
 These need Python 3 and Chrome; `tools/browser.py` uses only Python's standard

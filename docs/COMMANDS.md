@@ -67,6 +67,7 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | gears that mesh, a rack and its pinion, a screw in its nut | a joint for each, then `follow_joint` with the `ratio` between them ([Joints that move together](#joints-that-move-together)) |
 | an engine's crank, rod and piston; a four-bar linkage | the rod under the piston on a revolute joint, then `pin_part` its free end onto the crank's pin ([Loops that close](#loops-that-close)) |
 | what a thing is and why | `description` with `edit_document`, `edit_part` or `edit_feature` ([Descriptions](#descriptions-what-it-is-and-why)) |
+| sizes that follow each other (a socket the tail fits in, walls all of one thickness) | `set_number` for each size a design varies by, then a formula of them wherever a size is given ([Named numbers](#named-numbers-sizes-that-follow-each-other)) |
 | taking a group away | `move_part` with `parent` for each part in it, then `delete_part` |
 | moving by an offset | `get_state` for where it is, `move_part` with the new `position` |
 | the project as a file | `get_document` |
@@ -403,12 +404,67 @@ between two clicked things, and the Dimensions view). An agent gets the same:
 - The numbers that drive the model are where the things they belong to are:
   `get_state` has those of each feature (an extrusion's distance, a fillet's
   radius), changed with `edit_feature`; `get_sketch` has a sketch's
-  dimensions, changed with `set_dimension`.
+  dimensions, changed with `set_dimension`. Either may be a formula of named
+  numbers ([Named numbers](#named-numbers-sizes-that-follow-each-other)).
 - A number the person clicked in the Dimensions view is in `get_selection`
   as `dimension`, with the command that changes it, and is what
   `set_dimension { dimension: "this" }` and `edit_feature { id: "this" }`
   mean.
 - `screenshot { dimensions: true }` draws the driving numbers on the picture.
+
+## Named numbers: sizes that follow each other
+
+A tablet stands in a holder by its tail; the holder's socket is the tail
+with a clearance on each side, and its walls are all one thickness. Each of
+those is a named number of the project, and the sizes are worked out from
+them: when the tail gets longer, the tail and the socket both follow.
+
+```js
+await corecad.run('set_number', { name: 'tail', value: 20 });
+await corecad.run('set_number', { name: 'clearance', value: 0.2, description: 'Room on each side, as a 0.4 mm nozzle prints it.' });
+await corecad.run('set_number', { name: 'socket', value: 'tail + 2 * clearance' });
+await corecad.run('set_dimension', { sketch: 'f4', dimension: 'c9', value: 'socket' });
+await corecad.run('extrude', { sketch: 'f4', distance: 'depth', operation: 'cut' });
+await corecad.run('set_number', { name: 'tail', value: 30 });
+// { number: { name: 'tail', value: 30, used_by: [...] }, changed: [{ feature: 'f1', dimension: 'c5', value: 30, was: 20 }, ...], ... }
+```
+
+- **A named number** is a number or a formula of other named numbers: `+`,
+  `-`, `*`, `/` and brackets, no functions. Its name is letters, digits and
+  `_`, beginning with a letter or `_`; names that differ only in capitals
+  are refused, so that one is not taken for the other. They belong to the
+  project, not to a part: the tail and the holder are two parts.
+- **A size is worked out from them** when it is given a formula instead of
+  a number: the `value` of `set_dimension` and `add_dimension`, the
+  `distance` and `distance2` of `extrude`, the `angle` and `rise` of
+  `revolve`, the `radius` of `fillet`, the `distance` of `chamfer`, and the
+  same in `edit_feature`. Arithmetic without a name (`"60/2"`) is worked
+  out once, as in any field. The holes, boxes, cylinders and spheres of the
+  page's own buttons take numbers only.
+- **Changing a number** (`set_number`) works out again every size that uses
+  it, solves the sketches with their new dimensions and builds the model
+  first: it is refused, with the reason, when a size would be 0 or less, a
+  sketch cannot take it, or a feature that was whole would break (`That
+  would break Fillet1 (f9): …`). It is one undo step; its answer lists what
+  changed.
+- **A size given a number of its own lets go of its formula**: by
+  `set_dimension` with a number, by a person typing a number over it, or by
+  a cut made through everything. It then stands alone.
+- `rename` renames a number and every formula that names it; `value: null`
+  deletes it, refused while something uses it (the answer says what).
+  A number that would be worked out from itself is refused.
+- `get_state` lists the numbers (`numbers`: name, value, formula,
+  description, `used_by`), a feature's `formulas`, and `get_sketch` a
+  dimension's `formula`; the Dimensions view and `get_selection` show it
+  too (`24 = socket`).
+- **What is brought in** (`import` of a project) brings its numbers: one of
+  the same name and value is shared, another comes in renamed (`tail_2`),
+  its formulas with it. A linked import keeps its sizes as its file has
+  them, without formulas: it is not changed here.
+- In the page the numbers are listed above the parts. Click one and type a
+  number or a formula; a number on the model, and a dimension in a sketch's
+  dialog, take a formula the same way. Making and naming them is done by
+  an agent.
 
 ## Threads: revolve with a rise
 
@@ -789,6 +845,7 @@ Arguments in brackets are optional.
 | `load_document` | document | Replaces the open project. |
 | `new_document` | [name] | Starts an empty project. |
 | `edit_document` | [name], [description] | Renames the project, or says what it is and what it is for. |
+| `set_number` | name, [value], [rename], [description] | Makes or changes a named number: a number or a formula of others; what is worked out from it follows. `value: null` deletes it. |
 | `get_sketch` | [sketch] | One sketch in full: entities with coordinates, dimensions and constraints with ids, degrees of freedom, closed regions. |
 | `list_faces` | [body], [part] | The faces of a body: index, kind, centre, area, normal, and which side a flat face is. |
 | `list_edges` | [body], [part], [edges] | The edges that can be filleted or chamfered, optionally only those matching a description. |
@@ -879,6 +936,9 @@ page stays half to each side until it is given a `distance2`.
   descriptions; `tools/e2e_joints.py` goes the whole way, by command and by
   hand.
 - `src/doc/library.js`: linked imports: made, kept from changes, updated (pure).
+- `src/doc/numbers.js`: named numbers and the sizes worked out from them
+  (pure); `src/core/num.js` reads formulas. `test/numbers.test.html`, and
+  `tools/e2e_numbers.py` the whole way, by command and by hand.
 - `src/api/shared.js`: the commands for shared folders; `src/share/`: the
   seals (`crypto.js`), the client of the store (`client.js`), what the page
   remembers and the Shared dialog (`page.js`); `bridge/store.js`: the store.

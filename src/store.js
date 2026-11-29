@@ -3,6 +3,7 @@ import { createHistory } from './doc/history.js';
 import { createKernel } from './kernel/client.js';
 import { restore, autosave } from './persist.js';
 import { libraryRefusal } from './doc/library.js';
+import { dropStale } from './doc/numbers.js';
 export function createStore() {
   const listeners = new Set(),
     kernel = createKernel();
@@ -105,6 +106,8 @@ export function createStore() {
         return false;
       }
       preview = null;
+      // a size given a number of its own lets go of the formula it was worked out from
+      next = dropStale(next);
       next = { ...next, meta: { ...next.meta, modified: new Date().toISOString() } };
       state.doc = history.commit(next, label);
       save();

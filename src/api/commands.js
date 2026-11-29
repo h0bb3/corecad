@@ -31,6 +31,7 @@ import { sizeOf, between, total, axisOf } from './measure3d.js';
 import { JOINT_TYPES, UNIT, addJoint, removeJoint, jointProblem, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followJoint, followProblem, followersOf } from '../doc/joints.js';
 import { setPin, pinGap, pinHolds, loopOf, loopsThrough, moveJoint, closeLoops } from '../doc/loops.js';
 import { descriptionProblem, MAX_DESCRIPTION } from '../doc/features.js';
+import { amountOf, setNumber, describeNumber, renameNumber, removeNumber, numberByName, numbersOf, numberRows, applyNumbers, withFormula, withDimensionFormula, FORMULA_FIELDS } from '../doc/numbers.js';
 import { faceRefFrom, edgeRefFrom, topoOfBody } from '../doc/refs.js';
 import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
@@ -53,6 +54,8 @@ const VIEWS = Object.keys(STANDARD);
 // ------------------------------------------------------------------ the list of tools
 const str = (description, more = {}) => ({ type: 'string', description, ...more });
 const numb = (description) => ({ type: 'number', description });
+/** A size that may be worked out from named numbers. */
+const amount = (description) => ({ type: ['number', 'string'], description: `${description} Or a formula of named numbers (set_number), such as "wall * 2": worked out again whenever they change.` });
 const bool = (description) => ({ type: 'boolean', description });
 const SKETCH_ARG = str('The sketch\'s feature id, such as "f1"; or "this": the sketch the person has selected, or the one behind the extrusion they selected or point at. Left out: the newest sketch.');
 const BODY_ARG = str('The body\'s id (the id of the feature that made it). Left out: the body of the current part, or the only body.');
@@ -110,6 +113,17 @@ export const TOOLS = [
     'Renames the open project, or gives it its description: what the model is, what it is for, how it is used and how its parts are organised. It is the first thing whoever works on the model next reads (get_state gives it), a person or an agent: as the comment at the top of a program is.',
     { name: str('A new name.'), description: DESCRIPTION_ARG('the project') }
   ),
+  tool(
+    'set_number',
+    'Makes a named number of the project, or changes it: a size that others are worked out from, such as a wall thickness or a clearance. Its value is a number or a formula of other named numbers ("tail + 2 * clearance"). A sketch dimension or a feature\'s size is worked out from them when it is given a formula instead of a number (set_dimension, add_dimension, extrude, revolve, fillet, chamfer, edit_feature); changing a number then works out again everything that uses it, and is refused, with the reason, when the model cannot take it. get_state lists the numbers with what uses each.',
+    {
+      name: str('Its name: letters, digits and _, beginning with a letter or _, such as "wall" or "clearance".'),
+      value: { type: ['number', 'string', 'null'], description: 'A number (mm, or degrees where it is used for an angle), or a formula of other named numbers with + - * / and brackets. null: deletes it (refused while something uses it). Left out: as it is.' },
+      rename: str('A new name for it: every formula that names it is changed with it.'),
+      description: DESCRIPTION_ARG('the number'),
+    },
+    ['name']
+  ),
   tool('get_sketch', 'One sketch in full: its lines, circles, arcs and points with coordinates and the ids of their points, its dimensions and constraints with their ids, its degrees of freedom (0 = fully constrained), and its closed regions (what extrude can use).', { sketch: SKETCH_ARG }),
   tool('list_faces', 'The faces of a body (or of every body): index, kind (plane, cylinder, …), centre, area, the outward normal of flat faces, radius of round ones, and which side of the body a flat face is ("top", …). Coordinates are in space, where the part stands.', { body: BODY_ARG, part: PART_ARG }),
   tool('list_edges', 'The edges of a body (or of every body) that can be filleted or chamfered: index, kind, end points, middle, length, the two faces it lies between. Optionally only those matching a description. Coordinates are in space.', { body: BODY_ARG, part: PART_ARG, edges: EDGES_ARG }),
@@ -125,7 +139,7 @@ export const TOOLS = [
   tool(
     'set_dimension',
     'Changes the value of a driving dimension of a sketch; the sketch follows and everything built on it is rebuilt. Ids are in get_sketch.',
-    { sketch: SKETCH_ARG, dimension: str('The dimension\'s id, such as "c9"; or "this": the number the person has clicked on the model (see get_selection).'), value: numb('Millimetres, or degrees for an angle.') },
+    { sketch: SKETCH_ARG, dimension: str('The dimension\'s id, such as "c9"; or "this": the number the person has clicked on the model (see get_selection).'), value: amount('Millimetres, or degrees for an angle.') },
     ['dimension', 'value']
   ),
   tool(
@@ -134,7 +148,7 @@ export const TOOLS = [
     {
       sketch: SKETCH_ARG,
       refs: { type: 'array', items: { type: 'string' }, description: 'One or two ids of entities or points of the sketch.' },
-      value: numb('The size to drive it to. Left out: it keeps the size it has.'),
+      value: amount('The size to drive it to. Left out: it keeps the size it has.'),
       mode: str('For distances: "h" (horizontal), "v" (vertical) or "aligned"; for a circle "diameter". Left out: the natural one.'),
     },
     ['refs']
@@ -152,10 +166,10 @@ export const TOOLS = [
     {
       sketch: SKETCH_ARG,
       profiles: { description: 'Which regions: "outer" (default: every outline with its holes left open), "all" (holes filled too), or an array of region indices from get_sketch or of points [x, y] inside the regions meant.' },
-      distance: numb('How far, in mm, along the sketch plane\'s normal (a cut on a face goes into the body).'),
+      distance: amount('How far, in mm, along the sketch plane\'s normal (a cut on a face goes into the body).'),
       through_all: bool('For cut and intersect: through everything, instead of a distance.'),
       operation: str('Default: "new" when the sketch\'s part has no body yet, otherwise "join". Only the bodies of that part are joined or cut: other parts are combined with combine.', { enum: ['new', 'join', 'cut', 'intersect'] }),
-      distance2: numb('A second distance, against the direction (two-sided extrusion).'),
+      distance2: amount('A second distance, against the direction (two-sided extrusion).'),
       flip: bool('Reverse the direction.'),
     }
   ),
@@ -166,8 +180,8 @@ export const TOOLS = [
       sketch: SKETCH_ARG,
       profiles: { description: 'Which regions, as for extrude: "outer" (default), "all", or an array of region indices or of points [x, y] inside them.' },
       axis: str('The line to turn about: the id of a line of the sketch (get_sketch lists them). A construction line is the usual choice; a side of the outline will do.'),
-      angle: numb('Degrees: more than 0, at most 360; with a rise up to 36000, every 360 a turn. Left out: 360, all the way round. A turn that is not closed starts in the sketch plane and goes to the side the sketch faces.'),
-      rise: numb('How far, in mm, the regions move along the axis in each full turn. Left out or 0: none, an ordinary revolve. With a rise they go along the axis the way the axis line runs from its first point to its second, and turn as a right-handed screw does. A thread is a tooth drawn beside the axis, with a rise greater than the tooth is long along the axis, and an angle of 360 for each turn. A tooth that is joined to a body or cut from one must cross that body\'s surface: draw it reaching a little past the surface (0.2 mm will do), with no side lying in the surface and no corner on it.'),
+      angle: amount('Degrees: more than 0, at most 360; with a rise up to 36000, every 360 a turn. Left out: 360, all the way round. A turn that is not closed starts in the sketch plane and goes to the side the sketch faces.'),
+      rise: amount('How far, in mm, the regions move along the axis in each full turn. Left out or 0: none, an ordinary revolve. With a rise they go along the axis the way the axis line runs from its first point to its second, and turn as a right-handed screw does. A thread is a tooth drawn beside the axis, with a rise greater than the tooth is long along the axis, and an angle of 360 for each turn. A tooth that is joined to a body or cut from one must cross that body\'s surface: draw it reaching a little past the surface (0.2 mm will do), with no side lying in the surface and no corner on it.'),
       left_handed: bool('With a rise: turn as a left-handed screw does.'),
       operation: str('Default: "new" when the sketch\'s part has no body yet, otherwise "join".', { enum: ['new', 'join', 'cut', 'intersect'] }),
       flip: bool('Turn the other way. With a rise: go the other way along the axis.'),
@@ -184,8 +198,8 @@ export const TOOLS = [
     },
     ['format']
   ),
-  tool('fillet', 'Rounds edges of a body with a radius.', { edges: EDGES_ARG, radius: numb('Millimetres.') }, ['edges', 'radius']),
-  tool('chamfer', 'Bevels edges of a body by a distance.', { edges: EDGES_ARG, distance: numb('Millimetres.') }, ['edges', 'distance']),
+  tool('fillet', 'Rounds edges of a body with a radius.', { edges: EDGES_ARG, radius: amount('Millimetres.') }, ['edges', 'radius']),
+  tool('chamfer', 'Bevels edges of a body by a distance.', { edges: EDGES_ARG, distance: amount('Millimetres.') }, ['edges', 'distance']),
   tool(
     'edit_feature',
     'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
@@ -194,11 +208,11 @@ export const TOOLS = [
       name: str('A new name.'),
       description: DESCRIPTION_ARG('this step of the history (a sketch, an extrusion, a fillet, a combine)'),
       suppressed: bool('true: leave the feature out of the model without deleting it.'),
-      distance: numb('mm'), through_all: bool('through everything'), distance2: numb('mm, the other way; 0: none'),
+      distance: amount('mm.'), through_all: bool('through everything'), distance2: amount('mm, the other way; 0: none.'),
       operation: str('new, join, cut or intersect', { enum: ['new', 'join', 'cut', 'intersect'] }), flip: bool('reverse the direction'),
-      angle: numb('a revolve: degrees, up to 360, or with a rise 360 for each turn'), axis: str('a revolve: the id of a line of its sketch'),
-      rise: numb('a revolve: mm along the axis in each turn; 0: none'), left_handed: bool('a revolve with a rise: as a left-handed screw'),
-      diameter: numb('mm'), depth: numb('mm'), at: { type: 'array', items: { type: 'number' }, description: '[x, y] on the face' }, radius: numb('mm'),
+      angle: amount('a revolve: degrees, up to 360, or with a rise 360 for each turn.'), axis: str('a revolve: the id of a line of its sketch'),
+      rise: amount('a revolve: mm along the axis in each turn; 0: none.'), left_handed: bool('a revolve with a rise: as a left-handed screw'),
+      diameter: numb('mm'), depth: numb('mm'), at: { type: 'array', items: { type: 'number' }, description: '[x, y] on the face' }, radius: amount('mm.'),
       size: VEC('a box: [x, y, z] in mm'), height: numb('mm'), origin: str('base, center or corner'),
       with: { type: 'array', items: { type: 'string' }, description: 'a combine: the other parts, by id or name' }, keep: bool('a combine: leave the other parts as they are'),
     },
@@ -690,6 +704,7 @@ export function createCommands(app) {
       part: f?.part,
       is: x.what,
       value: round(x.value),
+      ...(x.formula ? { formula: x.formula } : {}),
       unit: x.unit,
       shown_as: x.text,
       ...(x.at ? { at: round(x.at) } : {}),
@@ -966,6 +981,7 @@ export function createCommands(app) {
           type: c.type === 'distance' ? { h: 'horizontal distance', v: 'vertical distance' }[c.mode] ?? 'distance' : c.type,
           refs: c.refs,
           value: round(c.value),
+          ...(c.formula ? { formula: c.formula } : {}),
           ...(c.driven ? { reference: true } : {}),
         })),
       constraints: f.constraints.filter((c) => !DIMENSIONS.includes(c.type)).map((c) => ({ id: c.id, type: c.type, refs: c.refs })),
@@ -1022,11 +1038,12 @@ export function createCommands(app) {
       ...(st.doc.meta.description ? { description: st.doc.meta.description } : {}),
       app: appInfo(),
       units: 'mm',
+      ...(numbersOf(st.doc).length ? { numbers: numberRows(st.doc) } : {}),
       parts: partRows(),
       current_part: app.currentPart() ?? null,
       features: st.doc.features.map((f) => {
         const r = resultOf(f.id);
-        return { id: f.id, part: f.part, type: f.type, name: f.name, ...(f.description ? { description: f.description } : {}), status: r?.status ?? 'unknown', ...(r?.message ? { message: r.message } : {}), ...summary(f) };
+        return { id: f.id, part: f.part, type: f.type, name: f.name, ...(f.description ? { description: f.description } : {}), status: r?.status ?? 'unknown', ...(r?.message ? { message: r.message } : {}), ...summary(f), ...(f.formulas ? { formulas: f.formulas } : {}) };
       }),
       bodies: bodyRows(),
       drawings: Drawing.drawingsOf(st.doc).map((d) => ({ id: d.id, name: d.name, part: d.part, sheet: d.sheet, scale: Drawing.scaleText(d.scale), ...(Drawing.sheetsOf(d) > 1 ? { sheets: Drawing.sheetsOf(d) } : {}), views: d.views.length, dimensions: d.dims.length })),
@@ -1076,17 +1093,7 @@ export function createCommands(app) {
 
   /** Makes `next` the document unless it breaks a feature that was whole (a move can pull a tool out of what it cuts). */
   async function partChange(next, label, pid, more) {
-    if (next.features.some((f) => f.type === 'combine' && !f.suppressed)) {
-      const before = new Set(problems().filter((x) => x.status === 'error').map((x) => x.id));
-      store.preview(next);
-      const st = await settled(),
-        broken = (st.build?.features ?? []).filter((r) => r.status === 'error' && !before.has(r.id));
-      if (st.error || broken.length) {
-        store.cancelPreview();
-        await settled();
-        throw Error(st.error || 'That would break ' + broken.map((r) => `${featureById(next, r.id)?.name} (${r.id}): ${r.message}`).join(' '));
-      }
-    }
+    if (next.features.some((f) => f.type === 'combine' && !f.suppressed)) await trial(next);
     await commit(next, label, null, pid);
     return partOutcome(pid, more);
   }
@@ -1124,6 +1131,33 @@ export function createCommands(app) {
     }
     await commit(next, label, feature.id);
     return outcome(feature.id);
+  }
+
+  /** The arguments with the sizes in `keys` worked out (a formula of named numbers gives its value), and the formulas given. */
+  function amounts(a, keys) {
+    const out = { ...a },
+      formulas = {};
+    for (const k of keys)
+      if (a[k] !== undefined && a[k] !== null && a[k] !== 'all') {
+        const n = amountOf(doc(), a[k], `"${k}"`);
+        out[k] = n.value;
+        if (n.formula) formulas[k] = n.formula;
+      }
+    return { a: out, formulas, given: keys.filter((k) => a[k] !== undefined) };
+  }
+  /** A feature with the formulas of the sizes given set: kept where one was given, let go of where a number was. */
+  const formulated = (f, { formulas, given }) => given.filter((k) => FORMULA_FIELDS[f.type]?.[k]).reduce((x, k) => withFormula(x, k, formulas[k]), f);
+  /** Tries `next` as a preview; refused, with the reason, when it breaks a feature that was whole. */
+  async function trial(next) {
+    const before = new Set(problems().filter((x) => x.status === 'error').map((x) => x.id));
+    store.preview(next);
+    const st = await settled(),
+      broken = (st.build?.features ?? []).filter((r) => r.status === 'error' && !before.has(r.id));
+    if (st.error || broken.length) {
+      store.cancelPreview();
+      await settled();
+      throw Error(st.error || 'That would break ' + broken.map((r) => `${featureById(next, r.id)?.name} (${r.id}): ${r.message}`).join(' '));
+    }
   }
 
   async function sketchChange(sk, sketch, label, more = {}) {
@@ -1177,10 +1211,12 @@ export function createCommands(app) {
   async function blend(type, a) {
     free();
     await settled();
-    const key = type === 'fillet' ? 'radius' : 'distance';
-    positive(a[key], type === 'fillet' ? 'The radius' : 'The distance');
+    const key = type === 'fillet' ? 'radius' : 'distance',
+      n = amounts(a, [key]);
+    positive(n.a[key], type === 'fillet' ? 'The radius' : 'The distance');
     const hits = edgesFrom(a.edges);
-    const made = makeFeature(doc(), type, { part: hits[0].body.part, [key]: a[key] });
+    const made = makeFeature(doc(), type, { part: hits[0].body.part, [key]: n.a[key] });
+    made.feature = formulated(made.feature, n);
     made.feature.edges = hits.map((h, i) => edgeRefFrom(h.body, h.edge, 'k' + (i + 1)));
     made.feature.kseq = hits.length;
     return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
@@ -1663,6 +1699,52 @@ export function createCommands(app) {
       await commit({ ...doc(), meta }, a.description !== undefined ? 'Describe the project' : 'Rename project', null, null);
       return { project: meta.name, ...(meta.description ? { description: meta.description } : {}) };
     },
+    async set_number(a) {
+      free();
+      await settled();
+      const before = doc(),
+        name = typeof a.name === 'string' ? a.name.trim() : a.name,
+        old = numberByName(before, name),
+        known = () => (numbersOf(before).length ? ` The numbers: ${numbersOf(before).map((x) => x.name).join(', ')}.` : ' The project has no named numbers yet.');
+      if (!old && a.value === undefined) throw Error(`There is no number named "${name}": give "value" to make it.${known()}`);
+      if (!old && a.value === null) throw Error(`There is no number named "${name}".${known()}`);
+      if (a.value === null) {
+        if (a.rename !== undefined || a.description !== undefined) throw Error('A number that is deleted is not also renamed or described.');
+        await commit(removeNumber(before, name), `Delete number ${name}`, null, null);
+        return { deleted: name, numbers: numberRows(doc()) };
+      }
+      if (old && a.value === undefined && a.rename === undefined && a.description === undefined) throw Error('Give a value, a new name (rename) or a description.');
+      let next = before,
+        at = name;
+      if (a.value !== undefined) next = setNumber(next, name, a.value);
+      if (a.rename !== undefined) {
+        at = typeof a.rename === 'string' ? a.rename.trim() : a.rename;
+        next = renameNumber(next, name, at);
+      }
+      if (a.description !== undefined) next = describeNumber(next, at, descriptionFrom(a.description));
+      const worked = applyNumbers(next);
+      if (worked.problem) throw Error(`${at} cannot be ${typeof a.value === 'string' ? a.value.trim() : round(a.value, 6)}: ${worked.problem}`);
+      next = worked.doc;
+      if (worked.changed.length) await trial(next);
+      const shown = numberRows(next).find((x) => x.name === at);
+      const label = !old
+        ? `New number ${at}`
+        : a.value !== undefined
+        ? `Set ${at} = ${shown.formula ?? shown.value}`
+        : a.rename !== undefined
+        ? `Rename ${name} to ${at}`
+        : `Describe ${at}`;
+      await commit(next, label, null, null);
+      return {
+        number: numberRows(doc()).find((x) => x.name === at),
+        changed: worked.changed.map((c) => {
+          const f = featureById(doc(), c.feature);
+          return { feature: c.feature, feature_name: f?.name, [f?.type === 'sketch' ? 'dimension' : 'size']: c.key, value: round(c.value, 6), was: typeof c.was === 'number' ? round(c.was, 6) : c.was };
+        }),
+        problems: problems(),
+        bodies: bodyRows(),
+      };
+    },
     async new_document(a) {
       free();
       store.open(createDocument(a.name ? String(a.name) : 'Untitled'));
@@ -1733,9 +1815,11 @@ export function createCommands(app) {
       } else sk = sketchOf(a.sketch);
       const c = sk.constraints.find((c) => c.id === wanted);
       if (!c || !DIMENSIONS.includes(c.type)) throw Error(`${sk.name} has no dimension "${a.dimension}". Its dimensions: ${sk.constraints.filter((c) => DIMENSIONS.includes(c.type)).map((c) => `${c.id} = ${round(c.value)}`).join(', ') || 'none'}.`);
-      const r = setDimensions(sk, [{ id: c.id, value: a.value }]);
+      if (c.driven) throw Error(`${c.id} is a reference dimension: it measures the sketch and is not set.`);
+      const n = amountOf(doc(), a.value, 'The value');
+      const r = setDimensions(sk, [{ id: c.id, value: n.value }]);
       if (!r.ok) throw Error(r.message + (r.reached ? ` (It could go ${Math.round(r.reached * 100)} % of the way.)` : ''));
-      return sketchChange(sk, r.sketch, 'Change dimension');
+      return sketchChange(sk, withDimensionFormula(r.sketch, c.id, n.formula), 'Change dimension');
     },
     async add_dimension(a) {
       free();
@@ -1744,12 +1828,13 @@ export function createCommands(app) {
       const c = dimensionFrom(sk, a.refs, a.mode ?? 'auto');
       let r = tryAddConstraint(sk, c);
       if (!r.ok) throw Error(r.message);
-      const id = r.id;
-      if (a.value !== undefined && Math.abs(a.value - c.value) > 1e-9) {
-        r = setDimensions(r.sketch, [{ id, value: a.value }]);
+      const id = r.id,
+        n = a.value === undefined ? null : amountOf(doc(), a.value, 'The value');
+      if (n && Math.abs(n.value - c.value) > 1e-9) {
+        r = setDimensions(r.sketch, [{ id, value: n.value }]);
         if (!r.ok) throw Error(r.message);
       }
-      return sketchChange(sk, r.sketch, 'Add dimension', { dimension: id });
+      return sketchChange(sk, withDimensionFormula(r.sketch, id, n?.formula), 'Add dimension', { dimension: id });
     },
     async add_constraint(a) {
       free();
@@ -1778,10 +1863,12 @@ export function createCommands(app) {
         regions = regionsFor(sk, a.profiles),
         operation = a.operation ?? (bodies().some((b) => b.part === sk.part) ? 'join' : 'new');
       if (!a.through_all && a.distance === undefined) throw Error('Give a distance (or through_all for a cut).');
-      const extent = extentFrom(a, operation);
+      const n = amounts(a, ['distance', 'distance2']),
+        extent = extentFrom(n.a, operation);
       // A cut drawn on a face goes into the body, against the face's outward normal, unless told otherwise.
       const flip = a.flip ?? (operation === 'cut' && sk.plane.kind === 'face');
       const made = makeFeature(doc(), 'extrude', { part: sk.part, sketch: sk.id, profiles: regions.map(profileRefFrom), operation, extent, flip });
+      made.feature = formulated(made.feature, n);
       return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
     },
     async revolve(a) {
@@ -1789,18 +1876,20 @@ export function createCommands(app) {
       await settled();
       const sk = sketchOf(a.sketch),
         regions = regionsFor(sk, a.profiles),
-        operation = a.operation ?? (bodies().some((b) => b.part === sk.part) ? 'join' : 'new');
+        operation = a.operation ?? (bodies().some((b) => b.part === sk.part) ? 'join' : 'new'),
+        n = amounts(a, ['angle', 'rise']);
       const made = makeFeature(doc(), 'revolve', {
         part: sk.part,
         sketch: sk.id,
         profiles: regions.map(profileRefFrom),
         axis: axisFrom(sk, a.axis),
-        angle: a.angle ?? 360,
-        rise: a.rise ?? 0,
+        angle: n.a.angle ?? 360,
+        rise: n.a.rise ?? 0,
         left_handed: !!a.left_handed,
         operation,
         flip: !!a.flip,
       });
+      made.feature = formulated(made.feature, n);
       return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
     },
     async import(a) {
@@ -1880,6 +1969,10 @@ export function createCommands(app) {
       const wrong = given.filter((k) => !allowed.includes(k));
       if (wrong.length)
         throw Error(`${f.name} is ${f.type === 'extrude' ? 'an' : 'a'} ${f.type}: it has no ${wrong.join(', ')}. It has: ${['name', 'description', 'suppressed', ...allowed].join(', ')}.` + (f.type === 'sketch' ? ' Change a sketch with set_dimension, add_to_sketch or remove_from_sketch.' : ''));
+      const fixed = given.find((k) => typeof a[k] === 'string' && !FORMULA_FIELDS[f.type]?.[k] && ['diameter', 'depth', 'height'].includes(k));
+      if (fixed) throw Error(`The ${fixed} of a ${f.type} is a number: formulas of named numbers are for sketch dimensions and for the sizes of extrusions, revolves, fillets and chamfers.`);
+      const n = amounts(a, Object.keys(FORMULA_FIELDS[f.type] ?? {}));
+      a = n.a;
       let next = structuredClone(f);
       if (a.name !== undefined) next.name = String(a.name);
       if (a.description !== undefined) next = described_(next, a.description);
@@ -1922,6 +2015,8 @@ export function createCommands(app) {
         if (a.keep !== undefined) next.keep = !!a.keep;
         return apply(adopt(updateFeature(doc(), f.id, () => next), next), next, 'Edit ' + next.name);
       }
+      next = formulated(next, n);
+      if (f.type === 'extrude' && a.through_all) next = withFormula(next, 'distance', null);
       return apply(updateFeature(doc(), f.id, () => next), next, 'Edit ' + next.name);
     },
     async add_part() {

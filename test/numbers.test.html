@@ -1,0 +1,145 @@
+<!doctype html><meta charset="utf-8"><title>Named numbers</title><script type="module">
+import {test,eq,ok,near,throws,run} from './harness.js';
+import {createDocument,makeFeature,addFeature,updateFeature,featureById} from '../src/doc/model.js';
+import {validateDocument,serialize,parse} from '../src/doc/schema.js';
+import {makePart,addPart,importParts,copyPart} from '../src/doc/parts.js';
+import {addImport} from '../src/doc/library.js';
+import {formulaValue,namesIn,renameIn,parseNumber} from '../src/core/num.js';
+import {setNumber,renameNumber,removeNumber,describeNumber,numberValues,applyNumbers,dropStale,amountOf,usersOfNumber,numberRows,withFormula,withDimensionFormula,nameProblem} from '../src/doc/numbers.js';
+import {addShapes} from '../src/api/shapes.js';
+import {setDimensions} from '../src/sketch/solver.js';
+import {geometryKey} from '../src/core/hash.js';
+
+/** A part with a sketch of a 60 x 40 rectangle and an extrusion of it: { d, sk, ex, w, h } (w, h: the width's and height's dimension ids). */
+function plate(){
+ let d=createDocument('Plate');
+ const p=makePart(d,{name:'Plate'});d=addPart(p.doc,p.part);
+ const s=makeFeature(d,'sketch',{part:p.part.id});d=addFeature(s.doc,s.feature);
+ const r=addShapes(featureById(d,s.feature.id),[{type:'rectangle',corner:[0,0],width:60,height:40}]);
+ d=updateFeature(d,s.feature.id,r.sketch);
+ const sk=featureById(d,s.feature.id),
+  dim=(mode)=>sk.constraints.find(c=>c.type==='distance'&&c.mode===mode&&Math.abs(c.value-(mode==='h'?60:40))<1e-9).id;
+ const e=makeFeature(d,'extrude',{part:p.part.id,sketch:sk.id,profiles:[{loop:sk.entities.map(x=>x.id),at:[30,20]}],extent:{type:'oneSide',distance:5}});
+ d=addFeature(e.doc,e.feature);
+ return {d,sk:sk.id,ex:e.feature.id,w:dim('h'),h:dim('v')};
+}
+const dimOf=(d,sk,id)=>featureById(d,sk).constraints.find(c=>c.id===id);
+const width=(d,sk)=>{const xs=featureById(d,sk).points.map(p=>p.x);return Math.max(...xs)-Math.min(...xs);};
+
+test('a formula is arithmetic of numbers and names; it says what is wrong with it',()=>{
+ const n={wall:3,clearance:0.2,tail:20};
+ eq(formulaValue('tail + 2 * clearance',k=>n[k]),20.4);
+ eq(formulaValue('(wall+1)*2 - -1',k=>n[k]),9);
+ eq(formulaValue('12,5 mm'),12.5,'a decimal comma, a trailing unit');
+ eq(namesIn('wall*2 + wall/tail'),['wall','tail']);
+ throws(()=>formulaValue('wal*2',k=>n[k]),/There is no number named "wal"/);
+ throws(()=>formulaValue('2wall',k=>n[k]),/put a \* between a number and a name/);
+ throws(()=>formulaValue('(wall',k=>n[k]),/not closed/);
+ throws(()=>formulaValue('wall 2',k=>n[k]),/Something is missing before "2"/);
+ throws(()=>formulaValue('wall/0',k=>n[k]),/no number/);
+ throws(()=>formulaValue('sqrt(wall)',k=>n[k]),/There is no number named "sqrt"/,'no functions');
+ eq(renameIn('wall*2 + wall_2 + 1e5 + Wall',new Map([['wall','skin']])),'skin*2 + wall_2 + 1e5 + Wall','whole names only, and not the e of a number');
+});
+
+test('a field that takes a number reads arithmetic as before, and no names',()=>{
+ eq([parseNumber('60/2'),parseNumber('12,5'),parseNumber('10mm'),parseNumber('45°'),parseNumber('1e3'),parseNumber('-5')],[30,12.5,10,45,1000,-5]);
+ eq([parseNumber(''),parseNumber('wall'),parseNumber('1 000'),parseNumber('comm'),parseNumber('2e')],[null,null,null,null,null]);
+});
+
+test('named numbers: made, worked out from each other, renamed, described, deleted when nothing uses them',()=>{
+ let d=createDocument('Numbers');
+ d=setNumber(d,'tail',20);
+ d=setNumber(d,'clearance',0.2);
+ d=setNumber(d,'socket','tail + 2 * clearance');
+ eq(numberValues(d).values.get('socket'),20.4);
+ eq(d.numbers.find(x=>x.name==='socket').value,'tail + 2 * clearance','a formula is kept as it was given');
+ eq(setNumber(d,'gap','6/2').numbers.at(-1).value,3,'arithmetic alone is worked out once');
+ throws(()=>setNumber(d,'Tail',3),/differs only in capitals/);
+ throws(()=>setNumber(d,'2nd',3),/cannot be a name/);
+ throws(()=>setNumber(d,'mm',3),/read as a unit/);
+ throws(()=>setNumber(d,'tail','socket - 1'),/tail uses socket uses tail: a number cannot be worked out from itself/);
+ throws(()=>setNumber(d,'x','nothing + 1'),/There is no number named "nothing"/);
+ eq(nameProblem(d,'clearance'),'There is a number named "clearance" already.');
+ const r=renameNumber(d,'clearance','gap');
+ eq(r.numbers.map(x=>[x.name,x.value]),[['tail',20],['gap',0.2],['socket','tail + 2 * gap']]);
+ throws(()=>removeNumber(d,'tail'),/tail is used by the number socket/);
+ eq(removeNumber(removeNumber(d,'socket'),'clearance').numbers.map(x=>x.name),['tail']);
+ eq(removeNumber(removeNumber(removeNumber(d,'socket'),'clearance'),'tail').numbers,undefined,'none left: no list');
+ eq(describeNumber(d,'tail','The length of the tablet\'s tail.').numbers[0].description,'The length of the tablet\'s tail.');
+ eq(numberRows(d)[2],{name:'socket',value:20.4,formula:'tail + 2 * clearance',used_by:[]});
+});
+
+test('a dimension and a feature worked out from a number follow it when it changes',()=>{
+ let {d,sk,ex,w}=plate();
+ d=setNumber(d,'width',60);
+ d=setNumber(d,'thick',4);
+ d=updateFeature(d,sk,withDimensionFormula(featureById(d,sk),w,'width'));
+ d=updateFeature(d,ex,withFormula(featureById(d,ex),'distance','thick + 1'));
+ eq(validateDocument(d),[]);
+ d=setNumber(d,'width',80);
+ d=setNumber(d,'thick',9);
+ const r=applyNumbers(d);
+ ok(!r.problem,r.problem);
+ eq(r.changed.map(c=>[c.feature,c.key,c.value,c.was]),[[sk,w,80,60],[ex,'distance',10,5]]);
+ near(width(r.doc,sk),80,1e-6,'the sketch is solved with its new width');
+ eq(featureById(r.doc,ex).extent.distance,10);
+ eq(validateDocument(r.doc),[]);
+ eq(usersOfNumber(r.doc,'width').map(u=>u.text),[`dimension ${w} of ${featureById(d,sk).name}`]);
+ eq(geometryKey(featureById(r.doc,ex)),geometryKey(withFormula(featureById(r.doc,ex),'distance',null)),'a formula is not geometry');
+ // a size the model cannot take: said, nothing changed
+ const bad=applyNumbers(setNumber(r.doc,'width',-1));
+ ok(/dimension c\d+ = width would be -1 mm: a size is more than 0/.test(bad.problem),bad.problem);
+ ok(/Distance must be positive/.test(applyNumbers(setNumber(r.doc,'thick',-1)).problem));
+});
+
+test('a size given a number of its own lets go of its formula; a file that disagrees with itself is refused',()=>{
+ let {d,sk,ex,w}=plate();
+ d=setNumber(d,'width',60);
+ d=updateFeature(d,sk,withDimensionFormula(featureById(d,sk),w,'width'));
+ d=updateFeature(d,ex,withFormula(featureById(d,ex),'distance','width / 12'));
+ eq(dropStale(d),d,'nothing to let go of');
+ const typed=updateFeature(d,sk,setDimensions(featureById(d,sk),[{id:w,value:70}]).sketch);
+ const wrong=validateDocument(typed);
+ ok(wrong.some(x=>/dimension c\d+ is 70, but width gives 60/.test(x)),wrong.join(' '));
+ eq(dimOf(dropStale(typed),sk,w).formula,undefined,'typed over: the formula goes');
+ eq(featureById(dropStale(typed),ex).formulas,{distance:'width / 12'},'the others stay');
+ const through=updateFeature(d,ex,(f)=>({...f,operation:'cut',extent:{type:'oneSide',distance:'all'}}));
+ eq(featureById(dropStale(through),ex).formulas,undefined,'through everything: no distance to work out');
+ ok(validateDocument({...d,numbers:[{name:'width',value:'width+1'}]}).some(x=>/worked out from itself/.test(x)));
+ ok(validateDocument({...d,numbers:[]}).some(x=>/There is no number named "width"/.test(x)));
+ ok(validateDocument({...d,numbers:[{name:'2x',value:1}]}).some(x=>/needs a name/.test(x)));
+ eq(parse(serialize(d)).numbers,d.numbers,'saved and read');
+ eq(dimOf(parse(serialize(d)),sk,w).formula,'width');
+});
+
+test('what is imported brings its numbers: the same one shared, another renamed; a linked import keeps none',()=>{
+ let {d,sk,w}=plate();
+ d=setNumber(d,'width',60);
+ d=setNumber(d,'thick',4);
+ d=updateFeature(d,sk,withDimensionFormula(featureById(d,sk),w,'width'));
+ let here=setNumber(setNumber(createDocument('Here'),'thick',4),'width',100);
+ const m=importParts(here,d,'Plate');
+ eq(m.doc.numbers.map(x=>[x.name,x.value]),[['thick',4],['width',100],['width_2',60]],'thick is shared; width came in as width_2');
+ eq(m.numbers,['width_2']);
+ const copied=m.doc.features.find(f=>f.type==='sketch');
+ eq(copied.constraints.find(c=>c.formula).formula,'width_2');
+ eq(validateDocument(m.doc),[]);
+ const linked=addImport(createDocument('Here'),d,{link:'a'.repeat(22)+'.'+'b'.repeat(22),name:'Plate',version:1});
+ ok(!linked.doc.features.some(f=>f.formulas||f.constraints?.some(c=>c.formula)),'its sizes stand as the file has them');
+ eq(linked.doc.numbers,undefined);
+ eq(validateDocument(linked.doc),[]);
+ const c=copyPart(d,d.parts[0].id);
+ eq(c.doc.features.filter(f=>f.type==='sketch').map(f=>f.constraints.find(x=>x.formula)?.formula),['width','width'],'a copy uses the same numbers');
+});
+
+test('a value given as a formula: worked out, and the formula kept only where it names a number',()=>{
+ let d=setNumber(createDocument('N'),'wall',3);
+ eq(amountOf(d,'wall * 2'),{value:6,formula:'wall * 2'});
+ eq(amountOf(d,'60/2'),{value:30});
+ eq(amountOf(d,12),{value:12});
+ throws(()=>amountOf(d,'walls'),/There is no number named "walls": set_number makes one\. The numbers: wall\./);
+ throws(()=>amountOf(d,'wall +'),/cannot be read: The formula ends too soon/);
+});
+
+run();
+</script>

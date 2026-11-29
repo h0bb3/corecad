@@ -6,6 +6,7 @@
 //
 // Pure functions of the document, used by the page and by the kernel worker alike.
 import * as Mat from '../core/mat.js';
+import { numbersBroughtIn, addNumbers } from './numbers.js';
 
 /** @typedef {{ id: string, name: string, parent: string | null, pos: number[], rot: number[],
  *              hidden?: boolean, link?: string, group?: true, color?: string, paint?: Paint[],
@@ -469,7 +470,9 @@ export function importParts(doc, other, label = other.meta?.name ?? 'Imported') 
     return free;
   };
   let newParts = other.parts.map((p) => ({ ...renamed(p, features, parts), name: named(p.name) }));
-  const newFeatures = other.features.map((f) => renamed(f, features, parts)),
+  // its named numbers come with it: one that is here already with the same value is shared, another is renamed
+  const brought = numbersBroughtIn(doc, other, other.features.map((f) => renamed(f, features, parts))),
+    newFeatures = brought.features,
     bodies = { ...doc.bodies };
   for (const [from, to] of features) if (other.bodies?.[from]) bodies[to] = structuredClone(other.bodies[from]);
   const top = newParts.filter((p) => (p.parent ?? null) === null).map((p) => p.id);
@@ -478,7 +481,7 @@ export function importParts(doc, other, label = other.meta?.name ?? 'Imported') 
     group = 'o' + ++pseq;
     newParts = [{ id: group, name: named(label), parent: null, pos: [0, 0, 0], rot: [0, 0, 0], group: true }, ...newParts.map((p) => (top.includes(p.id) ? { ...p, parent: group } : p))];
   }
-  return { doc: { ...doc, seq, pseq, parts: [...doc.parts, ...newParts], features: [...doc.features, ...newFeatures], bodies }, parts: top, group };
+  return { doc: addNumbers({ ...doc, seq, pseq, parts: [...doc.parts, ...newParts], features: [...doc.features, ...newFeatures], bodies }, brought.numbers), parts: top, group, numbers: brought.numbers.map((n) => n.name) };
 }
 
 /** Turns a linked copy into a copy of its own, in the same place and under the same name. */
