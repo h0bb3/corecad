@@ -2,7 +2,10 @@
 
 A simple, constraint-based CAD program for 3D modelling, in the browser:
 sketch on a plane, constrain and dimension the sketch, extrude it, cut holes
-and pockets, round and bevel the edges, export for printing. Build a scene
+and pockets, round and bevel the edges, export for printing. An agent can
+also revolve, sweep along a path, loft through outlines, hollow a body out
+(shell), mirror a half into the whole, and size everything from named
+numbers that the sizes follow. Build a scene
 from several parts: place them, copy them, start them from a box, a cylinder
 or a sphere, and join or cut them with each other. Inspired by the way
 Fusion 360 works.

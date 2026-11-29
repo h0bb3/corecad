@@ -1,6 +1,6 @@
 # Handover
 
-For the next agent, on 2026-11-28. `main` is clean, pushed and published
+For the next agent, on 2026-11-29. `main` is clean, pushed and published
 (https://h0bb3.github.io/corecad/; `src/version.js` names the build).
 
 ## Read first
