@@ -19,7 +19,7 @@ from browser import Browser, ROOT  # noqa: E402
 
 COMMANDS = ('get_state get_selection measure get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
-            'extrude revolve sweep import fillet chamfer shell mirror edit_feature '
+            'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
             'undo redo reload_app cancel_edit export screenshot set_view set_section set_xray '
             'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view align_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing').split()
@@ -836,6 +836,57 @@ def run(p, url='index.html?test=1'):
     call('set_view', view='home')
     p.screenshot(ROOT / '.scratch' / 'e2e_api_sweep.png')
     step('sweep: a bent pipe, exact; another path, mitred; a groove cut along a plate; what is refused')
+
+    # ---- loft: outlines on sketches at different heights (an origin plane moved along its normal)
+    call('new_document', name='Funnels')
+    vase = part('Vase')
+    call('set_number', name='height', value=30)
+    levels = []
+    for offset, shape in [(0, {'type': 'rectangle', 'center': [0, 0], 'width': 20, 'height': 20}),
+                          ('height / 2', {'type': 'circle', 'center': [0, 0], 'diameter': 12}),
+                          ('height', {'type': 'circle', 'center': [0, 0], 'diameter': 20})]:
+        s = call('add_sketch', plane='XY', part=vase, **({'offset': offset} if offset else {}))
+        call('add_to_sketch', sketch=s['id'], shapes=[shape])
+        levels.append(s['id'])
+    assert call('get_sketch', sketch=levels[2])['offset'] == 30
+    r = call('loft', sketches=levels)
+    assert r['status'] == 'ok' and r['type'] == 'loft', r
+    lid = r['id']
+    box = row(call('get_state'), 'Vase')['box']
+    assert box[0][2] == 0 and box[1][2] == 30, box
+    smooth = vol(r, vase)
+    ruled = vol(call('edit_feature', id=lid, ruled=True), vase)
+    assert abs(smooth - ruled) > 1 and min(smooth, ruled) > math.pi * 36 * 30, (smooth, ruled)
+    f = feature(lid)
+    assert f['sketches'] == levels and f['ruled'] is True and f['operation'] == 'new', f
+    # two outlines only, ruled: a frustum, exact; the top raised by its number
+    call('edit_feature', id=lid, sketches=[levels[0], levels[2]])
+    square_to_disc = vol(call('get_state'), vase)
+    call('set_number', name='height', value=60)
+    assert row(call('get_state'), 'Vase')['box'][1][2] == 60
+    near(vol(call('get_state'), vase), 2 * square_to_disc, 1e-2, 'twice as high, twice as much')
+    call('edit_feature', id=levels[1], offset=10)
+    assert 'formulas' not in next(f for f in call('get_state')['features'] if f['id'] == levels[1]), 'a number of its own: the formula let go of'
+    # what is refused, and why
+    holed = call('add_sketch', plane='XY', part=vase, offset=70)['id']
+    call('add_to_sketch', sketch=holed, shapes=[{'type': 'circle', 'center': [0, 0], 'diameter': 20}, {'type': 'circle', 'center': [0, 0], 'diameter': 5}])
+    two = call('add_sketch', plane='XY', part=vase, offset=80)['id']
+    call('add_to_sketch', sketch=two, shapes=[{'type': 'circle', 'center': [-10, 0], 'diameter': 5}, {'type': 'circle', 'center': [10, 0], 'diameter': 5}])
+    later = call('add_sketch', plane='XY', part=vase, offset=90)['id']
+    call('add_to_sketch', sketch=later, shapes=[{'type': 'circle', 'center': [0, 0], 'diameter': 10}])
+    before = call('get_document')
+    fails('loft', 'has a hole', sketches=[levels[0], holed])
+    fails('loft', 'has 2 outlines', sketches=[levels[0], two])
+    fails('loft', 'two sketches or more', sketches=[levels[0]])
+    fails('loft', 'a section once', sketches=[levels[0], levels[0]])
+    fails('add_sketch', 'an offset is for an origin plane', plane={'part': vase, 'side': 'top'}, offset=5)
+    fails('edit_feature', 'comes after', id=lid, sketches=[levels[0], later])
+    assert call('get_document') == before
+    p.js('document.querySelector(' + json.dumps(f'[data-feature="{lid}"]') + ').dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))')
+    assert 'no dialog and no numbers' in p.js('document.getElementById("toast").textContent') and not p.js('!!corecad.draft')
+    call('set_view', view='home')
+    p.screenshot(ROOT / '.scratch' / 'e2e_api_loft.png')
+    step('loft: a square through a waist to a circle, smooth and ruled; sketches at offsets from a named number; what is refused')
 
     # ---- mirror: a half made whole, a left hand made from a right one, in a plane or in a face of the body
     call('new_document', name='Mirrors')
@@ -1695,7 +1746,7 @@ def run(p, url='index.html?test=1'):
     names = p.js('corecad.tools.map(t => t.name)')
     assert names == COMMANDS, sorted(set(names) ^ set(COMMANDS))
     takes = p.js('Object.fromEntries(corecad.tools.map(t => [t.name, Object.keys(t.input.properties)]))')
-    assert takes['add_part'] == [] and takes['add_group'] == [] and takes['copy_part'] == ['part', 'linked'] and takes['add_sketch'] == ['plane', 'part'], takes
+    assert takes['add_part'] == [] and takes['add_group'] == [] and takes['copy_part'] == ['part', 'linked'] and takes['add_sketch'] == ['plane', 'part', 'offset'], takes
     assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing', 'sheet'] and takes['export'] == ['format', 'drawing', 'part', 'per_part', 'download'], takes
     assert [t for t in names if 'name' in takes[t] and t not in SHARED] == ['new_document', 'edit_document', 'set_number', 'edit_feature', 'edit_part', 'edit_drawing'], 'a name is given in one place (a named number is known by it)'
     assert [t for t in SHARED if 'name' in takes[t]] == ['add_shared_folder', 'save_shared', 'edit_shared'], 'a shared folder or file is named where it is made, and renamed'

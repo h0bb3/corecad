@@ -130,8 +130,9 @@ export function resolveEdgeRef(ref, bodies) {
 }
 export function frameOfSketch(f, bodies) {
   if (f.plane.kind === 'base') {
+    // an origin plane, moved along its normal by `offset` (the way the sketch faces)
     const p = basePlane(f.plane.base);
-    return { frame: canonicalFrame(p.n, p.d), status: 'ok' };
+    return { frame: canonicalFrame(p.n, f.plane.offset ?? p.d), status: 'ok' };
   }
   const resolved = resolveFaceRef(f.plane.ref, bodies),
     plane = resolved.hit?.info.plane ?? f.plane.ref.hint;

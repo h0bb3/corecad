@@ -841,3 +841,63 @@ export function swept(fid, frame, region, path) {
     own.end();
   }
 }
+/**
+ * A solid through outlines, in order (KERNEL_NOTES, "Loft"): `sections` are { sketch, frame, region } with
+ * the region's outline (no holes). Smooth through them, or ruled: flat from one to the next.
+ * Faces: `fid/side/<sketch>/<entity>` for what each line or arc of each outline makes, `fid/start` and
+ * `fid/end` for the first and the last outline.
+ */
+export function lofted(fid, sections, ruled = false) {
+  const { OC, r } = kernel(),
+    own = scope();
+  try {
+    const wires = sections.map((s) => {
+      const origins = [];
+      return { s, origins, wire: loopWire(s.frame, s.region.outer, true, 0, origins, own) };
+    });
+    const build = (list) => {
+      const mk = own(new OC.BRepOffsetAPI_ThruSections(true, ruled, 1e-6));
+      for (const w of list) mk.AddWire(w.wire.wrapped);
+      try {
+        mk.Build();
+      } catch (e) {
+        if (isFatal(e)) throw e;
+        throw new FeatureError('loft-failed', `The kernel could not make a solid through these outlines: ${errorText(e)}.`);
+      }
+      if (!mk.IsDone()) throw new FeatureError('loft-failed', 'The kernel could not make a solid through these outlines.');
+      return { mk, shape: r.cast(mk.Shape()) };
+    };
+    let { mk, shape } = build(wires),
+      back = false;
+    if (volume(shape) < 0) {
+      shape.delete(); // the outlines go the other way round to the way they follow each other: once more, the other way
+      ({ mk, shape } = build([...wires].reverse()));
+      back = true;
+    }
+    const { faces, find } = indexShape(shape),
+      labels = faces.map(() => []);
+    const put = (raw, label) => {
+      const i = find(raw);
+      if (i >= 0) labels[i].push(label);
+    };
+    for (const w of wires)
+      for (const edge of w.wire.edges) {
+        const id = originOf(edge, w.origins);
+        for (const raw of listToArray(mk.Generated(edge.wrapped))) {
+          if (id) put(raw, `${fid}/side/${w.s.sketch}/${id}`);
+          raw.delete();
+        }
+        edge.delete();
+      }
+    put(mk.FirstShape(), `${fid}/${back ? 'end' : 'start'}`);
+    put(mk.LastShape(), `${fid}/${back ? 'start' : 'end'}`);
+    if (countSolids(shape) !== 1 || !isValid(shape)) {
+      faces.forEach((f) => f.delete());
+      shape.delete();
+      throw new FeatureError('loft-failed', 'The loft does not give one whole solid: its sides may cross. Try outlines that are more alike, or set them further apart.');
+    }
+    return { shape, faces, labels: labels.map((l) => (l.length ? sortLabels(l) : [`${fid}/x`])) };
+  } finally {
+    own.end();
+  }
+}

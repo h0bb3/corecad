@@ -134,6 +134,7 @@ export const TOOLS = [
     {
       plane: { description: `"XY" (the ground; default), "XZ", "YZ", or a flat face: ${FACE_ARG.description}` },
       part: str('For an origin plane: the part the sketch goes into, by id or name (add_part makes one). Left out: the current part.'),
+      offset: amount('For an origin plane: how far it is moved along its normal, the way the sketch faces (XY: up; XZ: towards -y, the front; YZ: towards +x), in mm. The sections of a loft are sketches at different offsets.'),
     }
   ),
   tool('add_to_sketch', 'Adds shapes to a sketch. Features built on the sketch are rebuilt.', { sketch: SKETCH_ARG, shapes: SHAPES_ARG }, ['shapes']),
@@ -201,6 +202,16 @@ export const TOOLS = [
     ['sketch', 'path']
   ),
   tool(
+    'loft',
+    'A solid through outlines, one in each of two or more sketches, in the order given: a square base that becomes a round neck, a funnel, a boat\'s hull. Each sketch has one outline, without holes; they lie on parallel planes as a rule (add_sketch with an offset puts an origin plane higher), but need not. Smooth through all of them, or ruled: flat from one to the next. New body, joined, cut or intersect, as for extrude.',
+    {
+      sketches: { type: 'array', items: { type: 'string' }, description: 'The sketches, in order: feature ids.' },
+      ruled: bool('Flat from one outline to the next, instead of smooth through all.'),
+      operation: str('Default: "new" when the part has no body yet, otherwise "join".', { enum: ['new', 'join', 'cut', 'intersect'] }),
+    },
+    ['sketches']
+  ),
+  tool(
     'import',
     'Brings a file into the open project; nothing that is open is replaced (that is load_document). "step": the solids of a STEP file become a new part of fixed geometry: it has no history, and can be measured, cut, joined, combined and built on like any part (its flat faces take sketches, its edges fillets). "corecad" with content: the parts of another CoreCAD project are added with their histories and stay editable; when it has several parts they come in a group named after it. "corecad" with a link to a shared file (where the page has shared folders): a linked import, a group of that file\'s parts as its newest version has them, which cannot be changed here and is brought to a newer version with update_import (unlink_part makes it the project\'s own). What comes in stands where it stood in its file: place it with move_part, name it with edit_part.',
     {
@@ -233,7 +244,7 @@ export const TOOLS = [
   ),
   tool(
     'edit_feature',
-    'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Sweep: path, operation. Shell: thickness, faces. Mirror: plane, replace. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
+    'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Sketch: offset (on an origin plane). Sweep: path, operation. Loft: sketches, ruled, operation. Shell: thickness, faces. Mirror: plane, replace. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
     {
       id: str('The feature\'s id, such as "f3"; or "this": the feature the person has selected in the history, or the one that made the face or edge they have selected or point at (the wall or the rim of a hole, say).'),
       name: str('A new name.'),
@@ -248,7 +259,8 @@ export const TOOLS = [
       with: { type: 'array', items: { type: 'string' }, description: 'a combine: the other parts, by id or name' }, keep: bool('a combine: leave the other parts as they are'),
       thickness: amount('a shell: its wall, in mm.'), faces: { description: 'a shell: the faces it opens, given as for shell.' },
       plane: { description: 'a mirror: the plane it mirrors in, given as for mirror.' }, replace: bool('a mirror: true, only the image; false, the image joined'),
-      path: str('a sweep: the sketch of its path'),
+      sketches: { type: 'array', items: { type: 'string' }, description: 'a loft: its sketches, in order' }, ruled: bool('a loft: flat from one outline to the next'),
+      path: str('a sweep: the sketch of its path'), offset: amount('a sketch on an origin plane: how far the plane is moved along its normal, mm.'),
     },
     ['id']
   ),
@@ -1000,6 +1012,7 @@ export function createCommands(app) {
       name: f.name,
       part: f.part,
       plane: f.plane.kind === 'base' ? f.plane.base : { face_of_body: f.plane.ref.body },
+      ...(f.plane.offset ? { offset: round(f.plane.offset) } : {}),
       degrees_of_freedom: analyseSketch(f).dof,
       entities: f.entities.map((e) => {
         const base = { id: e.id, type: e.type, ...(e.construction ? { construction: true } : {}) };
@@ -1033,6 +1046,7 @@ export function createCommands(app) {
       }
       return {
         plane: f.plane.kind === 'base' ? f.plane.base : { face_of_body: f.plane.ref.body },
+        ...(f.plane.offset ? { offset: f.plane.offset } : {}),
         entities: f.entities.length,
         regions,
         degrees_of_freedom: analyseSketch(f).dof,
@@ -1055,6 +1069,7 @@ export function createCommands(app) {
     if (f.type === 'chamfer') return { distance: f.distance, edges: f.edges.length };
     if (f.type === 'shell') return { thickness: f.thickness, opened: f.faces.length, body: f.faces[0]?.body };
     if (f.type === 'sweep') return { sketch: f.sketch, path: f.path, operation: f.operation, profiles: f.profiles.length };
+    if (f.type === 'loft') return { sketches: f.sections.map((s) => s.sketch), ...(f.ruled ? { ruled: true } : {}), operation: f.operation };
     if (f.type === 'mirror') return { plane: f.plane.kind === 'base' ? f.plane.base : { face_of_body: f.plane.ref.body }, ...(f.replace ? { replace: true } : {}) };
     if (f.type === 'box') return { size: f.size, origin: f.origin };
     if (f.type === 'cylinder') return { diameter: f.diameter, height: f.height, origin: f.origin };
@@ -1279,6 +1294,35 @@ export function createCommands(app) {
     const opened = openedFaces(a.faces);
     const made = makeFeature(doc(), 'shell', { part: opened.part, faces: opened.refs, thickness: n.a.thickness });
     made.feature = formulated(made.feature, n);
+    return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
+  }
+  /** The sections of a loft: for each sketch named, its one outline. All of one part (`part`, when it is known). */
+  function sectionsOf(list, part = null) {
+    if (!Array.isArray(list) || list.length < 2) throw Error('"sketches" lists two sketches or more, in order.');
+    const sks = list.map((x) => sketchOf(x));
+    if (new Set(sks.map((s) => s.id)).size !== sks.length) throw Error('Each sketch is a section once: a loft goes through each outline once.');
+    const home = part ?? sks[0].part;
+    const away = sks.find((s) => s.part !== home);
+    if (away) throw Error(`${away.name} is in ${partById(doc(), away.part)?.name}: the sections of a loft are sketches of one part.`);
+    return sks.map((s) => {
+      let regions = [];
+      try {
+        regions = regionsFor(s, 'outer');
+      } catch {
+        throw Error(`${s.name} has no closed outline: each section of a loft is one.`);
+      }
+      if (regions.length !== 1) throw Error(`${s.name} has ${regions.length} outlines: a loft takes one from each sketch (draw each section in a sketch of its own).`);
+      if (regions[0].holes.length) throw Error(`${s.name}: its outline has a hole. The sections of a loft are outlines without holes (cut the hole afterwards).`);
+      return { sketch: s.id, profile: profileRefFrom(regions[0]) };
+    });
+  }
+  async function loft(a) {
+    free();
+    await settled();
+    const sections = sectionsOf(a.sketches),
+      part = featureById(doc(), sections[0].sketch).part,
+      operation = a.operation ?? (bodies().some((b) => b.part === part) ? 'join' : 'new');
+    const made = makeFeature(doc(), 'loft', { part, sections, ...(a.ruled ? { ruled: true } : {}), operation });
     return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
   }
   /** The sketch a sweep of profile sketch `sk` follows: another sketch of its part, whose curves make one chain. */
@@ -1874,8 +1918,10 @@ export function createCommands(app) {
       await settled();
       const where = a.plane ?? 'XY';
       let plane, partId;
+      const n = amounts(a, ['offset']);
+      if (a.offset !== undefined && !(typeof where === 'string' && PLANES.includes(where.toUpperCase()))) throw Error('An offset is for an origin plane: a sketch on a face lies on the face.');
       if (typeof where === 'string' && PLANES.includes(where.toUpperCase())) {
-        plane = { kind: 'base', base: where.toUpperCase() };
+        plane = { kind: 'base', base: where.toUpperCase(), ...(n.a.offset !== undefined ? { offset: n.a.offset } : {}) };
         const home = a.part === undefined ? partById(doc(), app.homePart()) : partOf(a.part);
         if (!home) throw Error(doc().parts.some((x) => !x.group && !x.link) ? 'The current part is a group: say with "part" which part the sketch goes into.' : 'There is no part to sketch in yet: make one with add_part.');
         if (home.group) throw Error(`${home.name} is a group and has no history of its own: sketch in a part (add_part makes one, move_part puts it into the group).`);
@@ -1888,6 +1934,7 @@ export function createCommands(app) {
         if (a.part !== undefined && partOf(a.part).id !== partId) throw Error(`That face belongs to part ${partId}: a sketch on a face is part of that part's history.`);
       }
       const made = makeFeature(doc(), 'sketch', { plane, part: partId });
+      made.feature = formulated(made.feature, n);
       await commit(addFeature(made.doc, made.feature), 'Create ' + made.feature.name, made.feature.id);
       return outcome(made.feature.id, { sketch: sketchInfo(featureById(doc(), made.feature.id)) });
     },
@@ -2048,13 +2095,14 @@ export function createCommands(app) {
     shell: (a) => shell(a),
     mirror: (a) => mirror(a),
     sweep: (a) => sweep(a),
+    loft: (a) => loft(a),
     async edit_feature(a) {
       free();
       await settled();
       const f = featureOf(a.id);
       const allowed =
         {
-          sketch: [],
+          sketch: ['offset'],
           extrude: ['distance', 'through_all', 'distance2', 'operation', 'flip'],
           revolve: ['angle', 'rise', 'left_handed', 'axis', 'operation', 'flip'],
           hole: ['diameter', 'depth', 'through_all', 'at'],
@@ -2063,6 +2111,7 @@ export function createCommands(app) {
           shell: ['thickness', 'faces'],
           mirror: ['plane', 'replace'],
           sweep: ['path', 'operation'],
+          loft: ['sketches', 'ruled', 'operation'],
           box: ['size', 'origin'],
           cylinder: ['diameter', 'height', 'origin'],
           sphere: ['diameter', 'origin'],
@@ -2109,6 +2158,23 @@ export function createCommands(app) {
       }
       if (f.type === 'fillet' && a.radius !== undefined) next.radius = a.radius;
       if (f.type === 'chamfer' && a.distance !== undefined) next.distance = a.distance;
+      if (f.type === 'sketch' && a.offset !== undefined) {
+        if (f.plane.kind !== 'base') throw Error(`${f.name} lies on a face: it moves with the face. An offset is for a sketch on an origin plane.`);
+        const { offset: _, ...plane } = next.plane;
+        next.plane = a.offset !== null ? { ...plane, offset: a.offset } : plane;
+      }
+      if (f.type === 'loft') {
+        if (a.sketches !== undefined) {
+          const order = doc().features.map((x) => x.id),
+            sections = sectionsOf(a.sketches, f.part),
+            late = sections.find((s) => order.indexOf(s.sketch) > order.indexOf(f.id));
+          if (late) throw Error(`${featureById(doc(), late.sketch).name} comes after ${f.name} in the history: the sections of a loft are sketches drawn before it.`);
+          next.sections = sections;
+        }
+        if (a.ruled === true) next.ruled = true;
+        if (a.ruled === false) delete next.ruled;
+        if (a.operation !== undefined) next.operation = a.operation;
+      }
       if (f.type === 'sweep') {
         if (a.path !== undefined) {
           const ps = pathSketch(a.path, featureById(doc(), f.sketch) ?? { id: f.sketch, part: f.part }),

@@ -6,7 +6,7 @@ import { indexSketch } from '../sketch/model.js';
 import { canonicalFrame, toWorld, toLocal, basePlane } from '../core/plane.js';
 import { chainOf } from '../sketch/path.js';
 import { sub, mul, dot } from '../core/vec.js';
-import { prism, revolved, screwed, stepSolids, isValid, boolean, cylinder, blend, thickSolid, mirrorImage, swept, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
+import { prism, revolved, screwed, stepSolids, isValid, boolean, cylinder, blend, thickSolid, mirrorImage, swept, lofted, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
 import { topoOf } from './topo.js';
 import { errorText, isFatal } from './occ.js';
 
@@ -44,6 +44,12 @@ const WORDS = {
     madeBody: 'The revolve touches no target body. A new body was created.',
     removesAll: 'This cut would remove an entire body. Reduce the profile.',
     empty: 'The revolved profiles and the bodies have no common volume.',
+    noEffect: 'The cut does not remove material from any target body.',
+  },
+  loft: {
+    madeBody: 'The loft touches no target body. A new body was created.',
+    removesAll: 'This cut would remove an entire body.',
+    empty: 'The loft and the bodies have no common volume.',
     noEffect: 'The cut does not remove material from any target body.',
   },
   sweep: {
@@ -357,6 +363,25 @@ export function evaluate(f, state, ctx) {
     if (volume(next.shape) > volume(target.shape) * (1 - 1e-6))
       fail('shell-too-thick', `A wall of ${f.thickness} mm leaves nothing to take out of this body: it is as thick as the body, or thicker. Make it thinner.`);
     return { state: { ...state, bodies: state.bodies.map((b) => (b === target ? body(b.id, next) : b)) }, result: {} };
+  }
+  if (f.type === 'loft') {
+    // each section: the outline of one sketch, found again as the sketch is now
+    let guessed = false;
+    const sections = f.sections.map((s, i) => {
+      const sk = state.sketches.get(s.sketch);
+      if (!sk) fail('sketch-error', `The sketch of section ${i + 1} of this loft is missing, suppressed or could not be built.`);
+      const found = resolveProfile(sk.regions, s.profile);
+      if (!found) fail('profile-lost', `The outline of section ${i + 1} no longer exists. Edit the loft to choose its sketches again.`);
+      if (found.status === 'guessed') guessed = true;
+      if (found.region.holes.length) fail('loft-holes', `The outline of section ${i + 1} has a hole: the sections of a loft are outlines without holes (cut the hole afterwards).`);
+      return { sketch: s.sketch, frame: sk.frame, region: found.region };
+    });
+    const targets = state.bodies.filter((b) => f.targets === null || f.targets.includes(b.id));
+    if (!targets.length && ['cut', 'intersect'].includes(f.operation)) fail('no-target', 'There is no body to cut or intersect.');
+    const tool = own(lofted(f.id, sections, !!f.ruled));
+    let { bodies, result } = applyTool(f.id, f.operation, state.bodies, targets, tool, own, body, WORDS.loft);
+    if (guessed) result = { code: 'profile-guessed', message: 'An outline changed. The area under the original selection was used.' };
+    return { state: { ...state, bodies }, result, tool };
   }
   if (f.type === 'sweep') {
     const sk = state.sketches.get(f.sketch);

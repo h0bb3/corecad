@@ -108,6 +108,18 @@ feature's geometry key.
 plain text (at most 4000 characters): what it is, what it is for and why. A
 feature's is not part of its geometry key: describing it rebuilds nothing.
 
+A sketch on an origin plane may be moved along the plane's normal:
+`plane: {kind: 'base', base, offset}`, `offset` in mm the way the sketch
+faces (up for XY, -y for XZ, +x for YZ; `frameOfSketch`). It may be worked
+out from named numbers (`formulas: {offset}` on the sketch).
+
+`loft` makes a solid through outlines: `{sections: [{sketch, profile}],
+ruled?, operation, targets}`, two or more, each the one outline (no holes) of
+a sketch of its own, of the same part, before it
+(`BRepOffsetAPI_ThruSections`, smooth, or ruled: flat from one to the next).
+Faces: `<loft>/side/<sketch>/<entity>`, `<loft>/start` (the first outline),
+`<loft>/end` (the last). `operation` and `targets` are those of an extrusion.
+
 `sweep` carries closed areas of a sketch along a path: `{sketch, profiles,
 path, operation, targets}`, `path` the id of another sketch of the same part,
 before it, whose non-construction lines and arcs make one chain (open or
@@ -327,7 +339,7 @@ of the model is a millimetre of the room until it is sized by hand.
 
 Deferred: the brief's “should” tools (2D corner operations, trim, offset, a mirror
 in a sketch, projected geometry, a section tool), plus imports,
-loft, patterns, and mates between parts (parts are placed by
+patterns, and mates between parts (parts are placed by
 position and rotation; joints move them about or along an axis, each alone). Revolve and measuring were deferred at first
 and are done since, and so are named numbers. Arithmetic without a name
 in a number field is evaluated once. Desktop mouse/keyboard

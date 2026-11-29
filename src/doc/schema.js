@@ -120,6 +120,12 @@ export function validateDocument(doc) {
     if (sketch && doc.features.indexOf(sketch) > doc.features.indexOf(f))
       errors.push(`${f.name}: the sketch must come before its extrusion.`);
     if (sketch && sketch.part !== f.part) errors.push(`${f.name}: the sketch must be in the same part as its extrusion.`);
+    for (const s of f.type === 'loft' && Array.isArray(f.sections) ? f.sections : []) {
+      const x = doc.features.find((y) => y.id === s?.sketch);
+      if (!x || x.type !== 'sketch') errors.push(`${f.name}: a section is not a sketch of the project.`);
+      else if (doc.features.indexOf(x) > doc.features.indexOf(f)) errors.push(`${f.name}: the sketches of its sections must come before it.`);
+      else if (x.part !== f.part) errors.push(`${f.name}: the sketches of its sections must be in the same part.`);
+    }
     if (f.path !== undefined) {
       const path = doc.features.find((x) => x.id === f.path);
       if (!path || path.type !== 'sketch') errors.push(`${f.name}: its path is not a sketch of the project.`);

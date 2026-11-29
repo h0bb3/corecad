@@ -29,6 +29,7 @@ export const FORMULA_FIELDS = {
   fillet: { radius: ['radius'] },
   chamfer: { distance: ['distance'] },
   shell: { thickness: ['thickness'] },
+  sketch: { offset: ['plane', 'offset'] },
 };
 
 const read = (f, path) => path.reduce((o, k) => o?.[k], f);

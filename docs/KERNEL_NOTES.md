@@ -345,6 +345,32 @@ Tried in `test/spike-sweep.test.html` (2026-11-29):
   `fid/along/<path entity>`, and the ends `fid/start` and `fid/end`
   (`swept` in `src/kernel/shapes.js`).
 
+## Loft
+
+```js
+const mk = new OC.BRepOffsetAPI_ThruSections(true, ruled, 1e-6);   // a solid; ruled: flat from one outline to the next
+for (const w of wires) mk.AddWire(w.wrapped);                     // closed outlines, in order
+mk.Build();
+const solid = r.cast(mk.Shape());
+```
+
+Tried in `test/spike-loft.test.html` (2026-11-29):
+
+- **Exact**: a square 20 to a square 10 ten above, ruled or smooth (with two
+  outlines they are the same): 10/3 · (400 + 100 + 200); a circle r 10 to
+  r 5: the cone frustum's π h/3 (R² + Rr + r²). Three squares 20, 10, 20
+  ruled: two frusta; smooth it bends in further (less volume).
+- A square to a circle (four edges to one) is valid: one side of the square
+  makes two faces there. A square turned 45° from the one below, and
+  outlines on planes that are not parallel, give valid solids too.
+- **Its history**: `Generated(edge)` of an edge of any outline gives the
+  side face(s) it makes; `FirstShape()` and `LastShape()` the ends. CoreCAD
+  labels a side `fid/side/<sketch>/<entity>` (each side carries an edge of
+  each outline it runs between) and the ends `fid/start`, `fid/end`.
+- A loft whose outlines run the other way round to the way they follow each
+  other comes out inside out (negative volume): CoreCAD builds it again from
+  the other end (`lofted` in `src/kernel/shapes.js`).
+
 ## Reading STEP
 
 ```js

@@ -61,6 +61,7 @@ export function makeFeature(doc, type, data = {}) {
     shell: { faces: [], thickness: 2 },
     mirror: { plane: { kind: 'base', base: 'YZ' } },
     sweep: { sketch: '', profiles: [], path: '', operation: 'new', targets: null },
+    loft: { sections: [], operation: 'new', targets: null },
     box: { size: [40, 30, 20], origin: 'base' },
     cylinder: { diameter: 20, height: 30, origin: 'base' },
     sphere: { diameter: 30, origin: 'base' },
@@ -73,7 +74,7 @@ export function makeFeature(doc, type, data = {}) {
   };
 }
 export function dependsOn(f) {
-  const out = new Set([f.sketch, f.path].filter(Boolean));
+  const out = new Set([f.sketch, f.path, ...(f.sections ?? []).map((s) => s?.sketch)].filter(Boolean));
   const refs = [f.plane?.ref, f.face, ...(f.edges ?? []), ...(f.faces ?? [])].filter(Boolean);
   refs.forEach((r) => {
     if (r.body) out.add(r.body);

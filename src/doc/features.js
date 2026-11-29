@@ -54,6 +54,7 @@ export function validateFeature(f) {
           : f.plane?.kind === 'face' && validFaceRef(f.plane.ref),
         'Choose an origin plane or a flat face.'
       );
+      check(f.plane?.offset === undefined || (f.plane.kind === 'base' && Number.isFinite(f.plane.offset)), 'The offset of a sketch plane is a number of millimetres, for an origin plane.');
       errors.push(...validateSketch(f));
       break;
     case 'extrude': {
@@ -142,6 +143,18 @@ export function validateFeature(f) {
         `${f.type === 'fillet' ? 'Radius' : 'Distance'} must be positive.`
       );
       check(Number.isInteger(f.kseq) && f.kseq >= 0, 'Invalid edge key counter.');
+      break;
+    case 'loft':
+      check(
+        Array.isArray(f.sections) &&
+          f.sections.length >= 2 &&
+          f.sections.every((s) => s && typeof s.sketch === 'string' && /^f[1-9][0-9]*$/.test(s.sketch) && s.profile && Array.isArray(s.profile.loop) && s.profile.loop.length && vec(s.profile.at, 2)),
+        'A loft goes through two outlines or more, each of a sketch of its own.'
+      );
+      check(new Set((f.sections ?? []).map((s) => s?.sketch)).size === (f.sections ?? []).length, 'Each section of a loft is a sketch of its own.');
+      check(f.ruled === undefined || f.ruled === true, 'ruled is true, or left out.');
+      check(['new', 'join', 'cut', 'intersect'].includes(f.operation), 'Choose a valid operation.');
+      check(f.targets === null || (Array.isArray(f.targets) && f.targets.every((id) => typeof id === 'string')), 'Invalid target body list.');
       break;
     case 'sweep':
       check(typeof f.sketch === 'string' && /^f\d+$/.test(f.sketch), 'Choose a sketch.');

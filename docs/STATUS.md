@@ -20,7 +20,9 @@ What it does:
 - **Solids**: extrude and revolve (new body, join, cut, intersect), fillet
   and chamfer, shell (a body hollowed out, faces opened), mirror (a half
   made whole, or a left hand from a right), sweep (a profile along a path:
-  a pipe, a rail, a ring), in an editable history with undo and redo. A revolve with a
+  a pipe, a rail, a ring), loft (through outlines at several heights), in
+  an editable history with undo and redo. A sketch on an origin plane can
+  be moved along its normal. A revolve with a
   rise climbs its axis as it turns: a thread, a spring or a screw is one
   feature.
 - **Parts**: each with its own history and its own place; groups; copies and
@@ -58,9 +60,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 66 commands behind `window.corecad.run`, 74 where the page has a store
+- **For an agent**: 67 commands behind `window.corecad.run`, 75 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 75 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 76 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -76,7 +78,7 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 225 tests in 30 pages (2026-11-29); the kernel pages run
+- `python tools/run_tests.py`: 232 tests in 32 pages (2026-11-29); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -184,27 +186,16 @@ Not verified:
 
 ## Next
 
-Operations that the others cannot make up: **shell**, **mirror** and
-**sweep** (done 2026-11-29, the log, "Shell", "Mirror", "Sweep"), then
-**loft** (the owner, 2026-11-29: named numbers first, which are done, then
-these, in this order). The kernel build has the classes for all four
-(`docs/kernel-classes.txt`: `BRepOffsetAPI_MakeThickSolid`,
-`BRepBuilderAPI_Transform`, `BRepOffsetAPI_MakePipe`,
-`BRepOffsetAPI_ThruSections`), but none of them has been run here: try each
-in `test/spike.test.html` first and write down what it did in
-[KERNEL_NOTES.md](KERNEL_NOTES.md), as was done for the others.
+Operations that the others cannot make up: **shell**, **mirror**,
+**sweep** and **loft**, all done 2026-11-29 in the owner's order (the log,
+"Shell", "Mirror", "Sweep", "Loft"). Next of the list raised on 2026-11-26:
+STL import; a sketch that refers to the body it sits on; an agent's work as
+one thing in the history. None of these is started or ordered.
 
-To settle for each before it is built, with one way to say each thing:
-
-- **Shell**: which faces are opened (by description, as edges are for a
-  fillet) and one thickness. What the new inner faces are called, so that a
-  later feature can refer to them.
-- **Mirror**: a feature of a part, which mirrors its bodies in an origin
-  plane or a flat face. It cannot be a placement: placements are rigid, so
-  no way of standing a copy makes it a mirror image.
-- **Sweep**: an area of one sketch along a path from another. It is the
-  first operation that takes two sketches.
-- **Loft**: areas of two or more sketches, in order.
+Each of the four was tried in a spike page of its own first
+(`test/spike-shell.test.html`, `spike-mirror`, `spike-sweep`, `spike-loft`)
+and what the kernel did is in [KERNEL_NOTES.md](KERNEL_NOTES.md); a new
+operation is best begun the same way.
 
 Also raised on 2026-11-26, when the owner asked what is missing. None of it
 is decided or ordered, and it was reasoned from the command list and from a
@@ -1527,6 +1518,39 @@ takes two sketches.
 
 Not done: a twist along the way, a path that is not in one plane (it is a
 sketch), a profile that changes along the way (a loft, next).
+
+## Loft (2026-11-29)
+
+The last of the four operations, and with it sketches above the ground.
+
+- **Tried first** (`test/spike-loft.test.html`, KERNEL_NOTES "Loft"):
+  `BRepOffsetAPI_ThruSections` is exact for frusta of pyramids and cones,
+  ruled or smooth, valid from a square to a circle, for a twist and between
+  planes that are not parallel. Its history gives the side faces of each
+  edge of each outline, and the two ends.
+- **Sections at heights**: a loft needs outlines on parallel planes, and a
+  sketch could only lie on an origin plane or on a face of a body. So
+  `add_sketch` takes an `offset` for an origin plane: the plane moved along
+  its normal, the way the sketch faces (a number, or a formula of named
+  numbers; `edit_feature` changes it).
+- **`loft`** takes two or more sketches, in order, each with one outline
+  and no hole, and `ruled` for flat sides. Faces named
+  `fid/side/<sketch>/<entity>`, `fid/start`, `fid/end`. A loft whose
+  outlines run against their order comes out inside out in the kernel: it
+  is built again from the other end. New, join, cut, intersect.
+- `edit_feature` changes its sketches, `ruled` and its operation. In the
+  page: a row in the history, no dialog and no numbers.
+- 67 commands (75 with shared folders).
+- Tests: `test/kernel-loft.test.html` (4: the frame of a moved plane; a
+  frustum exact, ruled and smooth, its faces named; round outlines, three
+  outlines, listed from the top down, a square to a circle; an outline
+  moved up, a section with a hole said, a copy of the part).
+  `test/spike-loft.test.html` (3: what the kernel does). `tools/e2e_api.py`:
+  a vase through three sketches at offsets from a named number, smooth and
+  ruled, made twice as high by its number; what is refused.
+
+Not done: a loft along guide curves, sections with holes, an offset for a
+sketch on a face.
 
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 

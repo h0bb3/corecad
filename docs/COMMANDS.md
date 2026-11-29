@@ -56,6 +56,8 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | a tray, a cup, a drawer, a case with walls | the solid as it is outside, then `shell` with the faces to open and the wall ([Shell](#shell-hollowing-a-body-out)) |
 | a part that is the same on both sides | its half on one side of a plane, then `mirror` in that plane ([Mirror](#mirror-a-half-made-whole)) |
 | a pipe, a rail, a handle, a ring, a groove along a path | a sketch of the profile, a sketch of the path, then `sweep` ([Sweep](#sweep-a-profile-along-a-path)) |
+| a funnel, a square base that becomes a round neck, a hull | a sketch for each outline (`add_sketch` with an `offset` for each height), then `loft` ([Loft](#loft-a-solid-through-outlines)) |
+| a sketch above the ground, beside the front, … | `add_sketch` on an origin plane with an `offset` |
 | a left-hand part from a right-hand one | `copy_part`, then `mirror` the copy with `replace: true` |
 | a part that was made elsewhere | `import` with the text of its STEP file |
 | the parts of another project | `import` with that project (`get_document` gives one) |
@@ -502,6 +504,43 @@ await corecad.run('shell', { faces: [{ part: 'Drawer', side: 'top' }, { part: 'D
   its wall is a number on the model, typed over there; it has no dialog.
 - Not made: a wall that grows outward (the kernel rounds every outer edge
   then; draw the outside instead), walls of different thicknesses.
+
+## Loft: a solid through outlines
+
+A vase goes from a square foot through a narrow waist to a round mouth: one
+outline at each height, each in a sketch of its own, and a solid through
+them in order:
+
+```js
+await corecad.run('set_number', { name: 'height', value: 30 });
+await corecad.run('add_sketch', { plane: 'XY' });                            // f1: the foot, a square
+await corecad.run('add_sketch', { plane: 'XY', offset: 'height / 2' });      // f2: the waist, a small circle
+await corecad.run('add_sketch', { plane: 'XY', offset: 'height' });          // f3: the mouth, a circle
+// ... add_to_sketch with a shape in each ...
+await corecad.run('loft', { sketches: ['f1', 'f2', 'f3'] });
+```
+
+- **A sketch on an origin plane can be moved along its normal**:
+  `add_sketch` with `offset` (mm, or a formula of named numbers), the way
+  the sketch faces: up for XY, towards -y (the front) for XZ, towards +x for
+  YZ. `edit_feature` changes a sketch's `offset`; `get_sketch` gives it.
+  Sweeps and extrusions use such sketches like any other.
+- **The outlines**: each sketch has one closed outline, without holes (a
+  hole is cut afterwards). They lie on parallel planes as a rule, but need
+  not; they may have different numbers of sides (a square to a circle).
+- **Smooth** through all of them by default; `ruled: true` is flat from one
+  outline to the next. Through two outlines they are the same.
+- `operation` as for extrude. Its faces are named after the edges of the
+  outlines they run between; the first outline is its `start`, the last its
+  `end`.
+- `edit_feature` changes its `sketches`, `ruled` and `operation`; changing
+  an outline or its height changes the loft. `get_state` gives its
+  `sketches`, `ruled` and `operation`. In the page it is a row in the
+  history, with no dialog and no numbers.
+- Refused, with the reason: fewer than two sketches, a sketch twice, a
+  sketch with no outline or several, an outline with a hole, a sketch of
+  another part, a sketch that comes after the loft.
+- Not made: a loft along a path (guide curves), sections with holes.
 
 ## Sweep: a profile along a path
 
@@ -953,13 +992,14 @@ Arguments in brackets are optional.
 | `get_sketch` | [sketch] | One sketch in full: entities with coordinates, dimensions and constraints with ids, degrees of freedom, closed regions. |
 | `list_faces` | [body], [part] | The faces of a body: index, kind, centre, area, normal, and which side a flat face is. |
 | `list_edges` | [body], [part], [edges] | The edges that can be filleted or chamfered, optionally only those matching a description. |
-| `add_sketch` | [plane], [part] | An empty sketch on an origin plane of a part or on a flat face. |
+| `add_sketch` | [plane], [part], [offset] | An empty sketch on an origin plane of a part (moved along its normal by `offset`) or on a flat face. |
 | `add_to_sketch` | [sketch], shapes | Adds shapes to a sketch. |
 | `set_dimension` | [sketch], dimension, value | Changes a driving dimension; everything built on the sketch is rebuilt. |
 | `add_dimension` | [sketch], refs, [value], [mode] | Adds a driving dimension. |
 | `add_constraint` | [sketch], type, refs | Adds a geometric constraint; refused with the reason if it conflicts or repeats. |
 | `remove_from_sketch` | [sketch], ids | Removes entities, dimensions or constraints. |
 | `extrude` | [sketch], [profiles], [distance], [through_all], [operation], [distance2], [flip] | Extrudes regions of a sketch: new body, join, cut or intersect. |
+| `loft` | sketches, [ruled], [operation] | A solid through the one outline of each of two or more sketches, in order, smooth or ruled. |
 | `sweep` | sketch, [profiles], path, [operation] | Carries closed regions of a sketch along the chain of lines and arcs (or the circle) of another: a pipe, a rail, a ring. |
 | `revolve` | [sketch], [profiles], axis, [angle], [rise], [left_handed], [operation], [flip] | Turns regions of a sketch about a line of that sketch: new body, join, cut or intersect. With a `rise` they also move along the line as they turn: a thread. |
 | `import` | format, content or link | Brings a STEP file in as a part of fixed geometry, or the parts of another CoreCAD project with their histories; with a link to a shared file, as a linked import. |

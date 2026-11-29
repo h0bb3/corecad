@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><title>Kernel: loft</title><script type="module">
+import {test,eq,ok,near,run} from './harness.js';
+import {createKernel} from '../src/kernel/client.js';
+import {createDocument,makeFeature,addFeature,updateFeature} from '../src/doc/model.js';
+import {makePart,addPart,copyPart} from '../src/doc/parts.js';
+import {validateDocument} from '../src/doc/schema.js';
+import {findRegions,profileRefFrom} from '../src/sketch/profiles.js';
+import {frameOfSketch} from '../src/doc/refs.js';
+import {sk,rect,circle} from './fixtures/sketches.js';
+const k=createKernel(),PI=Math.PI;
+const good=r=>{eq(r.status,'done');ok(!r.features.some(f=>f.status==='error'),()=>JSON.stringify(r.features));return r;};
+const part=(d,data={})=>{const m=makePart(d,data);return [addPart(m.doc,m.part),m.part.id];};
+const feat=(d,type,p,data={})=>{const m=makeFeature(d,type,{part:p,...data});return [addFeature(m.doc,m.feature),m.feature.id];};
+const status=(r,id)=>r.features.find(f=>f.id===id);
+const square=(side)=>(s)=>rect(s,-side/2,-side/2,side/2,side/2);
+const disc=(radius)=>(s)=>circle(s,0,0,radius);
+/** A sketch on XY at each height, with what `draw` draws, and a loft through them in that order. */
+function loftOf(levels,more={}){
+ let d=createDocument('Loft'),p,l;[d,p]=part(d);const ids=[];
+ for(const [z,draw] of levels){const s=sk();draw(s);let id;[d,id]=feat(d,'sketch',p,{...s,plane:{kind:'base',base:'XY',...(z?{offset:z}:{})}});ids.push(id);}
+ const outline=(id)=>profileRefFrom(findRegions(d.features.find(f=>f.id===id))[0]);
+ [d,l]=feat(d,'loft',p,{sections:ids.map((id)=>({sketch:id,profile:outline(id)})),...more});
+ return {d,p,ids,l};
+}
+
+test('a sketch on an origin plane moved along its normal: the frame is there',()=>{
+ eq(frameOfSketch({plane:{kind:'base',base:'XY',offset:10}},[]).frame.o,[0,0,10]);
+ eq(frameOfSketch({plane:{kind:'base',base:'XZ',offset:5}},[]).frame.o.map((v)=>v+0),[0,-5,0],'XZ faces -y: the front');
+ eq(frameOfSketch({plane:{kind:'base',base:'YZ',offset:5}},[]).frame.o,[5,0,0]);
+});
+
+test('a square to a smaller square 10 above: a frustum, exact, ruled or smooth; its faces named',async()=>{
+ await k.ready;
+ const {d,ids,l}=loftOf([[0,square(20)],[10,square(10)]],{ruled:true});eq(validateDocument(d),[]);
+ const r=good(await k.rebuild(d,{purpose:'commit'})),body=r.bodies[0];
+ near(body.volume,(10/3)*(400+100+200),1e-6);near(body.bbox,[[-10,-10,0],[10,10,10]],1e-6);eq(body.mesh.faces.length,6);
+ near(body.mesh.faces.find(f=>f.labels.includes(`${l}/start`)).center,[0,0,0],1e-9);near(body.mesh.faces.find(f=>f.labels.includes(`${l}/end`)).center,[0,0,10],1e-9);
+ const sides=body.mesh.faces.filter(f=>f.labels.some(x=>x.startsWith(`${l}/side/`)));eq(sides.length,4);
+ ok(sides.every(f=>f.labels.some(x=>x.startsWith(`${l}/side/${ids[0]}/`))&&f.labels.some(x=>x.startsWith(`${l}/side/${ids[1]}/`))),'each side is named after an edge of each outline');
+ near(good(await k.rebuild(updateFeature(d,l,(f)=>{const {ruled,...rest}=f;return rest;}))).bodies[0].volume,(10/3)*700,1e-6,'smooth through two is the same');
+});
+
+test('round outlines; three outlines smooth and ruled; listed from the top down; a square to a circle',async()=>{
+ let {d}=loftOf([[0,disc(10)],[10,disc(5)]]);near(good(await k.rebuild(d)).bodies[0].volume,(PI*10/3)*175,1e-5,'a cone frustum');
+ ({d}=loftOf([[0,square(20)],[10,square(10)],[20,square(20)]],{ruled:true}));near(good(await k.rebuild(d)).bodies[0].volume,2*(10/3)*700,1e-6,'ruled: two frusta');
+ ({d}=loftOf([[0,square(20)],[10,square(10)],[20,square(20)]]));const smooth=good(await k.rebuild(d)).bodies[0].volume;ok(smooth<2*(10/3)*700&&smooth>20*100,`smooth bends in further: ${smooth}`);
+ let down=loftOf([[10,square(10)],[0,square(20)]],{ruled:true});const b=good(await k.rebuild(down.d)).bodies[0];
+ near(b.volume,(10/3)*700,1e-6,'the same frustum, listed from the top');near(b.mesh.faces.find(f=>f.labels.includes(`${down.l}/start`)).center,[0,0,10],1e-9,'it starts at the first outline listed');
+ ({d}=loftOf([[0,square(20)],[20,disc(8)]]));const sq=good(await k.rebuild(d)).bodies[0];ok(sq.volume>PI*64*20&&sq.volume<400*20,'between the cylinder and the box');
+});
+
+test('an outline moved up, the loft with it; a section with a hole is said; a copy of the part',async()=>{
+ let {d,p,ids,l}=loftOf([[0,square(20)],[10,square(10)]],{ruled:true});
+ near(good(await k.rebuild(updateFeature(d,ids[1],(f)=>({...f,plane:{...f.plane,offset:20}})))).bodies[0].volume,(20/3)*700,1e-6,'twice as high');
+ const holed=updateFeature(d,ids[1],(f)=>{const t=structuredClone(f);circle(t,0,0,2);return t;});
+ const withHole={...holed,features:holed.features.map((f)=>f.id===l?{...f,sections:[f.sections[0],{sketch:ids[1],profile:profileRefFrom(findRegions(holed.features.find((x)=>x.id===ids[1])).find((r)=>r.holes.length))}]}:f)};
+ const r=await k.rebuild(withHole);eq(status(r,l).status,'error');ok(/has a hole/.test(status(r,l).message),status(r,l).message);
+ const c=copyPart(d,p);eq(validateDocument(c.doc),[]);near(good(await k.rebuild(c.doc)).bodies[1].volume,(10/3)*700,1e-6,'the copy goes through its own sketches');
+});
+
+run();
+</script>
