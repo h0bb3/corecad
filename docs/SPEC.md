@@ -108,6 +108,14 @@ feature's geometry key.
 plain text (at most 4000 characters): what it is, what it is for and why. A
 feature's is not part of its geometry key: describing it rebuilds nothing.
 
+`mirror` mirrors every body of its part: `{plane, replace?}`, `plane` as a
+sketch's (`{kind: 'base', base}` or `{kind: 'face', ref}`, in the part's own
+frame). Each body is joined with its image; with `replace: true` the image
+takes the body's place (keeping its id). Each face of the image is labelled
+`<mirror>/image/<label>` for each label of the face it is the image of. An
+image that does not touch its body is a second lump, with a warning.
+Placements stay rigid: a mirror is a feature, never a placement.
+
 `shell` hollows a body out: `{faces, thickness}`. `faces` are references to
 any face (`{body, labels, of, hint: {center, area}}`, `refs.js`,
 `anyFaceRefFrom`), all on one body, at least one: those faces are opened, and
@@ -306,8 +314,8 @@ headset draws as plates that face the eye and a watching page draws with its
 own camera. In a headset the model's root stands in the room: a millimetre
 of the model is a millimetre of the room until it is sized by hand.
 
-Deferred: the brief's “should” tools (2D corner operations, trim, offset, mirror,
-projected geometry, a section tool), plus imports,
+Deferred: the brief's “should” tools (2D corner operations, trim, offset, a mirror
+in a sketch, projected geometry, a section tool), plus imports,
 sweep, loft, patterns, and mates between parts (parts are placed by
 position and rotation; joints move them about or along an axis, each alone). Revolve and measuring were deferred at first
 and are done since, and so are named numbers. Arithmetic without a name

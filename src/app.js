@@ -1568,7 +1568,7 @@ function renderBrowser() {
   const results = store.state.build?.features ?? [],
     bodies = store.state.build?.bodies ?? [],
     used = usedParts(),
-    symbols = { import: '⇩', sketch: '▱', extrude: '⬡', revolve: '◔', hole: '⊙', fillet: '◜', chamfer: '◩', shell: '◫', box: '▣', cylinder: '◎', sphere: '●', combine: '◐' };
+    symbols = { import: '⇩', sketch: '▱', extrude: '⬡', revolve: '◔', hole: '⊙', fillet: '◜', chamfer: '◩', shell: '◫', mirror: '◧', box: '▣', cylinder: '◎', sphere: '●', combine: '◐' };
   const featureRow = (f, depth) => {
     const r = results.find((r) => r.id === f.id);
     return `<button class="tree-row ${selectedFeature === f.id ? 'selected' : ''} ${
@@ -2732,7 +2732,11 @@ function editFeature() {
     // Made and changed by command; a person changes its numbers where they stand on the model.
     numbersFor = f.id;
     view.dirty();
-    toast(`${f.name} has no dialog. Its numbers are on the model: click one to change it.`);
+    toast(
+      ['mirror', 'combine', 'import'].includes(f.type)
+        ? `${f.name} has no dialog and no numbers: suppress or delete it here; an agent changes it.`
+        : `${f.name} has no dialog. Its numbers are on the model: click one to change it.`
+    );
   } else beginFeature(f.type, f);
 }
 /** only: the id of the one part to export (with what stands under it), or nothing for everything. */

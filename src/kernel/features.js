@@ -3,9 +3,9 @@ import { validateFeature, extentInterval } from '../doc/features.js';
 import { frameOfSketch, resolveFaceRef, resolveEdgeRef, resolveAnyFaceRef } from '../doc/refs.js';
 import { findRegions, resolveProfile } from '../sketch/profiles.js';
 import { indexSketch } from '../sketch/model.js';
-import { canonicalFrame, toWorld } from '../core/plane.js';
+import { canonicalFrame, toWorld, basePlane } from '../core/plane.js';
 import { sub, mul, dot } from '../core/vec.js';
-import { prism, revolved, screwed, stepSolids, isValid, boolean, cylinder, blend, thickSolid, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
+import { prism, revolved, screwed, stepSolids, isValid, boolean, cylinder, blend, thickSolid, mirrorImage, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
 import { topoOf } from './topo.js';
 import { errorText, isFatal } from './occ.js';
 
@@ -350,6 +350,35 @@ export function evaluate(f, state, ctx) {
     if (volume(next.shape) > volume(target.shape) * (1 - 1e-6))
       fail('shell-too-thick', `A wall of ${f.thickness} mm leaves nothing to take out of this body: it is as thick as the body, or thicker. Make it thinner.`);
     return { state: { ...state, bodies: state.bodies.map((b) => (b === target ? body(b.id, next) : b)) }, result: {} };
+  }
+  if (f.type === 'mirror') {
+    if (!state.bodies.length) fail('no-target', 'There is nothing to mirror yet: the part has no body before this mirror.');
+    let plane;
+    if (f.plane.kind === 'base') plane = basePlane(f.plane.base);
+    else {
+      const ref = resolveFaceRef(f.plane.ref, topologies());
+      if (!ref.hit) fail('ref-lost', 'The face this mirror is in no longer exists. Give it another plane.');
+      plane = ref.hit.info.plane;
+    }
+    let bodies = [...state.bodies],
+      apart = 0;
+    for (const b of state.bodies) {
+      const image = own(mirrorImage(f.id, b, plane));
+      if (f.replace) {
+        bodies = bodies.map((x) => (x === b ? body(b.id, image) : x));
+        continue;
+      }
+      // the image joined to what it is the image of: a half made whole where they meet
+      const joined = own(boolean('fuse', b, image, f.id));
+      if (countSolids(joined.shape) >= 2 * countSolids(b.shape)) apart++;
+      bodies = bodies.map((x) => (x === b ? body(b.id, joined) : x));
+    }
+    return {
+      state: { ...state, bodies },
+      result: apart
+        ? { code: 'mirror-apart', message: 'The image does not touch what it is the image of: the two are separate lumps of one body. A plane that touches the body makes them one.' }
+        : {},
+    };
   }
   if (f.type === 'import') {
     // ctx.imported: the texts of what was imported, unpacked before the features are built (engine.js)

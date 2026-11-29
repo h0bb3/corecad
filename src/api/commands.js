@@ -210,8 +210,18 @@ export const TOOLS = [
     ['faces', 'thickness']
   ),
   tool(
+    'mirror',
+    'Mirrors the bodies of a part in a plane: an origin plane of the part, or a flat face of its body. The image is joined to them, so that a half drawn on one side of the plane becomes the whole; with replace, the part becomes its own mirror image instead (a left-hand part made from a right-hand one: copy_part, then mirror the copy with replace). It is a step of the part\'s history: what comes before it is mirrored, and changes in it are mirrored with it.',
+    {
+      part: PART_ARG,
+      plane: { description: `"XY", "XZ" or "YZ" (the part's own origin planes), or a flat face of the part's body: ${FACE_ARG.description}` },
+      replace: bool('true: only the image is left. Left out: the image is joined to what it is the image of.'),
+    },
+    ['plane']
+  ),
+  tool(
     'edit_feature',
-    'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Shell: thickness, faces. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
+    'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Shell: thickness, faces. Mirror: plane, replace. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
     {
       id: str('The feature\'s id, such as "f3"; or "this": the feature the person has selected in the history, or the one that made the face or edge they have selected or point at (the wall or the rim of a hole, say).'),
       name: str('A new name.'),
@@ -225,6 +235,7 @@ export const TOOLS = [
       size: VEC('a box: [x, y, z] in mm'), height: numb('mm'), origin: str('base, center or corner'),
       with: { type: 'array', items: { type: 'string' }, description: 'a combine: the other parts, by id or name' }, keep: bool('a combine: leave the other parts as they are'),
       thickness: amount('a shell: its wall, in mm.'), faces: { description: 'a shell: the faces it opens, given as for shell.' },
+      plane: { description: 'a mirror: the plane it mirrors in, given as for mirror.' }, replace: bool('a mirror: true, only the image; false, the image joined'),
     },
     ['id']
   ),
@@ -1030,6 +1041,7 @@ export function createCommands(app) {
     if (f.type === 'fillet') return { radius: f.radius, edges: f.edges.length };
     if (f.type === 'chamfer') return { distance: f.distance, edges: f.edges.length };
     if (f.type === 'shell') return { thickness: f.thickness, opened: f.faces.length, body: f.faces[0]?.body };
+    if (f.type === 'mirror') return { plane: f.plane.kind === 'base' ? f.plane.base : { face_of_body: f.plane.ref.body }, ...(f.replace ? { replace: true } : {}) };
     if (f.type === 'box') return { size: f.size, origin: f.origin };
     if (f.type === 'cylinder') return { diameter: f.diameter, height: f.height, origin: f.origin };
     if (f.type === 'sphere') return { diameter: f.diameter, origin: f.origin };
@@ -1253,6 +1265,25 @@ export function createCommands(app) {
     const opened = openedFaces(a.faces);
     const made = makeFeature(doc(), 'shell', { part: opened.part, faces: opened.refs, thickness: n.a.thickness });
     made.feature = formulated(made.feature, n);
+    return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
+  }
+  /** The plane a mirror of part `p` is in: one of its origin planes, or a flat face of its own body. */
+  function mirrorPlane(given, p) {
+    if (typeof given === 'string' && PLANES.includes(given.toUpperCase())) return { kind: 'base', base: given.toUpperCase() };
+    const scoped = given && typeof given === 'object' && !Array.isArray(given) && given.part === undefined && given.body === undefined ? { ...given, part: p.id } : typeof given === 'string' && !theirWord(given) ? { side: given, part: p.id } : given;
+    const { body, face } = faceFrom(scoped);
+    if (body.part !== p.id) throw Error(`That face is on ${partById(doc(), body.part)?.name}: a mirror is in a plane of its own part (${p.name}), an origin plane or a face of its body.`);
+    if (!topoOfBody(body).faces[face]?.plane) throw Error('A mirror is in a flat face: that face is not flat.');
+    return { kind: 'face', ref: faceRefFrom(body, face) };
+  }
+  async function mirror(a) {
+    free();
+    await settled();
+    const p = partOf(a.part);
+    if (p.group) throw Error(`${p.name} is a group and has no history of its own: mirror a part in it.`);
+    if (p.link) throw Error(`${p.name} is a linked copy and has no history of its own: mirror the original (${p.link}), or unlink_part first.`);
+    if (!bodies().some((b) => b.part === p.id)) throw Error(`${p.name} has no body to mirror yet.`);
+    const made = makeFeature(doc(), 'mirror', { part: p.id, plane: mirrorPlane(a.plane, p), ...(a.replace ? { replace: true } : {}) });
     return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
   }
 
@@ -1982,6 +2013,7 @@ export function createCommands(app) {
     fillet: (a) => blend('fillet', a),
     chamfer: (a) => blend('chamfer', a),
     shell: (a) => shell(a),
+    mirror: (a) => mirror(a),
     async edit_feature(a) {
       free();
       await settled();
@@ -1995,6 +2027,7 @@ export function createCommands(app) {
           fillet: ['radius'],
           chamfer: ['distance'],
           shell: ['thickness', 'faces'],
+          mirror: ['plane', 'replace'],
           box: ['size', 'origin'],
           cylinder: ['diameter', 'height', 'origin'],
           sphere: ['diameter', 'origin'],
@@ -2041,6 +2074,11 @@ export function createCommands(app) {
       }
       if (f.type === 'fillet' && a.radius !== undefined) next.radius = a.radius;
       if (f.type === 'chamfer' && a.distance !== undefined) next.distance = a.distance;
+      if (f.type === 'mirror') {
+        if (a.plane !== undefined) next.plane = mirrorPlane(a.plane, partById(doc(), f.part));
+        if (a.replace === true) next.replace = true;
+        if (a.replace === false) delete next.replace;
+      }
       if (f.type === 'shell') {
         if (a.thickness !== undefined) next.thickness = positive(a.thickness, 'The wall thickness');
         if (a.faces !== undefined) {

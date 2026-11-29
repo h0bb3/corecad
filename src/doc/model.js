@@ -59,6 +59,7 @@ export function makeFeature(doc, type, data = {}) {
     fillet: { edges: [], radius: 2, kseq: 0 },
     chamfer: { edges: [], distance: 1, kseq: 0 },
     shell: { faces: [], thickness: 2 },
+    mirror: { plane: { kind: 'base', base: 'YZ' } },
     box: { size: [40, 30, 20], origin: 'base' },
     cylinder: { diameter: 20, height: 30, origin: 'base' },
     sphere: { diameter: 30, origin: 'base' },

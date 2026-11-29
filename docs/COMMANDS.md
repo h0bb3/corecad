@@ -54,6 +54,8 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | a ball | `add_sketch` on XZ, `add_to_sketch` with a half disc (an arc and the line that closes it), `revolve` about that line |
 | a hole | `add_sketch` on the face, `add_to_sketch` with a circle, `extrude` with `operation: "cut"` (a cut on a face goes into the body) |
 | a tray, a cup, a drawer, a case with walls | the solid as it is outside, then `shell` with the faces to open and the wall ([Shell](#shell-hollowing-a-body-out)) |
+| a part that is the same on both sides | its half on one side of a plane, then `mirror` in that plane ([Mirror](#mirror-a-half-made-whole)) |
+| a left-hand part from a right-hand one | `copy_part`, then `mirror` the copy with `replace: true` |
 | a part that was made elsewhere | `import` with the text of its STEP file |
 | the parts of another project | `import` with that project (`get_document` gives one) |
 | a part from a library that follows it | `import` with the link of a shared file, then `update_import` when its file is newer |
@@ -500,6 +502,36 @@ await corecad.run('shell', { faces: [{ part: 'Drawer', side: 'top' }, { part: 'D
 - Not made: a wall that grows outward (the kernel rounds every outer edge
   then; draw the outside instead), walls of different thicknesses.
 
+## Mirror: a half made whole
+
+A part that is the same on both sides is drawn as its half, then mirrored:
+
+```js
+await corecad.run('mirror', { part: 'Bracket', plane: 'YZ' });               // the half from x = 0 to 30 becomes the whole from -30 to 30
+await corecad.run('mirror', { part: 'Block', plane: 'right' });              // in a face of its own body
+await corecad.run('mirror', { part: 'Bracket (left)', plane: 'YZ', replace: true });   // only the image: a left hand
+```
+
+- **The plane** is one of the part's own origin planes (`"XY"`, `"XZ"`,
+  `"YZ"`), or a flat face of its body given as `add_sketch` takes a face.
+  It is in the part's own frame: where the part stands does not change it.
+- **The image is joined** to the bodies it is the image of: where they meet
+  they are one solid, with no face left at the seam. An image that does not
+  touch them is a second lump of the same body, and the mirror says so.
+  `replace: true` leaves only the image: the part becomes its own mirror
+  image.
+- It is a step of the part's history: what comes before it is mirrored, so
+  changing the half changes both sides. Each face of the image is named
+  after the face it is the image of (a hole drilled later in the far end
+  stays in the far end when the half grows).
+- Placements stay rigid: no way of standing a part makes it a mirror
+  image, so a left hand is a copy with a mirror in its history.
+- `edit_feature` changes its `plane` and `replace`; `get_state` gives its
+  `plane` (a name, or `{ face_of_body }`) and `replace`. In the page it is a
+  row in the history, with no dialog and no numbers.
+- Refused, with the reason: a part with no body yet, a face of another
+  part, a face that is not flat.
+
 ## Threads: revolve with a rise
 
 `revolve` with a `rise` moves the outline along the axis as it turns:
@@ -895,6 +927,7 @@ Arguments in brackets are optional.
 | `fillet` | edges, radius | Rounds edges. |
 | `chamfer` | edges, distance | Bevels edges. |
 | `shell` | faces, thickness | Hollows a body out: the faces opened, a wall of the thickness inside the rest. |
+| `mirror` | [part], plane, [replace] | Mirrors a part's bodies in a plane and joins the image to them (a half made whole), or leaves only the image. |
 | `edit_feature` | id, and what to change | Changes a feature's parameters, name, description or suppression. |
 | `delete_feature` | id, [with_dependents] | Deletes a feature (and, if asked, what is built on it). |
 | `add_part` | - | An empty part at the origin, for sketches. |

@@ -18,8 +18,9 @@ What it does:
   each a number or a formula of the others; sketch dimensions and the sizes
   of features are worked out from them and follow when they change.
 - **Solids**: extrude and revolve (new body, join, cut, intersect), fillet
-  and chamfer, shell (a body hollowed out, faces opened), in an editable
-  history with undo and redo. A revolve with a
+  and chamfer, shell (a body hollowed out, faces opened), mirror (a half
+  made whole, or a left hand from a right), in an editable history with
+  undo and redo. A revolve with a
   rise climbs its axis as it turns: a thread, a spring or a screw is one
   feature.
 - **Parts**: each with its own history and its own place; groups; copies and
@@ -57,9 +58,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 64 commands behind `window.corecad.run`, 72 where the page has a store
+- **For an agent**: 65 commands behind `window.corecad.run`, 73 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 73 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 74 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -75,7 +76,7 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 210 tests in 26 pages (2026-11-29); the kernel pages run
+- `python tools/run_tests.py`: 217 tests in 28 pages (2026-11-29); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -183,9 +184,10 @@ Not verified:
 
 ## Next
 
-Operations that the others cannot make up: **shell** (done 2026-11-29, the
-log, "Shell"), then **mirror**, **sweep**, **loft**, in that order (the
-owner, 2026-11-29: named numbers first, which are done, then these). The kernel build has the classes for all four
+Operations that the others cannot make up: **shell** and **mirror** (done
+2026-11-29, the log, "Shell" and "Mirror"), then **sweep**, **loft**, in
+that order (the owner, 2026-11-29: named numbers first, which are done, then
+these). The kernel build has the classes for all four
 (`docs/kernel-classes.txt`: `BRepOffsetAPI_MakeThickSolid`,
 `BRepBuilderAPI_Transform`, `BRepOffsetAPI_MakePipe`,
 `BRepOffsetAPI_ThruSections`), but none of them has been run here: try each
@@ -1459,6 +1461,39 @@ order: shell, mirror, sweep, loft.
 
 Not done: a wall that grows outward, walls of different thicknesses, a
 closed hollow with no opening.
+
+## Mirror (2026-11-29)
+
+The second of the operations the others cannot make up.
+
+- **Tried first** (`test/spike-mirror.test.html`, KERNEL_NOTES "Mirror"):
+  `BRepBuilderAPI_Transform` with a mirror `gp_Trsf` gives a valid image,
+  exactly as big, every face turned outward; each face maps to one image
+  face. A half joined to its image is one solid, the seam gone.
+- **`mirror`** takes a part and a plane: one of its own origin planes, or a
+  flat face of its body. The image is joined to the bodies (a half made
+  whole); `replace: true` leaves only the image (a left hand, from a copy of
+  a right one). `{plane, replace?}` in the project, the plane as a sketch's.
+  It is a step of the history: what comes before it is mirrored with it.
+  It is a feature, not a placement: placements stay rigid.
+- **The image is named**: `fid/image/<label>` for each label of the face it
+  is the image of, so a hole drilled in the far end stays there when the
+  half grows; a copy of the part renames the ids in those labels.
+- An image that does not touch its body is a second lump, with a warning;
+  a part with no body, a face of another part or a round face are refused.
+- In the page: a row in the history; no dialog and no numbers (a feature
+  without numbers now says that when it is double-clicked, instead of
+  pointing at numbers on the model).
+- 65 commands (73 with shared folders).
+- Tests: `test/kernel-mirror.test.html` (3: a half joined into the whole,
+  seam gone, image named; replace, in a face of the body, an image apart
+  said; the half changed and both sides with it, a hole in the image's end
+  held, a copy of the part). `test/spike-mirror.test.html` (4: what the
+  kernel does). `tools/e2e_api.py`: a bracket made whole, changed, replaced
+  and joined again; a block mirrored in its own face; what is refused.
+
+Not done: mirroring single features or bodies (a mirror takes the part's
+bodies as they stand), mirroring in a sketch.
 
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 

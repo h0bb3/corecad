@@ -143,6 +143,13 @@ export function validateFeature(f) {
       );
       check(Number.isInteger(f.kseq) && f.kseq >= 0, 'Invalid edge key counter.');
       break;
+    case 'mirror':
+      check(
+        f.plane?.kind === 'base' ? ['XY', 'XZ', 'YZ'].includes(f.plane.base) : f.plane?.kind === 'face' && validFaceRef(f.plane.ref),
+        'Choose an origin plane or a flat face to mirror in.'
+      );
+      check(f.replace === undefined || f.replace === true, 'replace is true, or left out.');
+      break;
     case 'shell':
       check(Array.isArray(f.faces) && f.faces.length > 0 && f.faces.every(validAnyFaceRef), 'Choose at least one face to open.');
       check(size(f.thickness), 'The wall thickness must be positive.');

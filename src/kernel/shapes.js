@@ -735,3 +735,32 @@ export function thickSolid(fid, body, open, thickness) {
     own.end();
   }
 }
+/**
+ * The mirror image of a body in the plane { n, d } (the points x with n . x = d), with its faces turned the
+ * right way out (KERNEL_NOTES, "Mirror"). The image of each face is labelled `fid/image/<label>` for each
+ * label of that face, so that a later feature can tell the image's end from the original's.
+ */
+export function mirrorImage(fid, body, plane) {
+  const { OC, r } = kernel(),
+    own = scope();
+  try {
+    const t = own(new OC.gp_Trsf()),
+      at = plane.n.map((v) => v * plane.d);
+    t.SetMirror(own(new OC.gp_Ax2(own(new OC.gp_Pnt(...at)), own(new OC.gp_Dir(...plane.n)))));
+    const mk = own(new OC.BRepBuilderAPI_Transform(body.shape.wrapped, t, true, false)),
+      shape = r.cast(mk.ModifiedShape(body.shape.wrapped));
+    const { faces, find } = indexShape(shape),
+      sets = faces.map(() => new Set());
+    body.faces.forEach((face, i) => {
+      for (const raw of listToArray(mk.Modified(face.wrapped))) {
+        const k = find(raw);
+        if (k >= 0) body.labels[i].forEach((l) => sets[k].add(`${fid}/image/${l}`));
+        raw.delete();
+      }
+    });
+    for (const s of sets) if (!s.size) s.add(`${fid}/x`);
+    return { shape, faces, labels: sets.map((s) => sortLabels([...s])) };
+  } finally {
+    own.end();
+  }
+}

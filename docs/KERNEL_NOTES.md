@@ -289,6 +289,32 @@ Tried in `test/spike-shell.test.html` (2026-11-29):
   which leaves a closed hollow with no way in. Not made: it cannot be
   printed or seen into.
 
+## Mirror
+
+```js
+const t = new OC.gp_Trsf();
+t.SetMirror(new OC.gp_Ax2(new OC.gp_Pnt(...point), new OC.gp_Dir(...normal)));   // the Ax2 overload is SetMirror itself
+const mk = new OC.BRepBuilderAPI_Transform(solid.wrapped, t, true, false);       // as replicad's own transform
+const image = r.cast(mk.ModifiedShape(solid.wrapped));
+```
+
+Tried in `test/spike-mirror.test.html` (2026-11-29):
+
+- The image is valid and exactly as big, where the mirror puts it, in an
+  origin plane or a slanted one. A solid that came out of a boolean is a
+  `Compound` of one solid, and so is its image.
+- **Every face of the image faces outward**, found by a small cube put a
+  little along `normalAt()` from its middle (this build has no
+  `BRepClass3d_SolidClassifier`). A face taken from `mk.Modified(face)`
+  says the wrong way round when asked for its normal on its own: take the
+  faces from the image (`image.faces`), as `topoOf` does.
+- **Its history**: each face is modified into exactly one face, its image,
+  and the image's faces come in the same order.
+- A half joined to its image in its own cut face (`fuse` with simplify) is
+  one valid solid, exact, with no face left where the halves met.
+- CoreCAD labels each face of the image `fid/image/<label>` for each label
+  of the face it is the image of (`mirrorImage` in `src/kernel/shapes.js`).
+
 ## Reading STEP
 
 ```js

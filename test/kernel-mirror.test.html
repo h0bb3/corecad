@@ -1,0 +1,75 @@
+<!doctype html><meta charset="utf-8"><title>Kernel: mirror</title><script type="module">
+import {test,eq,ok,near,run} from './harness.js';
+import {createKernel} from '../src/kernel/client.js';
+import {createDocument,makeFeature,addFeature,updateFeature} from '../src/doc/model.js';
+import {makePart,addPart,copyPart} from '../src/doc/parts.js';
+import {validateDocument} from '../src/doc/schema.js';
+import {faceRefFrom} from '../src/doc/refs.js';
+import {canonicalFrame,toLocal} from '../src/core/plane.js';
+import {findRegions,profileRefFrom} from '../src/sketch/profiles.js';
+import {sk,rect,circle} from './fixtures/sketches.js';
+const k=createKernel(),PI=Math.PI;
+const good=r=>{eq(r.status,'done');ok(!r.features.some(f=>f.status==='error'),()=>JSON.stringify(r.features));return r;};
+const part=(d,data={})=>{const m=makePart(d,data);return [addPart(m.doc,m.part),m.part.id];};
+const feat=(d,type,p,data={})=>{const m=makeFeature(d,type,{part:p,...data});return [addFeature(m.doc,m.feature),m.feature.id];};
+const status=(r,id)=>r.features.find(f=>f.id===id);
+const faceWith=(b,label)=>b.mesh.faces.findIndex(f=>f.labels.includes(label));
+const sketched=(d,p,draw,plane={kind:'base',base:'XY'})=>{const s=sk();draw(s);let sid;[d,sid]=feat(d,'sketch',p,{...s,plane});return [d,sid];};
+const areas=(d,sid)=>findRegions(d.features.find(f=>f.id===sid)).map(profileRefFrom);
+const HALF=6000-PI*16*10; // a block 30 x 20 x 10 with a hole of radius 4 through it
+/** A half: a block from x = 0 to 30 with a hole through it at (20, 10); and a mirror of the part in `plane`. */
+function half(plane={kind:'base',base:'YZ'},more={}){
+ let d=createDocument('Half'),p,b,s,c,m;[d,p]=part(d);[d,b]=feat(d,'box',p,{size:[30,20,10],origin:'corner'});
+ [d,s]=sketched(d,p,(x)=>circle(x,20,10,4));
+ [d,c]=feat(d,'extrude',p,{sketch:s,profiles:areas(d,s),operation:'cut',extent:{type:'symmetric',distance:'all'}});
+ [d,m]=feat(d,'mirror',p,{plane,...more});
+ return {d,p,b,m};
+}
+
+test('a half mirrored in YZ and joined: the whole, one solid, the seam gone, the image named',async()=>{
+ await k.ready;
+ const {d,b,m}=half();eq(validateDocument(d),[]);
+ const r=good(await k.rebuild(d,{purpose:'commit'})),body=r.bodies[0];
+ eq(r.bodies.length,1);eq(body.id,b);eq(body.lumps,1,'one solid');
+ near(body.volume,2*HALF,1e-6);near(body.bbox,[[-30,0,0],[30,20,10]],1e-6);
+ ok(!body.mesh.faces.some(f=>f.plane&&Math.abs(Math.abs(f.plane.n[0])-1)<1e-9&&Math.abs(f.center[0])<1e-6),'no face is left where the halves met');
+ const end=body.mesh.faces[faceWith(body,`${m}/image/${b}/right`)];
+ ok(end,'the far end is the image of the right side');near(end.plane.n,[-1,0,0],1e-9,'and it faces outward');near(end.center[0],-30,1e-9);
+ ok(body.mesh.faces.find(f=>f.labels.includes(`${b}/top`)).labels.includes(`${m}/image/${b}/top`),'the top, one face, is both');
+});
+
+test('replace: only the image; in a face of the body; apart from the plane: two lumps, said',async()=>{
+ let {d,b}=half({kind:'base',base:'YZ'},{replace:true});
+ let r=good(await k.rebuild(d));near(r.bodies[0].volume,HALF,1e-6);near(r.bodies[0].bbox,[[-30,0,0],[0,20,10]],1e-6);eq(r.bodies[0].id,b,'the body keeps its id');
+ // in the block's own right side: the whole from 0 to 60
+ let e=createDocument('Face'),p,bx,m;[e,p]=part(e);[e,bx]=feat(e,'box',p,{size:[30,20,10],origin:'corner'});
+ const built=good(await k.rebuild(e)).bodies[0];
+ [e,m]=feat(e,'mirror',p,{plane:{kind:'face',ref:faceRefFrom(built,faceWith(built,`${bx}/right`))}});
+ r=good(await k.rebuild(e));near(r.bodies[0].volume,12000,1e-6);near(r.bodies[0].bbox,[[0,0,0],[60,20,10]],1e-6);eq(r.bodies[0].lumps,1);
+ // a block away from the plane: its image is another lump of the same body, and the mirror says so
+ let g=createDocument('Apart'),q,s,x,n;[g,q]=part(g);
+ [g,s]=sketched(g,q,(t)=>rect(t,10,0,40,20));
+ [g,x]=feat(g,'extrude',q,{sketch:s,profiles:areas(g,s),extent:{type:'oneSide',distance:10}});
+ [g,n]=feat(g,'mirror',q,{plane:{kind:'base',base:'YZ'}});
+ r=await k.rebuild(g);eq(status(r,n).status,'warning');ok(/does not touch/.test(status(r,n).message));
+ eq(r.bodies.length,1);eq(r.bodies[0].lumps,2);near(r.bodies[0].volume,12000,1e-6);near(r.bodies[0].bbox,[[-40,0,0],[40,20,10]],1e-6);
+});
+
+test('what comes before is mirrored with it; a hole in the image end holds; a copy of the part is whole too',async()=>{
+ let {d,p,b,m}=half(),s2,c2;
+ near(good(await k.rebuild(updateFeature(d,b,{size:[40,20,10]}))).bodies[0].volume,2*(8000-PI*160),1e-6,'the block made longer: both halves');
+ const body=good(await k.rebuild(d)).bodies[0],
+  end=body.mesh.faces[faceWith(body,`${m}/image/${b}/right`)],
+  [u,v]=toLocal(canonicalFrame(end.plane.n,end.plane.d),end.center); // the middle of the far end, in the face's own coordinates
+ [d,s2]=sketched(d,p,(x)=>circle(x,u,v,3),{kind:'face',ref:faceRefFrom(body,faceWith(body,`${m}/image/${b}/right`))});
+ [d,c2]=feat(d,'extrude',p,{sketch:s2,profiles:areas(d,s2),operation:'cut',extent:{type:'oneSide',distance:5},flip:true});
+ eq(validateDocument(d),[]);
+ let r=good(await k.rebuild(d));near(r.bodies[0].volume,2*HALF-PI*9*5,1e-5,'a blind hole in the far end');
+ r=good(await k.rebuild(updateFeature(d,b,{size:[40,20,10]})));near(r.bodies[0].volume,2*(8000-PI*160)-PI*9*5,1e-5,'still in the far end when the block grows');
+ near(r.bodies[0].bbox,[[-40,0,0],[40,20,10]],1e-6);
+ const copy=copyPart(d,p);
+ const both=good(await k.rebuild(copy.doc));eq(both.bodies.length,2);near(both.bodies[1].volume,2*HALF-PI*9*5,1e-5,'the copy\'s hole finds the copy\'s image');
+});
+
+run();
+</script>

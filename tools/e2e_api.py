@@ -19,7 +19,7 @@ from browser import Browser, ROOT  # noqa: E402
 
 COMMANDS = ('get_state get_selection measure get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
-            'extrude revolve import fillet chamfer shell edit_feature '
+            'extrude revolve import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
             'undo redo reload_app cancel_edit export screenshot set_view set_section set_xray '
             'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view align_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing').split()
@@ -786,6 +786,48 @@ def run(p, url='index.html?test=1'):
     assert 'has no dialog' in p.js('document.getElementById("toast").textContent') and not p.js('!!corecad.draft')
     p.screenshot(ROOT / '.scratch' / 'e2e_api_shell.png')
     step('shell: a tray and a drawer, exact; a post on the floor inside; the wall from a named number, and typed over on the model; what is refused')
+
+    # ---- mirror: a half made whole, a left hand made from a right one, in a plane or in a face of the body
+    call('new_document', name='Mirrors')
+    bracket = part('Bracket')
+    s = sketch([{'type': 'rectangle', 'corner': [0, 0], 'width': 30, 'height': 20}], part=bracket)
+    call('extrude', sketch=s['id'], distance=10)
+    hole = sketch([{'type': 'circle', 'center': [20, 10], 'diameter': 8}], plane='top', part=bracket)
+    call('extrude', sketch=hole['id'], through_all=True, operation='cut')
+    half_volume = 6000 - math.pi * 16 * 10
+    r = call('mirror', part=bracket, plane='YZ')
+    assert r['status'] == 'ok' and r['type'] == 'mirror', r
+    mid = r['id']
+    near(vol(r, bracket), 2 * half_volume, 1e-2, 'the whole, from its half')
+    assert row(call('get_state'), 'Bracket')['box'] == [[-30, 0, 0], [30, 20, 10]]
+    assert feature(mid)['plane'] == 'YZ' and 'replace' not in feature(mid)
+    out = call('edit_feature', id=mid, replace=True)
+    near(vol(out, bracket), half_volume, 1e-2, 'replace: only the image')
+    assert row(call('get_state'), 'Bracket')['box'] == [[-30, 0, 0], [0, 20, 10]]
+    call('edit_feature', id=mid, replace=False)
+    # what comes before is mirrored with it: the half made longer
+    call('set_dimension', sketch=s['id'], dimension=next(d['id'] for d in s['sketch']['dimensions'] if d['value'] == 30), value=40)
+    near(volume(), 2 * (8000 - math.pi * 16 * 10), 1e-2, 'both halves longer')
+    # in a face of the body: a block made twice as long
+    block_id = block('Block', [30, 20, 10], position=[0, 60, 0])
+    m2 = call('mirror', part=block_id, plane='right')
+    near(vol(m2, block_id), 12000, 1e-2)
+    assert row(call('get_state'), 'Block')['box'] == [[-15, 50, 0], [45, 70, 10]], row(call('get_state'), 'Block')['box']
+    # what is refused, and why
+    empty = part('Empty')
+    round_one = rod('Rod', 10, 10, position=[0, -60, 0])
+    before = call('get_document')
+    fails('mirror', 'has no body to mirror', part=empty, plane='YZ')
+    fails('mirror', 'a mirror is in a plane of its own part', part=bracket, plane={'part': block_id, 'side': 'top'})
+    fails('mirror', 'that face is not flat', part=round_one, plane={'face': next(f['face'] for f in call('list_faces', part=round_one)[0]['faces'] if f['kind'] == 'cylinder')})
+    fails('mirror', 'needs "plane"', part=bracket)
+    fails('edit_feature', 'it has no thickness', id=mid, thickness=2)
+    assert call('get_document') == before
+    # in the page: a row in the history; no dialog and no numbers
+    p.js('document.querySelector(' + json.dumps(f'[data-feature="{mid}"]') + ').dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))')
+    assert 'no dialog and no numbers' in p.js('document.getElementById("toast").textContent') and not p.js('!!corecad.draft')
+    p.screenshot(ROOT / '.scratch' / 'e2e_api_mirror.png')
+    step('mirror: a half made whole and changed with it, only the image, in a face of the body; what is refused')
 
     # ---- revolve with a rise: a thread is one feature, a tooth that climbs its axis as it turns
     call('new_document', name='Thread')
