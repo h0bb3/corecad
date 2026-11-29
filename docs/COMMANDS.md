@@ -64,6 +64,7 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | a button, a piston, a drawer | the same with `type: "slider"` |
 | a part that turns and slides | a group with a slider joint, and the part in it with a revolute one |
 | opening the door, pressing the button | `edit_joint` with `value` |
+| gears that mesh, a rack and its pinion, a screw in its nut | a joint for each, then `follow_joint` with the `ratio` between them ([Joints that move together](#joints-that-move-together)) |
 | what a thing is and why | `description` with `edit_document`, `edit_part` or `edit_feature` ([Descriptions](#descriptions-what-it-is-and-why)) |
 | taking a group away | `move_part` with `parent` for each part in it, then `delete_part` |
 | moving by an offset | `get_state` for where it is, `move_part` with the new `position` |
@@ -204,8 +205,7 @@ await corecad.run('edit_joint', { part: 'Button', value: -3 });
   to, as far as the new version lets it.
 - Constraints that pull parts together (a face onto a face, an axis onto an
   axis) are not made: parts are placed with `move_part`, from what
-  `get_state`, `list_faces` and `measure` say. Nor are joints that move
-  together (gears, a crank and its rod): each joint moves alone.
+  `get_state`, `list_faces` and `measure` say.
 
 The person has the same in the page: a selected part with a joint shows its
 axis as a chain line and a handle, a ring about the axis or an arrow along it,
@@ -213,6 +213,57 @@ that is dragged to move it (in whole degrees and tenths of a millimetre; Ctrl
 lets go of the steps), and the part's actions have a slider and its number.
 Each move is one undo step. The list shows how far each has moved (⟳ 90°,
 ⇕ -3 mm).
+
+### Joints that move together
+
+`follow_joint` makes a part's joint move with another part's joint, `ratio`
+times as far, as meshed gears, a rack and its pinion, or a screw in its nut
+do. Whichever of them is moved, by `edit_joint` or by hand, the others move
+with it: a gear train turns from any of its gears.
+
+```js
+// a gear of 40 teeth, a pinion of 20 meshed with it, a rack under the pinion (pitch diameter 20 mm)
+await corecad.run('follow_joint', { part: 'Pinion', follows: 'Gear', ratio: -2 });             // twice as far, the other way
+await corecad.run('follow_joint', { part: 'Rack', follows: 'Pinion', ratio: 20 * Math.PI / 360 }); // mm per degree
+await corecad.run('edit_joint', { part: 'Gear', value: 30 });
+// { part: {...}, moved_with: [{ part: 'o12', value: -60 }, { part: 'o13', value: -10.472 }], ... }
+await corecad.run('edit_joint', { part: 'Rack', value: 15.708 });   // the pinion to 90°, the gear to -45°
+```
+
+- **The ratio** is how far the follower moves for each degree or millimetre
+  of the one it follows, in its own unit: degrees per degree for two that
+  turn (meshed gears: minus the other's teeth over its own; a belt or a
+  chain: plus), millimetres per degree for one that slides with one that
+  turns (a rack: the pinion's pitch diameter × π / 360; a screw turning in a
+  fixed nut: its lead / 360, the screw a part that turns in a group that
+  slides), degrees per millimetre the other way round, millimetres per
+  millimetre for two that slide. Negative: the other way.
+- **Nothing moves when they are linked**: where each stands is how they stand
+  together (the `offset` in `get_state`). To mesh them otherwise, make the
+  follower follow nothing (`follows: null`), move it, and link it again.
+- **Limits**: every joint keeps its own, and they hold for all that move
+  together. A value that would take one of them past its limits is refused,
+  naming it: `Rack moves with Gear and slides from -30 mm to 30 mm, so Gear
+  turns from -85.9437° to 85.9437°: -100° is outside that.` By hand, the drag
+  and the slider stop there.
+- **One leader**: a joint follows one other (following another takes its
+  place); many can follow one, and one that follows can be followed (a gear
+  train). Two joints never follow each other, round or through others.
+- `get_state` gives a follower's `follows` (`part`, `ratio`, `offset`), a
+  joint's `followed_by`, and says in `moves` what moves with it and how far
+  they can go together. `edit_joint` answers `moved_with`: the others and
+  where they stand now.
+- When the joint it follows goes (`delete_joint`, `delete_part`), a follower
+  moves on its own from where it stands. A copy of a group copies what
+  follows what inside it; a copy of one follower follows what it followed (a
+  second gear on the same shaft). In a linked import, what follows what is
+  the file's; an update that drops a part a joint outside it follows is
+  refused, as for a cut that uses it.
+- In the page, the selected part's joint shows the axes of those that move
+  with it too, fainter; its actions say what it moves with; the list shows
+  `⟳ -60° with Gear`. Linking is done by an agent: there is no dialog for it.
+- Not made: a loop that closes, a crank and its rod or four bars, where how
+  far one joint moves is not a fixed ratio of another.
 
 ## Descriptions: what it is and why
 
@@ -694,6 +745,7 @@ Arguments in brackets are optional.
 | `move_part` | [part], [position], [rotation], [parent] | Places a part: where it stands, how it is turned, what it stands under. |
 | `add_joint` | [part], type, axis, [flip], [min], [max] | A joint: the part turns about (revolute) or slides along (slider) an axis taken from the model, where it stands under its parent. |
 | `edit_joint` | [part], [value], [min], [max] | Moves a part on its joint, or changes its limits. |
+| `follow_joint` | [part], follows, [ratio] | Makes a part's joint move with another's, `ratio` times as far; `follows: null`: on its own again. |
 | `delete_joint` | [part] | Takes a joint off; the part stays where it stands. |
 | `copy_part` | [part], [linked] | A copy of its own, or a linked copy that follows the original, where the original stands. |
 | `set_color` | color, [part], [faces] | A colour for a part, or for single faces. |

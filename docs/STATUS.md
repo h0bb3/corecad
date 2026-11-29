@@ -24,7 +24,9 @@ What it does:
 - **Mechanisms**: a part can have a joint, turning about an axis (a door, a
   lid, a wheel) or sliding along one (a button, a piston, a drawer) where it
   stands under its parent, the axis taken from a hole, a pin, an edge or a
-  face, with limits; moved by command or dragged in the view.
+  face, with limits; moved by command or dragged in the view. Joints that
+  move together at a ratio (gears, a rack and its pinion, a screw), from any
+  of them.
 - **Descriptions**: the project, every part and group and every feature says
   what it is, what it is for and why it is made so, as comments do in code;
   agents are told to read them first and to write them.
@@ -51,9 +53,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 60 commands behind `window.corecad.run` (68 where the page has a store)
-  ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 61 tools with the relay's own.
+- **For an agent**: 61 commands behind `window.corecad.run`, 69 where the page has a store
+  (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
+  ([bridge/README.md](../bridge/README.md)): 70 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -1263,6 +1265,46 @@ Not done: constraints that pull parts together (a face onto a face), joints
 that move together (gears, a crank and its rod), a ball joint, a button that
 springs back when let go, an animation of a joint through its range, moving
 a joint in the headset.
+
+## Linked joints (2026-11-29)
+
+The owner asked to go on with joints that move together.
+
+- **`follow_joint`** makes a part's joint follow another's: `follows:
+  {part, ratio, offset}` on the joint keeps its value at offset + ratio × the
+  other's (`src/doc/joints.js`, "joints that move together"). The offset is
+  taken when they are linked, so nothing moves then. Fusion calls this a
+  motion link; one ratio covers meshed gears, a belt, a rack and its pinion
+  and a screw in its nut.
+- **Moved from any of them**: `driveJoint` moves the whole set, those it
+  follows and those that follow it, all the way, so a gear train turns from
+  any gear, by command and by hand. Every joint keeps its own limits, and
+  `jointRange` gives how far one may go with all of theirs taken in, and
+  whose limit it is; `moveProblem` says it in words. A follower follows one
+  joint, never round in a ring; `validateFollows` refuses a project whose
+  values do not agree with what they follow.
+- **What goes**: a follower whose joint or part is gone moves on its own
+  (`dropLooseFollows` in `removePart`, `removeJoint`, `ungroup`). A copy of a
+  group copies what follows what inside it (ids are renamed with it); a copy
+  of one follower follows what it followed. `unlink_part` hands the link's
+  followers to the copy it becomes. In a linked import the links are the
+  file's; an update settles the followers (`settleFollowers`), and is refused
+  when it drops a part that a joint outside the import follows.
+- **In the page**: the drag and the slider take the range of the set; the
+  axes of the others are drawn fainter; the actions say what it moves with;
+  the list says `with Gear`.
+- 61 commands (69 with shared folders, which the public page has since
+  2026-11-29: the store and relay 0.3.0 are deployed, `SHARE_LIVE` is true).
+- Tests: `test/joints.test.html` (11: a gear train from either end and a
+  rack; limits of the set, whose they are; rings refused, wrong values
+  refused, followers freed; copies, unlinking and an import update),
+  `tools/e2e_joints.py` (a gear, a pinion and a rack by command, from the
+  gear and from the rack, refused past the rack's end with the reason; the
+  pinion's ring dragged 40° by hand with the others following, one undo
+  step; saved and read).
+
+Not done: loops that close (a crank and its rod, four bars), where one joint
+is not a fixed ratio of another.
 
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 

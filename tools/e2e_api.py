@@ -20,7 +20,7 @@ from browser import Browser, ROOT  # noqa: E402
 COMMANDS = ('get_state get_selection measure get_document load_document new_document edit_document get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve import fillet chamfer edit_feature '
-            'add_part add_group combine move_part add_joint edit_joint delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
+            'add_part add_group combine move_part add_joint edit_joint follow_joint delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
             'undo redo reload_app cancel_edit export screenshot set_view set_section set_xray '
             'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view align_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing').split()
 # Shared folders (src/api/shared.js): the page has them where it has a store, the one at vibedit.app or ?store=.
@@ -1555,6 +1555,7 @@ def run(p, url='index.html?test=1'):
     assert [t for t in SHARED if 'name' in takes[t]] == ['add_shared_folder', 'save_shared', 'edit_shared'], 'a shared folder or file is named where it is made, and renamed'
     assert [t for t in names if 'description' in takes[t]] == ['edit_document', 'edit_feature', 'edit_part', 'add_revision'], "a description is given where the name is (a revision has one too: what changed)"
     assert takes['add_joint'] == ['part', 'type', 'axis', 'flip', 'min', 'max'] and takes['edit_joint'] == ['part', 'value', 'min', 'max'], 'a joint is moved in one place'
+    assert takes['follow_joint'] == ['part', 'follows', 'ratio'] and [t for t in names if 'ratio' in takes[t]] == ['follow_joint'], 'joints are linked in one place'
     assert takes['add_drawing'] == ['part'] and takes['add_view'] == ['drawing', 'look', 'at', 'sheet'], 'a drawing is made of a part; a view takes where it looks from and where it stands'
     assert [t for t in names if 'position' in takes[t]] == ['move_part'] and [t for t in names if 'shapes' in takes[t]] == ['add_to_sketch']
     for gone in GONE:

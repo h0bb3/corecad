@@ -3,8 +3,8 @@ import {test,eq,ok,near,run} from './harness.js';
 import {createDocument,makeFeature,addFeature,updateFeature} from '../src/doc/model.js';
 import {validateDocument,serialize,parse} from '../src/doc/schema.js';
 import {validateFeature} from '../src/doc/features.js';
-import {makePart,addPart,updatePart,partById,copyPart,unlinkPart,setParent,setWorld,worldOf,contentOf,localOf} from '../src/doc/parts.js';
-import {addJoint,removeJoint,driveJoint,jointProblem,validateJoint,axisInSpace,clampValue,rangeText,valueText,unposed,keepValues} from '../src/doc/joints.js';
+import {makePart,addPart,updatePart,partById,copyPart,unlinkPart,setParent,setWorld,worldOf,contentOf,localOf,removePart,groupParts} from '../src/doc/parts.js';
+import {addJoint,removeJoint,driveJoint,jointProblem,validateJoint,axisInSpace,clampValue,rangeText,valueText,unposed,keepValues,followJoint,jointSet,jointRange,moveProblem,followProblem} from '../src/doc/joints.js';
 import {addImport,updateImport,libraryRefusal} from '../src/doc/library.js';
 import {geometryKey} from '../src/core/hash.js';
 import * as Mat from '../src/core/mat.js';
@@ -130,6 +130,114 @@ test('a linked import: what is in it moves on its joints, and an update leaves i
  const up=updateImport(opened,imp.id,lib2,2,'Cabinets');
  eq(partById(up.doc,inside.id).joint.value,60,'still open, as far as the new version lets it');
  eq(keepValues(new Map([['o9',{type:'slider',value:3}]]),[{id:'o9',joint:{type:'revolute',value:0}}])[0].joint.value,0,'a joint of another kind starts at 0');
+});
+
+/** Three gears side by side, each turning on its own z axis: A, B (twice A's teeth) and C. */
+function gears(){
+ let d=createDocument('Gearbox');
+ const ids={};
+ for(const [name,x] of [['Gear A',0],['Gear B',30],['Gear C',60]]){
+  const m=makePart(d,{name,pos:[x,0,0]});d=addPart(m.doc,m.part);
+  d=addJoint(d,m.part.id,{type:'revolute',at:[0,0,0],axis:[0,0,1]});
+  ids[name.slice(-1)]=m.part.id;
+ }
+ return {d,...ids};
+}
+const values=(d,...ids)=>ids.map(id=>+partById(d,id).joint.value.toFixed(9));
+
+test('joints that follow: a gear train turns from any of its gears, each as far as its ratio says',()=>{
+ let {d,A,B,C}=gears();
+ d=driveJoint(d,A,30);
+ const linked=followJoint(d,B,A,-2);
+ eq(partById(linked,B).joint.follows,{part:A,ratio:-2,offset:60},'where each stands now is how they stand together');
+ eq(values(linked,A,B),[30,0],'neither moves when they are linked');
+ d=followJoint(linked,C,B,-0.5);
+ eq(jointSet(d,C).order,[A,B,C],'the first is the one that follows none');
+ d=driveJoint(d,A,40);
+ eq(values(d,A,B,C),[40,-20,10]);
+ d=driveJoint(d,C,0);
+ eq(values(d,A,B,C),[30,0,0],'moving the last moves those it follows');
+ eq(validateDocument(d),[]);
+ // a rack that slides along x with a pinion of 20 mm pitch diameter
+ const r=makePart(d,{name:'Rack',pos:[0,-20,0]});d=addPart(r.doc,r.part);
+ d=followJoint(addJoint(d,r.part.id,{type:'slider',at:[0,0,0],axis:[1,0,0]}),r.part.id,A,(20*Math.PI)/360);
+ d=driveJoint(d,A,30+360);
+ near(partById(d,r.part.id).joint.value,20*Math.PI,1e-9,'one turn of the pinion: the rack slides its pitch circumference');
+ eq(followJoint(d,B,null).parts.find(p=>p.id===B).joint.follows,undefined,'null: it moves on its own again');
+ eq(validateDocument(d),[]);
+});
+
+test('limits hold for every joint that moves together, and say whose they are',()=>{
+ let {d,A,B}=gears();
+ d=updatePart(d,A,(p)=>({...p,joint:{...p.joint,min:0,max:90}}));
+ d=followJoint(d,B,A,-2);
+ eq(jointRange(d,B),{type:'revolute',min:-180,max:0,by:{min:A,max:A}},'B turns as far as A lets it');
+ d=updatePart(d,B,(p)=>({...p,joint:{...p.joint,min:-100}}));
+ eq(jointRange(d,A),{type:'revolute',min:0,max:50,by:{min:A,max:B}},'and A as far as B lets it');
+ eq(moveProblem(d,A,60),'Gear B moves with Gear A and turns from -100° on, so Gear A turns from 0° to 50°: 60° is outside that.');
+ eq(moveProblem(d,B,-120),'Gear B turns from -100° on: -120° is outside that.');
+ eq(moveProblem(d,B,10),'Gear A moves with Gear B and turns from 0° to 90°, so Gear B turns from -100° to 0°: 10° is outside that.');
+ eq([moveProblem(d,A,50),moveProblem(d,B,-100)],[null,null]);
+ eq(clampValue(jointRange(d,A),70),50,'a drag stops where the first of them stops');
+});
+
+test('a joint follows one other, never in a ring; a project with them wrong is refused',()=>{
+ let {d,A,B,C}=gears();
+ d=followJoint(followJoint(d,B,A,-2),C,B,-0.5);
+ eq(followProblem(d,A,C),'Gear C follows Gear A already (through Gear B): two joints cannot each follow the other. To turn it round, make Gear C follow nothing first.');
+ eq(followProblem(d,A,A),'Gear A cannot follow itself.');
+ const plain=makePart(d,{name:'Plate'});
+ eq(followProblem(addPart(plain.doc,plain.part),A,plain.part.id),'Plate has no joint: add_joint gives it one first.');
+ eq(followProblem(d,C,A),null,'following another takes the place of what it followed');
+ eq(partById(followJoint(d,C,A,1),C).joint.follows.part,A);
+ eq(validateDocument(updatePart(d,B,(p)=>({...p,joint:{...p.joint,value:-50}}))),["Gear B: its joint follows Gear A's, so it stands at 0 (0 + -2 × 0), not at -50.","Gear C: its joint follows Gear B's, so it stands at 25 (0 + -0.5 × -50), not at 0."],'each is said against what it follows');
+ const ring=updatePart(d,A,(p)=>({...p,joint:{...p.joint,follows:{part:C,ratio:1,offset:0}}}));
+ eq(validateDocument(ring),['Gear A: joints that follow each other round in a ring.','Gear B: joints that follow each other round in a ring.','Gear C: joints that follow each other round in a ring.']);
+ eq(validateJoint({joint:{type:'revolute',at:[0,0,0],axis:[0,0,1],value:0,follows:{part:A,ratio:0,offset:0}}},'Gear D'),['Gear D: a joint that follows another says whose ("part"), how far it moves for each degree or mm of that one ("ratio", not 0), and from where ("offset").']);
+ // what it follows goes: it moves on its own from where it stands
+ const gone=removePart(driveJoint(d,A,30),A);
+ eq([partById(gone,B).joint.follows,partById(gone,B).joint.value,partById(gone,C).joint.follows.part],[undefined,-60,B]);
+ eq(partById(removeJoint(d,B),C).joint.follows,undefined,'its joint taken off: the same');
+ eq(validateDocument(gone),[]);
+ eq(parse(serialize(d)).parts.find(p=>p.id===C).joint.follows,{part:B,ratio:-0.5,offset:0},'saved and read');
+});
+
+test('copies: a gearbox copied follows itself, one gear copied follows what it followed; imports settle',()=>{
+ let {d,A,B}=gears();
+ d=followJoint(d,B,A,-2);
+ const g=groupParts(d,[A,B],{name:'Box'});d=g.doc;
+ const c=copyPart(d,g.id);
+ const [A2,B2]=c.doc.parts.filter(p=>p.parent===c.id).map(p=>p.id);
+ eq(partById(c.doc,B2).joint.follows.part,A2,'the copy of B follows the copy of A');
+ eq(values(driveJoint(c.doc,A2,10),A,B,A2,B2),[0,0,10,-20],'and the original does not move with it');
+ const one=copyPart(d,B);
+ eq(partById(one.doc,one.id).joint.follows.part,A,'a second gear on the same shaft as B');
+ // a linked copy that is followed, unlinked: what followed it follows the copy it becomes
+ const l=copyPart(d,A,{linked:true});
+ let u=followJoint(l.doc,B,l.id,-2);
+ u=unlinkPart(u,l.id);
+ eq(partById(u.doc,B).joint.follows.part,u.id);
+ eq(validateDocument(u.doc),[]);
+ // a library gearbox whose next version changes the ratio: the pinion stands where the gear now puts it
+ const LINK='AAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBB';
+ let lib=gears().d;
+ const [la,lb]=lib.parts.map(p=>p.id);
+ lib=followJoint(lib,lb,la,-3);
+ const imp=addImport(createDocument('Machine'),lib,{link:LINK,name:'Gearbox',version:1});
+ const ia=imp.doc.parts.find(p=>p.name==='Gear A').id,ib=imp.doc.parts.find(p=>p.name==='Gear B').id;
+ const turned=driveJoint(imp.doc,ia,10);
+ eq(libraryRefusal(imp.doc,turned),null,'turning the gears of a library gearbox is not changing it');
+ const up=updateImport(turned,imp.id,followJoint(lib,lb,la,-2),2,'Gearbox');
+ eq(values(up.doc,ia,ib),[10,-20]);
+ eq(validateDocument(up.doc),[]);
+ // a part outside it that follows a gear the next version no longer has: the update is refused
+ const m=makePart(turned,{name:'Dial'});
+ let out=addJoint(addPart(m.doc,m.part),m.part.id,{type:'revolute',at:[0,0,0],axis:[0,0,1]});
+ out=followJoint(out,m.part.id,ib,1);
+ const lib3={...lib,parts:lib.parts.filter(p=>p.id!==lb)};
+ let err='';
+ try{updateImport(out,imp.id,lib3,3,'Gearbox');}catch(e){err=e.message;}
+ ok(/the joint of Dial/.test(err),err);
 });
 
 run();

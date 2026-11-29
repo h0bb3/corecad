@@ -9,7 +9,7 @@
 //
 // Pure functions of the document.
 import { partById, descendantsOf, renameRefs, copyPart, setParent } from './parts.js';
-import { unposed, keepValues } from './joints.js';
+import { unposed, keepValues, settleFollowers } from './joints.js';
 
 /** @typedef {{ link: string, name: string, version: number, parts: Record<string, string>, features: Record<string, string> }} Source
  *  link: a view link to the file (src/share/client.js). parts, features: the file's id -> the id here. */
@@ -127,6 +127,7 @@ function usersOf(doc, partIds) {
   for (const f of doc.features)
     if (f.type === 'combine' && !partIds.has(f.part) && (f.tools ?? []).some((t) => partIds.has(t))) out.push(`${f.name} of ${partById(doc, f.part)?.name ?? f.part}`);
   for (const d of doc.drawings ?? []) if (partIds.has(d.part)) out.push(`the drawing ${d.name}`);
+  for (const p of doc.parts) if (p.joint?.follows && partIds.has(p.joint.follows.part) && !partIds.has(p.id)) out.push(`the joint of ${p.name}`);
   return out;
 }
 
@@ -158,7 +159,8 @@ export function updateImport(doc, id, other, version, name) {
   const posed = new Map(doc.parts.filter((x) => old.has(x.id) && x.joint).map((x) => [x.id, x.joint]));
   parts.splice(at, 1, { ...g, source: { ...g.source, name, version, ...p.map } }, ...keepValues(posed, p.parts));
   return {
-    doc: { ...without, seq: p.seq, pseq: p.pseq, parts, features: [...without.features, ...p.features], bodies: { ...without.bodies, ...p.bodies } },
+    // joints that follow others stand where those now put them
+    doc: settleFollowers({ ...without, seq: p.seq, pseq: p.pseq, parts, features: [...without.features, ...p.features], bodies: { ...without.bodies, ...p.bodies } }),
     kept: other.parts.filter((x) => old.has(g.source.parts[x.id])).length,
     added: other.parts.filter((x) => !old.has(g.source.parts[x.id])).length,
     removed: lost.size,

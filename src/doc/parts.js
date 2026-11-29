@@ -112,7 +112,22 @@ export function removePart(doc, id) {
   for (const f of doc.features) if (gone.has(f.part)) delete bodies[f.id];
   // a drawing shows one part: it goes with it
   const drawings = doc.drawings?.filter((d) => !gone.has(d.part));
-  return { ...doc, parts: doc.parts.filter((p) => !gone.has(p.id)), features, bodies, ...(drawings ? { drawings } : {}) };
+  return dropLooseFollows({ ...doc, parts: doc.parts.filter((p) => !gone.has(p.id)), features, bodies, ...(drawings ? { drawings } : {}) });
+}
+
+/** Joints that follow one that is not there any more (its part, or its joint) move on their own from where they stand. */
+export function dropLooseFollows(doc) {
+  const has = (id) => !!partById(doc, id)?.joint,
+    loose = (p) => p.joint?.follows && !has(p.joint.follows.part);
+  if (!doc.parts.some(loose)) return doc;
+  return {
+    ...doc,
+    parts: doc.parts.map((p) => {
+      if (!loose(p)) return p;
+      const { follows: _, ...joint } = p.joint;
+      return { ...p, joint };
+    }),
+  };
 }
 
 /** What would be left hanging if a part were removed: linked copies of it (or of anything under
@@ -156,7 +171,7 @@ export function ungroup(doc, id) {
     );
   let next = doc;
   for (const child of childrenOf(doc, id)) next = setParent(next, child.id, g.parent ?? null);
-  return { ...next, parts: next.parts.filter((p) => p.id !== id) };
+  return dropLooseFollows({ ...next, parts: next.parts.filter((p) => p.id !== id) });
 }
 
 /** The group new parts go into when `id` is what is selected: a selected group itself, the group a
@@ -475,8 +490,10 @@ export function unlinkPart(doc, id) {
       ...(link.description ? { description: link.description } : {}),
     };
   });
-  // What stood under the link now stands under the copy; other links to the link's source are untouched.
-  next = { ...next, parts: next.parts.filter((p) => p.id !== id).map((p) => (p.parent === id ? { ...p, parent: copied.id } : p)) };
+  // What stood under the link now stands under the copy, and what followed its joint follows the copy's;
+  // other links to the link's source are untouched.
+  const onCopy = (p) => (p.joint?.follows?.part === id ? { ...p, joint: { ...p.joint, follows: { ...p.joint.follows, part: copied.id } } } : p);
+  next = { ...next, parts: next.parts.filter((p) => p.id !== id).map((p) => onCopy(p.parent === id ? { ...p, parent: copied.id } : p)) };
   next = { ...next, features: next.features.map((f) => (f.type === 'combine' && f.tools?.includes(id) ? { ...f, tools: f.tools.map((t) => (t === id ? copied.id : t)) } : f)) };
   return { doc: next, id: copied.id };
 }

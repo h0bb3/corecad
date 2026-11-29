@@ -66,7 +66,7 @@ import { sheetToSVG } from './drawing/svg.js';
 import { sheetToPDF } from './drawing/pdf.js';
 import { createSharePage, createShareDialog } from './share/page.js';
 import { importOf, copyBeside } from './doc/library.js';
-import { driveJoint, clampValue, axisInSpace, valueText, rangeText, jointProblem } from './doc/joints.js';
+import { driveJoint, clampValue, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followersOf } from './doc/joints.js';
 
 const $ = (s) => document.querySelector(s),
   id = (s) => document.getElementById(s),
@@ -800,11 +800,12 @@ function grabJoint(p, e) {
   view.dirty();
   return true;
 }
-/** Shows the part at `value` on its joint (kept inside its limits), without keeping it yet. */
+/** Shows the part at `value` on its joint (kept inside its limits, and those of the joints that move with
+ *  it), with what moves with it, without keeping it yet. */
 function jointTo(value) {
-  const g = jointDrag,
-    j = partById(g.base, g.id).joint;
-  g.value = +clampValue(j, value).toFixed(4);
+  const g = jointDrag;
+  g.range ??= jointRange(g.base, g.id);
+  g.value = clampValue(g.range, +clampValue(g.range, value).toFixed(4));
   g.doc = driveJoint(g.base, g.id, g.value); // what is on screen until it is let go
   refreshScene();
   view.dirty();
@@ -876,29 +877,57 @@ function drawJoint(ctx) {
   ctx.moveTo(a[0], a[1]);
   ctx.lineTo(b[0], b[1]);
   ctx.stroke();
+  // the axes of the joints that move with it, fainter
+  const d = viewDoc(),
+    others = jointSet(d, h.part.id).order.filter((x) => x !== h.part.id);
+  ctx.globalAlpha = 0.45;
+  for (const x of others) {
+    const o = partById(d, x),
+      { through, along } = axisInSpace(d, o),
+      mid = shownMiddle(x, d) ?? through,
+      at = VM.add(through, VM.mul(along, VM.dot(VM.sub(mid, through), along))),
+      oa = VM.project(view.view, view.vp, VM.add(at, VM.mul(along, -reach * 0.6))),
+      ob = VM.project(view.view, view.vp, VM.add(at, VM.mul(along, reach * 0.6)));
+    ctx.beginPath();
+    ctx.moveTo(oa[0], oa[1]);
+    ctx.lineTo(ob[0], ob[1]);
+    ctx.stroke();
+  }
   ctx.restore();
   const j = h.part.joint,
-    value = jointDrag?.value ?? j.value;
+    value = jointDrag?.value ?? j.value,
+    range = others.length ? jointDrag?.range ?? jointRange(d, h.part.id) : j,
+    label = valueText(j, value) + (rangeText(range) ? `  (${rangeText(range)})` : '');
   if (h.kind === 'ring') {
     drawRings(ctx, [h.ring], hot ? 0 : -1, jointDrag?.kind === 'ring' ? { axis: 0, from: jointDrag.grab, to: jointDrag.grab + ((value - jointDrag.value0) * Math.PI) / 180 } : null);
-    if (hot) pill(ctx, valueText(j, value) + (rangeText(j) ? `  (${rangeText(j)})` : ''), h.ring.points[18][0], h.ring.points[18][1] - 16, JOINT_PILL);
+    if (hot) pill(ctx, label, h.ring.points[18][0], h.ring.points[18][1] - 16, JOINT_PILL);
   } else {
     drawArrows(ctx, [h.arrow], hot ? 0 : -1);
-    if (hot) pill(ctx, valueText(j, value) + (rangeText(j) ? `  (${rangeText(j)})` : ''), h.arrow.b[0], h.arrow.b[1] - 22, JOINT_PILL);
+    if (hot) pill(ctx, label, h.arrow.b[0], h.arrow.b[1] - 22, JOINT_PILL);
   }
 }
 /** The slider and the number in a jointed part's actions. */
 function jointControls(p) {
-  const j = p.joint,
+  const d = store.state.doc,
+    j = p.joint,
     turn = j.type === 'revolute',
-    lo = j.min ?? (turn ? Math.min(-180, j.value) : null),
-    hi = j.max ?? (turn ? Math.max(180, j.value) : null),
-    what = turn ? `Turns about its axis${rangeText(j) ? ', ' + rangeText(j) : ''}` : `Slides along its axis${rangeText(j) ? ', ' + rangeText(j) : ''}`;
+    leader = j.follows ? partById(d, j.follows.part) : null,
+    followers = followersOf(d, p.id),
+    range = leader || followers.length ? jointRange(d, p.id) : j,
+    lo = range.min ?? (turn ? Math.min(-180, j.value) : null),
+    hi = range.max ?? (turn ? Math.max(180, j.value) : null),
+    what = turn ? `Turns about its axis${rangeText(range) ? ', ' + rangeText(range) : ''}` : `Slides along its axis${rangeText(range) ? ', ' + rangeText(range) : ''}`,
+    together = [
+      leader ? `Moves with ${esc(leader.name)}, ${fmt(j.follows.ratio, 4)} × as far` : '',
+      followers.length ? `${followers.map((x) => esc(x.name)).join(', ')} ${followers.length > 1 ? 'move' : 'moves'} with it` : '',
+    ].filter(Boolean);
   return `<div class="joint-row" title="${esc(what)}. Drag the ${turn ? 'ring' : 'arrow'} in the view, or this.">${
     turn ? '⟳ Turned' : '⇕ Slid'
   }${
     lo !== null && hi !== null ? `<input type="range" id="joint-range" min="${lo}" max="${hi}" step="${turn ? 1 : 0.1}" value="${j.value}" title="${esc(what)}">` : '<span class="joint-free"></span>'
-  }<input id="joint-value" class="joint-value" value="${esc(fmt(j.value, 4))}" title="Where it stands on its joint, in ${turn ? 'degrees' : 'mm'}: Enter keeps it"><span>${turn ? '°' : 'mm'}</span></div>`;
+  }<input id="joint-value" class="joint-value" value="${esc(fmt(j.value, 4))}" title="Where it stands on its joint, in ${turn ? 'degrees' : 'mm'}: Enter keeps it"><span>${turn ? '°' : 'mm'}</span></div>${
+    together.length ? `<p class="joint-together">${together.join('. ')}.</p>` : ''
+  }`;
 }
 /** The slider in the part's actions is moved: the part is shown there, and kept when it is let go. */
 function jointInput(e) {
@@ -910,7 +939,7 @@ function jointInput(e) {
     if (e.type === 'change') dropJoint();
   } else if (e.target.id === 'joint-value' && e.type === 'change') {
     const v = parseNumber(e.target.value);
-    const why = v === null ? 'Enter a number.' : jointProblem({ ...p.joint, value: v }, p.name);
+    const why = v === null ? 'Enter a number.' : moveProblem(store.state.doc, p.id, v);
     if (why) {
       toast(why);
       e.target.value = fmt(p.joint.value, 4);
@@ -1478,7 +1507,7 @@ function renderBrowser() {
         source = p.link ? partById(doc, p.link) : null,
         inside = p.group ? childrenOf(doc, p.id).length : 0;
       const newer = p.source ? share?.newestOf(p.source.link) : undefined;
-      const moved = p.joint ? `${p.joint.type === 'revolute' ? '⟳' : '⇕'} ${valueText(p.joint)}` : '';
+      const moved = p.joint ? `${p.joint.type === 'revolute' ? '⟳' : '⇕'} ${valueText(p.joint)}${p.joint.follows ? ' with ' + (partById(doc, p.joint.follows.part)?.name ?? '?') : ''}` : '';
       const said = p.source
         ? `v${p.source.version} of ${p.source.name}${newer > p.source.version ? ` · v${newer} is out` : ''}`
         : p.group

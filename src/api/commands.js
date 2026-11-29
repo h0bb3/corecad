@@ -28,7 +28,7 @@ import { partById, featuresOf, worldOf, makePart, addPart, updatePart, removePar
 import { PALETTE, colorFrom } from './colors.js';
 import * as Mat from '../core/mat.js';
 import { sizeOf, between, total, axisOf } from './measure3d.js';
-import { JOINT_TYPES, UNIT, addJoint, removeJoint, driveJoint, jointProblem, axisInSpace, valueText, rangeText } from '../doc/joints.js';
+import { JOINT_TYPES, UNIT, addJoint, removeJoint, driveJoint, jointProblem, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followJoint, followProblem, followersOf } from '../doc/joints.js';
 import { descriptionProblem, MAX_DESCRIPTION } from '../doc/features.js';
 import { faceRefFrom, edgeRefFrom, topoOfBody } from '../doc/refs.js';
 import { canonicalFrame, toLocal } from '../core/plane.js';
@@ -247,7 +247,7 @@ export const TOOLS = [
   ),
   tool(
     'edit_joint',
-    'Moves a part on its joint ("value": it turns or slides, and what stands under it with it), or changes how far it may go. Nothing is rebuilt unless a combine depends on where it stands. A value outside the limits is refused, with them.',
+    'Moves a part on its joint ("value": it turns or slides, and what stands under it with it), or changes how far it may go. Joints that move with it (follow_joint) move too, each as far as its ratio says. Nothing is rebuilt unless a combine depends on where it stands. A value outside the limits is refused, with them: its own, and those of the joints that move with it.',
     {
       part: PART_ARG,
       value: numb('Where it stands on its joint: degrees for revolute, mm for slider, from where it stood when the joint was made (0); positive is the way get_state says ("along").'),
@@ -255,7 +255,19 @@ export const TOOLS = [
       max: LIMIT_ARG('max'),
     }
   ),
-  tool('delete_joint', 'Takes a part\'s joint off. The part stays where it stands now: its position and rotation become those.', { part: PART_ARG }),
+  tool(
+    'follow_joint',
+    'Makes a part\'s joint move with another part\'s joint, as meshed gears, a rack and its pinion, or a screw in its nut do: when either is moved (edit_joint, or by hand), the other moves too, "ratio" times as far as the one it follows. Neither moves now: where each stands is how they stand together. Every joint keeps its limits, and they hold for all that move together. A joint follows one other (following another takes its place); many can follow one, and one that follows can be followed in turn (a gear train). follows: null, and it moves on its own again. Answers the part, with its joint.',
+    {
+      part: PART_ARG,
+      follows: { type: ['string', 'null'], description: 'The part whose joint it moves with: id or name. null: it moves on its own again.' },
+      ratio: numb(
+        'How far it moves for each degree or mm the other moves, in its own unit: degrees per degree for two that turn (meshed gears: minus the other\'s teeth over its own; a belt or a chain: plus), mm per degree for one that slides with one that turns (a rack with its pinion: the pitch diameter × π / 360; a screw turning in a fixed nut: its lead / 360), degrees per mm the other way round, mm per mm for two that slide. Negative: the other way. Not 0.'
+      ),
+    },
+    ['follows']
+  ),
+  tool('delete_joint', 'Takes a part\'s joint off. The part stays where it stands now: its position and rotation become those. Joints that followed it move on their own from then on.', { part: PART_ARG }),
   tool(
     'copy_part',
     'Copies a part with everything under it. A copy of its own has its own history, free to change. linked: true makes a linked copy instead: it shows the original in another place and changes with it (make as many as needed; unlink_part makes one independent). The copy stands where the original stands, under what it stands under, and becomes the current part: move_part places it.',
@@ -854,10 +866,19 @@ export function createCommands(app) {
       };
     });
   }
-  /** A part's joint as get_state shows it: where its axis is in space and how far it has moved. */
+  /** A part's joint as get_state shows it: where its axis is in space, how far it has moved, and what moves with it. */
   function jointRow(d, p) {
     const j = p.joint,
-      { through, along } = axisInSpace(d, p);
+      { through, along } = axisInSpace(d, p),
+      leader = j.follows ? partById(d, j.follows.part) : null,
+      followers = followersOf(d, p.id),
+      together = jointSet(d, p.id).order.length > 1,
+      range = together ? jointRange(d, p.id) : null;
+    const said = [
+      leader ? `it moves with ${leader.name} (${leader.id}), ${round(j.follows.ratio, 6)} times as far` : '',
+      followers.length ? `${followers.map((x) => `${x.name} (${x.id})`).join(', ')} ${followers.length > 1 ? 'move' : 'moves'} with it` : '',
+      together ? (rangeText(range) ? `with what moves with it, it can go ${rangeText(range)}` : 'nothing that moves with it has limits') : '',
+    ].filter(Boolean);
     return {
       type: j.type,
       value: round(j.value),
@@ -866,7 +887,9 @@ export function createCommands(app) {
       ...(j.max !== undefined ? { max: round(j.max) } : {}),
       through: round(through),
       along: round(along),
-      moves: `${j.type === 'revolute' ? 'turns about' : 'slides along'} the line through "through" along "along"${rangeText(j) ? ', ' + rangeText(j) : ''}; at ${valueText(j)} now. position and rotation are where it stands at 0.`,
+      ...(j.follows ? { follows: { part: j.follows.part, ratio: round(j.follows.ratio, 6), offset: round(j.follows.offset) } } : {}),
+      ...(followers.length ? { followed_by: followers.map((x) => x.id) } : {}),
+      moves: `${j.type === 'revolute' ? 'turns about' : 'slides along'} the line through "through" along "along"${rangeText(j) ? ', ' + rangeText(j) : ''}; at ${valueText(j)} now${said.length ? '; ' + said.join('; ') : ''}. position and rotation are where it stands at 0.`,
     };
   }
   const partOutcome = (pid, more = {}) => ({ part: partRows().find((x) => x.id === pid) ?? null, ...more, problems: problems(), bodies: bodyRows() });
@@ -1919,20 +1942,45 @@ export function createCommands(app) {
       const p = partOf(a.part);
       if (!p.joint) throw Error(`${p.name} has no joint: add_joint gives it one.`);
       if (a.value === undefined && a.min === undefined && a.max === undefined) throw Error('Give a value (where it stands on its joint), min or max.');
-      const j = { ...p.joint };
-      for (const k of ['min', 'max']) {
-        const v = limitFrom(a[k], k);
-        if (v === null) delete j[k];
-        else if (v !== undefined) j[k] = v;
+      if (a.value !== undefined && !Number.isFinite(a.value)) throw Error('"value" is a number: degrees for revolute, mm for slider.');
+      let next = doc();
+      if (a.min !== undefined || a.max !== undefined) {
+        const j = { ...p.joint };
+        for (const k of ['min', 'max']) {
+          const v = limitFrom(a[k], k);
+          if (v === null) delete j[k];
+          else if (v !== undefined) j[k] = v;
+        }
+        const why = jointProblem({ ...j, value: a.value ?? j.value }, p.name);
+        if (why) throw Error(why + (a.value === undefined ? ' Give a value inside the new limits with them.' : ''));
+        next = updatePart(next, p.id, { joint: j });
       }
+      let more;
       if (a.value !== undefined) {
-        if (!Number.isFinite(a.value)) throw Error('"value" is a number: degrees for revolute, mm for slider.');
-        j.value = a.value;
+        const why = moveProblem(next, p.id, a.value);
+        if (why) throw Error(why);
+        next = driveJoint(next, p.id, a.value);
+        const others = jointSet(next, p.id).order.filter((x) => x !== p.id);
+        if (others.length) more = { moved_with: others.map((x) => ({ part: x, value: round(partById(next, x).joint.value) })) };
       }
-      const why = jointProblem(j, p.name);
-      if (why) throw Error(why + (a.value === undefined ? ' Give a value inside the new limits with them.' : ''));
-      const next = a.min === undefined && a.max === undefined ? driveJoint(doc(), p.id, j.value) : updatePart(doc(), p.id, { joint: j });
-      return partChange(next, a.value !== undefined ? `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(j)}` : `Limits of ${p.name}`, p.id);
+      return partChange(next, a.value !== undefined ? `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, a.value)}` : `Limits of ${p.name}`, p.id, more);
+    },
+    async follow_joint(a) {
+      free();
+      await settled();
+      const p = partOf(a.part);
+      if (!p.joint) throw Error(`${p.name} has no joint: add_joint gives it one first.`);
+      if (a.follows === undefined) throw Error('"follows" is the part whose joint it moves with, or null for none.');
+      if (a.follows === null) {
+        if (!p.joint.follows) throw Error(`${p.name} follows no other joint: it moves on its own already.`);
+        return partChange(followJoint(doc(), p.id, null), `${p.name} moves on its own`, p.id);
+      }
+      const l = partOf(a.follows),
+        why = followProblem(doc(), p.id, l.id);
+      if (why) throw Error(why);
+      if (!Number.isFinite(a.ratio) || a.ratio === 0)
+        throw Error(`"ratio" is how far ${p.name} moves for each ${l.joint.type === 'revolute' ? 'degree' : 'mm'} ${l.name} moves, in ${p.joint.type === 'revolute' ? 'degrees' : 'mm'}: a number other than 0 (negative: the other way).`);
+      return partChange(followJoint(doc(), p.id, l.id, a.ratio), `${p.name} follows ${l.name}`, p.id);
     },
     async delete_joint(a) {
       free();

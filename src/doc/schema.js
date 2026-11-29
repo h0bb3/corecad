@@ -1,6 +1,6 @@
 import { DocError } from '../core/errors.js';
 import { validateFeature, descriptionProblem } from './features.js';
-import { validateJoint } from './joints.js';
+import { validateJoint, validateFollows } from './joints.js';
 import { PART_ID, COLOR } from './parts.js';
 import { validateDrawings } from '../drawing/model.js';
 import { validateSource } from './library.js';
@@ -100,6 +100,7 @@ export function validateDocument(doc) {
     if (p.link === p.id) errors.push(`${name}: a linked copy cannot link to itself.`);
     if (p.link && parts.get(p.link)?.link) errors.push(`${name}: a linked copy links to a part with a history, not to another copy.`);
   }
+  errors.push(...validateFollows([...parts.values()]));
   const ids = new Set();
   for (const f of doc.features) {
     if (!f || !/^f[1-9][0-9]*$/.test(f.id) || Number(f.id.slice(1)) > doc.seq || ids.has(f.id)) {

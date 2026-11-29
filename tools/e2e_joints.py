@@ -3,7 +3,8 @@
 Run with: python tools/e2e_joints.py [address]. A cabinet whose door turns on the line of its edge,
 a button that is pressed into it, a pin that slides out of the hole it cuts (a combine that follows
 it), and what each is and why, as get_state gives it. Then the same door by hand: its slider in the
-part's actions, its ring dragged in the view, and the Describe dialog. Pictures go to .scratch/.
+part's actions, its ring dragged in the view, and the Describe dialog. Last, joints that move
+together: a gear, a pinion in it and a rack under it, by command and by hand. Pictures go to .scratch/.
 """
 import json
 import math
@@ -203,13 +204,75 @@ def run(p, url='index.html?test=1'):
     p.screenshot(shots / 'joints_described.png')
     step(f'by hand: the slider in the actions, the ring dragged in the view (to {after}°), each one undo step; the Describe dialog')
 
+    # ---- joints that move together: a gear of 40 teeth, a pinion of 20 in it, and a rack under the pinion
+    def disc(name, diameter, at):
+        pid = part(name)
+        s = call('add_sketch', plane='XY', part=pid)
+        call('add_to_sketch', sketch=s['id'], shapes=[{'type': 'circle', 'center': [0, 0], 'diameter': diameter}])
+        call('extrude', sketch=s['id'], distance=5)
+        call('move_part', part=pid, position=at)
+        return pid
+    gear = disc('Gear', 40, [300, 0, 0])
+    pinion = disc('Pinion', 20, [330, 0, 0])
+    rack = block('Rack', [80, 5, 5], position=[330, -12.5, 0])
+    call('add_joint', part=gear, type='revolute', axis='z')
+    call('add_joint', part=pinion, type='revolute', axis='z')
+    call('add_joint', part=rack, type='slider', axis='x', min=-30, max=30)
+    mm_per_degree = 20 * math.pi / 360                                # the pinion's pitch circumference over a turn
+    linked = call('follow_joint', part=pinion, follows=gear, ratio=-2)['part']['joint']
+    assert linked['follows'] == {'part': gear, 'ratio': -2, 'offset': 0} and linked['value'] == 0, linked
+    call('follow_joint', part=rack, follows=pinion, ratio=mm_per_degree)
+    out = call('edit_joint', part=gear, value=30)
+    assert [x['part'] for x in out['moved_with']] == [pinion, rack], out['moved_with']
+    near([x['value'] for x in out['moved_with']], [-60, -60 * mm_per_degree], 1e-3, 'the pinion turns twice as far the other way; the rack slides with it')
+    near(row(rack)['box'][0][0], 330 - 40 - 60 * mm_per_degree, 1e-3, 'the rack itself')
+    out = call('edit_joint', part=rack, value=90 * mm_per_degree)        # moved from the rack: the pinion and the gear go with it
+    near([x['value'] for x in out['moved_with']], [-45, 90], 1e-3, 'the gear and the pinion, moved by the rack')
+    st = {x['id']: x for x in call('get_state')['parts']}
+    assert st[gear]['joint']['followed_by'] == [pinion] and st[rack]['joint']['follows']['part'] == pinion, st[gear]['joint']
+    assert 'moves with Gear' in st[pinion]['joint']['moves'] and 'Rack (%s) moves with it' % rack in st[pinion]['joint']['moves'], st[pinion]['joint']['moves']
+    limit = 30 / mm_per_degree / 2                                     # the rack's end, as far as the gear goes
+    err = fails('edit_joint', 'Rack moves with Gear and slides from -30 mm to 30 mm', part=gear, value=-100)
+    assert f'from -{limit:.4f}° to {limit:.4f}°' in err, err
+    fails('follow_joint', 'two joints cannot each follow the other', part=gear, follows=rack, ratio=1)
+    fails('follow_joint', 'has no joint', part=gear, follows=frame, ratio=1)
+    fails('follow_joint', '"ratio" is how far Gear moves for each mm', part=gear, follows=button, ratio=0)
+    call('delete_joint', part=gear)
+    assert 'follows' not in row(pinion)['joint'], 'what followed it moves on its own'
+    call('undo')
+    assert row(pinion)['joint']['follows']['part'] == gear
+    call('follow_joint', part=rack, follows=None)
+    assert 'follows' not in row(rack)['joint']
+    call('undo')
+    step('gears, a pinion and a rack move together from any of them, each as far as its ratio says, inside every one\'s limits')
+
+    # by hand: the pinion's ring, 40° round; the gear and the rack go with it, in one undo step
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % pinion)
+    p.wait('!!document.querySelector("#browser-actions .joint-together")')
+    together = p.js('document.querySelector("#browser-actions .joint-together").textContent')
+    assert together == 'Moves with Gear, -2 × as far. Rack moves with it.', together
+    near(float(p.js('document.getElementById("joint-range").max')), 30 / mm_per_degree, 1e-3, 'the slider stops where the rack does')
+    call('set_view', view='top')
+    h = p.js('corecad.jointHandle')
+    assert h and h['part'] == pinion and h['value'] == 90, h
+    p.move(h['x'], h['y'])
+    p.drag(h['x'], h['y'], *h['ahead'], steps=20)
+    p.wait('!corecad.busy')
+    near([row(x)['joint']['value'] for x in (gear, pinion, rack)], [-65, 130, 130 * mm_per_degree], 1e-3, 'the pinion turned 40° by hand, the others with it')
+    assert call('undo')['undone'] == 'Turn Pinion to 130°'
+    near([row(x)['joint']['value'] for x in (gear, pinion, rack)], [-45, 90, 90 * mm_per_degree], 1e-3, 'undone together')
+    call('redo')
+    p.screenshot(shots / 'joints_gears.png')
+    step('by hand: the pinion\'s ring dragged 40°; the gear and the rack move with it, one undo step; the slider stops at the rack\'s end')
+
     # ---- saved and opened again, joints and descriptions are there
     doc = call('get_document')
     call('new_document')
     call('load_document', document=doc)
     st = call('get_state')
     assert st['description'].startswith('A small cabinet') and next(x for x in st['parts'] if x['id'] == door)['joint']['value'] == after
-    step('a project keeps its joints, where they stand, and its descriptions')
+    assert next(x for x in st['parts'] if x['id'] == rack)['joint']['follows']['part'] == pinion
+    step('a project keeps its joints, where they stand and what they follow, and its descriptions')
 
     errors = p.errors()
     assert not errors, errors

@@ -1660,6 +1660,12 @@ main {
 .joint-row .joint-free {
   flex: 1;
 }
+.joint-together {
+  margin: -2px 0 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+}
 .joint-row .joint-value {
   flex: none;
   width: 52px;

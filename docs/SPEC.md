@@ -75,7 +75,12 @@ frame, `value` in degrees about the axis (right-handed) or millimetres along
 it. The part stands at `parent · placement · motion(value)`
 (`doc/parts.js`, `localOf`); `pos` and `rot` are where it stands at 0, and the
 axis is fixed in both frames. `min` and `max` bound the value
-(`doc/joints.js`).
+(`doc/joints.js`). A joint may follow another: `follows: {part, ratio, offset}`
+keeps its value at `offset + ratio · value` of that part's joint. Moving any
+of the joints that follow each other moves them all (`driveJoint`), within
+all their limits (`jointRange`); a joint follows one other, never round in a
+ring, and a project whose values do not agree with what they follow is
+refused (`validateFollows`).
 
 `meta.description`, a part's `description` and a feature's `description` are
 plain text (at most 4000 characters): what it is, what it is for and why. A
