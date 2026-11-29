@@ -19,7 +19,7 @@ from browser import Browser, ROOT  # noqa: E402
 
 COMMANDS = ('get_state get_selection measure get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
-            'extrude revolve import fillet chamfer shell mirror edit_feature '
+            'extrude revolve sweep import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
             'undo redo reload_app cancel_edit export screenshot set_view set_section set_xray '
             'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view align_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing').split()
@@ -786,6 +786,56 @@ def run(p, url='index.html?test=1'):
     assert 'has no dialog' in p.js('document.getElementById("toast").textContent') and not p.js('!!corecad.draft')
     p.screenshot(ROOT / '.scratch' / 'e2e_api_shell.png')
     step('shell: a tray and a drawer, exact; a post on the floor inside; the wall from a named number, and typed over on the model; what is refused')
+
+    # ---- sweep: a profile carried along a path drawn in another sketch
+    call('new_document', name='Pipes')
+    pipe = part('Pipe')
+    prof = call('add_sketch', plane='XZ', part=pipe)['id']
+    call('add_to_sketch', sketch=prof, shapes=[{'type': 'circle', 'center': [0, 0], 'diameter': 6}])
+    route = call('add_sketch', plane='XY', part=pipe)['id']
+    call('add_to_sketch', sketch=route, shapes=[{'type': 'line', 'from': [0, 0], 'to': [0, 30]},
+                                                {'type': 'arc', 'center': [20, 30], 'from': [20, 50], 'to': [0, 30]},
+                                                {'type': 'line', 'from': [20, 50], 'to': [60, 50]}])
+    corner = call('add_sketch', plane='XY', part=pipe)['id']                  # another path, for later
+    call('add_to_sketch', sketch=corner, shapes=[{'type': 'polyline', 'points': [[0, 0], [0, 30], [30, 30]]}])
+    r = call('sweep', sketch=prof, path=route)
+    assert r['status'] == 'ok' and r['type'] == 'sweep', r
+    wid = r['id']
+    near(vol(r, pipe), math.pi * 9 * (30 + 10 * math.pi + 40), 1e-2, 'a pipe with a bend of radius 20')
+    assert row(call('get_state'), 'Pipe')['box'] == [[-3, 0, -3], [60, 53, 3]], row(call('get_state'), 'Pipe')['box']
+    f = feature(wid)
+    assert f['sketch'] == prof and f['path'] == route and f['operation'] == 'new' and f['profiles'] == 1, f
+    # another path: a square corner, mitred
+    near(vol(call('edit_feature', id=wid, path=corner), pipe), math.pi * 9 * 60, 1e-2, 'round a right angle: mitred')
+    # a groove swept into a plate: a half round, cut along its top
+    plate = block('Plate', [60, 40, 10], position=[0, 100, 0])
+    groove = call('add_sketch', plane='XZ', part=plate)['id']
+    call('add_to_sketch', sketch=groove, shapes=[{'type': 'circle', 'center': [0, 10], 'diameter': 6}])
+    line_on_top = call('add_sketch', plane='top', part=plate)['id']
+    call('add_to_sketch', sketch=line_on_top, shapes=[{'type': 'line', 'from': [0, 0], 'to': [0, 30]}])
+    cut = call('sweep', sketch=groove, path=line_on_top, operation='cut')
+    near(vol(cut, plate), 24000 - math.pi * 9 / 2 * 20, 1e-2, 'a half-round groove from the middle to the edge')
+    # what is refused, and why
+    branched = call('add_sketch', plane='XY', part=pipe)['id']
+    call('add_to_sketch', sketch=branched, shapes=[{'type': 'line', 'from': [0, 0], 'to': [10, 0]}, {'type': 'line', 'from': [0, 0], 'to': [0, 10]}, {'type': 'line', 'from': [0, 0], 'to': [-10, 0]}])
+    before = call('get_document')
+    fails('sweep', 'branches at', sketch=prof, path=branched)
+    fails('sweep', 'a sketch of its own', sketch=prof, path=prof)
+    fails('sweep', 'the same part as its profile', sketch=prof, path=line_on_top)
+    fails('sweep', 'needs "path"', sketch=prof)
+    fails('edit_feature', 'branches at', id=wid, path=branched)
+    later = call('add_sketch', plane='XY', part=pipe)['id']
+    call('add_to_sketch', sketch=later, shapes=[{'type': 'line', 'from': [0, 0], 'to': [0, 10]}])
+    fails('edit_feature', 'comes after', id=wid, path=later)
+    call('undo')
+    call('undo')
+    assert content(call('get_document')) == content(before), 'refused, and the later sketch undone: as it was'
+    # in the page: a row in the history; no dialog and no numbers
+    p.js('document.querySelector(' + json.dumps(f'[data-feature="{wid}"]') + ').dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))')
+    assert 'no dialog and no numbers' in p.js('document.getElementById("toast").textContent') and not p.js('!!corecad.draft')
+    call('set_view', view='home')
+    p.screenshot(ROOT / '.scratch' / 'e2e_api_sweep.png')
+    step('sweep: a bent pipe, exact; another path, mitred; a groove cut along a plate; what is refused')
 
     # ---- mirror: a half made whole, a left hand made from a right one, in a plane or in a face of the body
     call('new_document', name='Mirrors')

@@ -143,6 +143,17 @@ export function validateFeature(f) {
       );
       check(Number.isInteger(f.kseq) && f.kseq >= 0, 'Invalid edge key counter.');
       break;
+    case 'sweep':
+      check(typeof f.sketch === 'string' && /^f\d+$/.test(f.sketch), 'Choose a sketch.');
+      check(typeof f.path === 'string' && /^f\d+$/.test(f.path), 'Choose the sketch of the path.');
+      check(f.path !== f.sketch, 'The path is in a sketch of its own, not in the sketch of the profile.');
+      check(
+        Array.isArray(f.profiles) && f.profiles.length > 0 && f.profiles.every((p) => p && Array.isArray(p.loop) && p.loop.length && p.loop.every((id) => typeof id === 'string') && vec(p.at, 2)),
+        'Select at least one closed profile.'
+      );
+      check(['new', 'join', 'cut', 'intersect'].includes(f.operation), 'Choose a valid operation.');
+      check(f.targets === null || (Array.isArray(f.targets) && f.targets.every((id) => typeof id === 'string')), 'Invalid target body list.');
+      break;
     case 'mirror':
       check(
         f.plane?.kind === 'base' ? ['XY', 'XZ', 'YZ'].includes(f.plane.base) : f.plane?.kind === 'face' && validFaceRef(f.plane.ref),

@@ -1,0 +1,72 @@
+<!doctype html><meta charset="utf-8"><title>Kernel: sweep</title><script type="module">
+import {test,eq,ok,near,run} from './harness.js';
+import {createKernel} from '../src/kernel/client.js';
+import {createDocument,makeFeature,addFeature,updateFeature} from '../src/doc/model.js';
+import {makePart,addPart,copyPart} from '../src/doc/parts.js';
+import {validateDocument} from '../src/doc/schema.js';
+import {findRegions,profileRefFrom} from '../src/sketch/profiles.js';
+import {chainOf} from '../src/sketch/path.js';
+import {sk,rect,line,arc,circle} from './fixtures/sketches.js';
+const k=createKernel(),PI=Math.PI;
+const good=r=>{eq(r.status,'done');ok(!r.features.some(f=>f.status==='error'),()=>JSON.stringify(r.features));return r;};
+const part=(d,data={})=>{const m=makePart(d,data);return [addPart(m.doc,m.part),m.part.id];};
+const feat=(d,type,p,data={})=>{const m=makeFeature(d,type,{part:p,...data});return [addFeature(m.doc,m.feature),m.feature.id];};
+const status=(r,id)=>r.features.find(f=>f.id===id);
+const labels=(b)=>[...new Set(b.mesh.faces.flatMap(f=>f.labels))].sort();
+/** A profile drawn on XZ and a path drawn on XY, in a part of their own, and a sweep of the profile along the path. */
+function sweepOf(profile,path,{pick=(rs)=>rs,operation='new'}={}){
+ let d=createDocument('Sweep'),p,s,q,w;[d,p]=part(d);
+ const a=sk(),b=sk();const drawn={profile:profile(a),path:path(b)};
+ [d,s]=feat(d,'sketch',p,{...a,plane:{kind:'base',base:'XZ'}});
+ [d,q]=feat(d,'sketch',p,{...b,plane:{kind:'base',base:'XY'}});
+ [d,w]=feat(d,'sweep',p,{sketch:s,path:q,profiles:pick(findRegions(d.features.find(f=>f.id===s))).map(profileRefFrom),operation});
+ return {d,p,s,q,w,drawn};
+}
+const bend=(s)=>[line(s,0,0,0,30).id,arc(s,20,30,20,50,0,30).id,line(s,20,50,60,50).id]; // a line, a quarter bend of radius 20, a line
+
+test('the path: one chain end to end, from its end nearest the profile; a circle; what is not a path is said',()=>{
+ const s=sk();const [l1,a1,l2]=bend(s);
+ const c=chainOf(s,[0,0]);
+ eq(c.closed,false);eq(c.pieces.map(p=>p.entity),[l1,a1,l2]);near(c.pieces[1].a,[0,30],1e-9,'the arc walked from the line\'s end');near(c.pieces[1].b,[20,50],1e-9);
+ eq(chainOf(s,[60,50]).pieces.map(p=>p.entity),[l2,a1,l1],'from the other end when the profile is there');
+ const o=sk();circle(o,0,0,30);eq(chainOf(o).pieces[0].kind,'circle');eq(chainOf(o).closed,true);
+ const y=sk();line(y,0,0,10,0);line(y,0,0,0,10);line(y,0,0,-10,0);ok(/branches at \(0, 0\): 3 curves/.test(chainOf(y).problem));
+ const two=sk();line(two,0,0,10,0);line(two,20,0,30,0);ok(/not one chain/.test(chainOf(two).problem));
+ const mixed=sk();circle(mixed,0,0,5);line(mixed,0,0,10,0);ok(/one circle alone/.test(chainOf(mixed).problem));
+ const box=sk();rect(box,0,0,10,10);eq(chainOf(box).closed,true,'a rectangle is a closed path');
+});
+
+test('a circle along a line, a bend and a line: a bent pipe, exact, every face named',async()=>{
+ await k.ready;
+ const {d,w,drawn}=sweepOf((s)=>circle(s,0,0,3).id,bend);eq(validateDocument(d),[]);
+ const r=good(await k.rebuild(d,{purpose:'commit'})),body=r.bodies[0];
+ near(body.volume,PI*9*(30+10*PI+40),1e-6);near(body.bbox,[[-3,0,-3],[60,53,3]],1e-6,'from the start face at y = 0 to the end at x = 60');
+ const side=body.mesh.faces.filter(f=>f.labels.includes(`${w}/side/${drawn.profile}`));
+ eq(side.length,3,'what the circle makes along each piece of the path');
+ eq(side.map(f=>f.labels.find(l=>l.includes('/along/'))).sort(),drawn.path.map(e=>`${w}/along/${e}`).sort());
+ ok(labels(body).includes(`${w}/start`)&&labels(body).includes(`${w}/end`));
+ near(body.mesh.faces.find(f=>f.labels.includes(`${w}/end`)).center,[60,50,0],1e-6,'the end where the path ends');
+});
+
+test('a square round a sharp corner is mitred; a ring round a circle; a tube from a ring-shaped profile',async()=>{
+ let {d}=sweepOf((s)=>rect(s,-3,-3,3,3),(s)=>[line(s,0,0,0,30).id,line(s,0,30,30,30).id]);
+ near(good(await k.rebuild(d)).bodies[0].volume,36*60,1e-6,'a square tube round a right angle');
+ ({d}=sweepOf((s)=>circle(s,30,0,3).id,(s)=>circle(s,0,0,30).id));
+ const ring=good(await k.rebuild(d)).bodies[0];near(ring.volume,2*PI*PI*30*9,1e-5);ok(!labels(ring).some(l=>/\/(start|end)$/.test(l)),'a closed path has no ends');
+ ({d}=sweepOf((s)=>{circle(s,0,0,5);circle(s,0,0,3);},(s)=>line(s,0,0,0,40).id,{pick:(rs)=>rs.filter(r=>r.holes.length)}));
+ near(good(await k.rebuild(d)).bodies[0].volume,PI*16*40,1e-5,'the hole goes all the way');
+});
+
+test('the path made longer, the sweep with it; a path that is not one chain is said; a copy of the part',async()=>{
+ let {d,p,q,w}=sweepOf((s)=>circle(s,0,0,3).id,(s)=>line(s,0,0,0,30).id);
+ near(good(await k.rebuild(d)).bodies[0].volume,PI*9*30,1e-6);
+ const longer=updateFeature(d,q,(f)=>({...f,points:f.points.map((x)=>(x.y===30?{...x,y:50}:x))}));
+ near(good(await k.rebuild(longer)).bodies[0].volume,PI*9*50,1e-6);
+ const branched=updateFeature(d,q,(f)=>{const t=structuredClone(f);line(t,0,0,10,0);line(t,0,0,-10,0);return t;});
+ const r=await k.rebuild(branched);eq(status(r,w).status,'error');ok(/branches at/.test(status(r,w).message),status(r,w).message);
+ const c=copyPart(d,p);eq(validateDocument(c.doc),[]);
+ const both=good(await k.rebuild(c.doc));eq(both.bodies.length,2);near(both.bodies[1].volume,PI*9*30,1e-6,'the copy follows its own path');
+});
+
+run();
+</script>

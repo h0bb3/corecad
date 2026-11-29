@@ -1568,7 +1568,7 @@ function renderBrowser() {
   const results = store.state.build?.features ?? [],
     bodies = store.state.build?.bodies ?? [],
     used = usedParts(),
-    symbols = { import: '⇩', sketch: '▱', extrude: '⬡', revolve: '◔', hole: '⊙', fillet: '◜', chamfer: '◩', shell: '◫', mirror: '◧', box: '▣', cylinder: '◎', sphere: '●', combine: '◐' };
+    symbols = { import: '⇩', sketch: '▱', extrude: '⬡', revolve: '◔', hole: '⊙', fillet: '◜', chamfer: '◩', shell: '◫', mirror: '◧', sweep: '⌇', box: '▣', cylinder: '◎', sphere: '●', combine: '◐' };
   const featureRow = (f, depth) => {
     const r = results.find((r) => r.id === f.id);
     return `<button class="tree-row ${selectedFeature === f.id ? 'selected' : ''} ${
@@ -2733,7 +2733,7 @@ function editFeature() {
     numbersFor = f.id;
     view.dirty();
     toast(
-      ['mirror', 'combine', 'import'].includes(f.type)
+      ['mirror', 'sweep', 'combine', 'import'].includes(f.type)
         ? `${f.name} has no dialog and no numbers: suppress or delete it here; an agent changes it.`
         : `${f.name} has no dialog. Its numbers are on the model: click one to change it.`
     );

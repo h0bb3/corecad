@@ -18,6 +18,7 @@ import { solveSketch, tryAddConstraint, setDimensions, analyseSketch } from '../
 import { dimensionFrom } from '../sketch/measure.js';
 import { DIMENSIONS, CONSTRAINTS } from '../sketch/catalogue.js';
 import { findRegions, profileRefFrom, regionAt, pointInRegion, pointInLoop } from '../sketch/profiles.js';
+import { chainOf } from '../sketch/path.js';
 import { createDocument, makeFeature, addFeature, updateFeature, removeFeature, featureById, dependents } from '../doc/model.js';
 import { validateFeature } from '../doc/features.js';
 import { validateDocument, upgrade } from '../doc/schema.js';
@@ -189,6 +190,17 @@ export const TOOLS = [
     ['axis']
   ),
   tool(
+    'sweep',
+    'Carries closed regions of a sketch along a path into a solid: a pipe, a rail, a handle, a ring. The path is another sketch of the same part whose lines and arcs (not its construction lines) make one chain end to end, open or closed, or which is one circle. Draw the profile across the path where it begins, on a plane the path runs through (a path on XY, a profile on XZ or YZ); an open path is followed from its end nearest the profile. Sharp corners of the path are mitred. New body, joined, cut or intersect, as for extrude.',
+    {
+      sketch: str('The sketch of the profile: its feature id, or "this".'),
+      profiles: { description: 'Which regions of it, as for extrude: "outer" (default), "all", or an array of region indices or of points [x, y] inside them.' },
+      path: str('The sketch of the path: its feature id, or "this".'),
+      operation: str('Default: "new" when the part has no body yet, otherwise "join".', { enum: ['new', 'join', 'cut', 'intersect'] }),
+    },
+    ['sketch', 'path']
+  ),
+  tool(
     'import',
     'Brings a file into the open project; nothing that is open is replaced (that is load_document). "step": the solids of a STEP file become a new part of fixed geometry: it has no history, and can be measured, cut, joined, combined and built on like any part (its flat faces take sketches, its edges fillets). "corecad" with content: the parts of another CoreCAD project are added with their histories and stay editable; when it has several parts they come in a group named after it. "corecad" with a link to a shared file (where the page has shared folders): a linked import, a group of that file\'s parts as its newest version has them, which cannot be changed here and is brought to a newer version with update_import (unlink_part makes it the project\'s own). What comes in stands where it stood in its file: place it with move_part, name it with edit_part.',
     {
@@ -221,7 +233,7 @@ export const TOOLS = [
   ),
   tool(
     'edit_feature',
-    'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Shell: thickness, faces. Mirror: plane, replace. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
+    'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Sweep: path, operation. Shell: thickness, faces. Mirror: plane, replace. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
     {
       id: str('The feature\'s id, such as "f3"; or "this": the feature the person has selected in the history, or the one that made the face or edge they have selected or point at (the wall or the rim of a hole, say).'),
       name: str('A new name.'),
@@ -236,6 +248,7 @@ export const TOOLS = [
       with: { type: 'array', items: { type: 'string' }, description: 'a combine: the other parts, by id or name' }, keep: bool('a combine: leave the other parts as they are'),
       thickness: amount('a shell: its wall, in mm.'), faces: { description: 'a shell: the faces it opens, given as for shell.' },
       plane: { description: 'a mirror: the plane it mirrors in, given as for mirror.' }, replace: bool('a mirror: true, only the image; false, the image joined'),
+      path: str('a sweep: the sketch of its path'),
     },
     ['id']
   ),
@@ -1041,6 +1054,7 @@ export function createCommands(app) {
     if (f.type === 'fillet') return { radius: f.radius, edges: f.edges.length };
     if (f.type === 'chamfer') return { distance: f.distance, edges: f.edges.length };
     if (f.type === 'shell') return { thickness: f.thickness, opened: f.faces.length, body: f.faces[0]?.body };
+    if (f.type === 'sweep') return { sketch: f.sketch, path: f.path, operation: f.operation, profiles: f.profiles.length };
     if (f.type === 'mirror') return { plane: f.plane.kind === 'base' ? f.plane.base : { face_of_body: f.plane.ref.body }, ...(f.replace ? { replace: true } : {}) };
     if (f.type === 'box') return { size: f.size, origin: f.origin };
     if (f.type === 'cylinder') return { diameter: f.diameter, height: f.height, origin: f.origin };
@@ -1265,6 +1279,25 @@ export function createCommands(app) {
     const opened = openedFaces(a.faces);
     const made = makeFeature(doc(), 'shell', { part: opened.part, faces: opened.refs, thickness: n.a.thickness });
     made.feature = formulated(made.feature, n);
+    return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
+  }
+  /** The sketch a sweep of profile sketch `sk` follows: another sketch of its part, whose curves make one chain. */
+  function pathSketch(ref, sk) {
+    const ps = sketchOf(ref);
+    if (ps.id === sk.id) throw Error('The path is drawn in a sketch of its own: give the sketch of the profile as "sketch" and another as "path".');
+    if (ps.part !== sk.part) throw Error(`${ps.name} is in ${partById(doc(), ps.part)?.name}: the path of a sweep is a sketch of the same part as its profile.`);
+    const chain = chainOf(ps);
+    if (chain.problem) throw Error(`${ps.name}: ${chain.problem}`);
+    return ps;
+  }
+  async function sweep(a) {
+    free();
+    await settled();
+    const sk = sketchOf(a.sketch),
+      ps = pathSketch(a.path, sk),
+      regions = regionsFor(sk, a.profiles),
+      operation = a.operation ?? (bodies().some((b) => b.part === sk.part) ? 'join' : 'new');
+    const made = makeFeature(doc(), 'sweep', { part: sk.part, sketch: sk.id, profiles: regions.map(profileRefFrom), path: ps.id, operation });
     return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
   }
   /** The plane a mirror of part `p` is in: one of its origin planes, or a flat face of its own body. */
@@ -2014,6 +2047,7 @@ export function createCommands(app) {
     chamfer: (a) => blend('chamfer', a),
     shell: (a) => shell(a),
     mirror: (a) => mirror(a),
+    sweep: (a) => sweep(a),
     async edit_feature(a) {
       free();
       await settled();
@@ -2028,6 +2062,7 @@ export function createCommands(app) {
           chamfer: ['distance'],
           shell: ['thickness', 'faces'],
           mirror: ['plane', 'replace'],
+          sweep: ['path', 'operation'],
           box: ['size', 'origin'],
           cylinder: ['diameter', 'height', 'origin'],
           sphere: ['diameter', 'origin'],
@@ -2074,6 +2109,15 @@ export function createCommands(app) {
       }
       if (f.type === 'fillet' && a.radius !== undefined) next.radius = a.radius;
       if (f.type === 'chamfer' && a.distance !== undefined) next.distance = a.distance;
+      if (f.type === 'sweep') {
+        if (a.path !== undefined) {
+          const ps = pathSketch(a.path, featureById(doc(), f.sketch) ?? { id: f.sketch, part: f.part }),
+            order = doc().features.map((x) => x.id);
+          if (order.indexOf(ps.id) > order.indexOf(f.id)) throw Error(`${ps.name} comes after ${f.name} in the history: the path of a sweep is a sketch drawn before it.`);
+          next.path = ps.id;
+        }
+        if (a.operation !== undefined) next.operation = a.operation;
+      }
       if (f.type === 'mirror') {
         if (a.plane !== undefined) next.plane = mirrorPlane(a.plane, partById(doc(), f.part));
         if (a.replace === true) next.replace = true;

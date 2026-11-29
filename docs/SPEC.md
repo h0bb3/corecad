@@ -108,6 +108,17 @@ feature's geometry key.
 plain text (at most 4000 characters): what it is, what it is for and why. A
 feature's is not part of its geometry key: describing it rebuilds nothing.
 
+`sweep` carries closed areas of a sketch along a path: `{sketch, profiles,
+path, operation, targets}`, `path` the id of another sketch of the same part,
+before it, whose non-construction lines and arcs make one chain (open or
+closed) or which is one circle (`sketch/path.js`, `chainOf`). An open path
+is followed from its end nearest the profile; the profile is carried from
+where it is drawn. Each loop of the profile is swept with right corners
+(`BRepOffsetAPI_MakePipeShell`), holes cut out of the outline's sweep. Faces:
+`<sweep>/side/<profile entity>` and `<sweep>/along/<path entity>`, and
+`<sweep>/start`, `<sweep>/end` for an open path. `operation` and `targets` are
+those of an extrusion.
+
 `mirror` mirrors every body of its part: `{plane, replace?}`, `plane` as a
 sketch's (`{kind: 'base', base}` or `{kind: 'face', ref}`, in the part's own
 frame). Each body is joined with its image; with `replace: true` the image
@@ -316,7 +327,7 @@ of the model is a millimetre of the room until it is sized by hand.
 
 Deferred: the brief's “should” tools (2D corner operations, trim, offset, a mirror
 in a sketch, projected geometry, a section tool), plus imports,
-sweep, loft, patterns, and mates between parts (parts are placed by
+loft, patterns, and mates between parts (parts are placed by
 position and rotation; joints move them about or along an axis, each alone). Revolve and measuring were deferred at first
 and are done since, and so are named numbers. Arithmetic without a name
 in a number field is evaluated once. Desktop mouse/keyboard

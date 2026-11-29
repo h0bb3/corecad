@@ -3,9 +3,10 @@ import { validateFeature, extentInterval } from '../doc/features.js';
 import { frameOfSketch, resolveFaceRef, resolveEdgeRef, resolveAnyFaceRef } from '../doc/refs.js';
 import { findRegions, resolveProfile } from '../sketch/profiles.js';
 import { indexSketch } from '../sketch/model.js';
-import { canonicalFrame, toWorld, basePlane } from '../core/plane.js';
+import { canonicalFrame, toWorld, toLocal, basePlane } from '../core/plane.js';
+import { chainOf } from '../sketch/path.js';
 import { sub, mul, dot } from '../core/vec.js';
-import { prism, revolved, screwed, stepSolids, isValid, boolean, cylinder, blend, thickSolid, mirrorImage, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
+import { prism, revolved, screwed, stepSolids, isValid, boolean, cylinder, blend, thickSolid, mirrorImage, swept, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
 import { topoOf } from './topo.js';
 import { errorText, isFatal } from './occ.js';
 
@@ -43,6 +44,12 @@ const WORDS = {
     madeBody: 'The revolve touches no target body. A new body was created.',
     removesAll: 'This cut would remove an entire body. Reduce the profile.',
     empty: 'The revolved profiles and the bodies have no common volume.',
+    noEffect: 'The cut does not remove material from any target body.',
+  },
+  sweep: {
+    madeBody: 'The sweep touches no target body. A new body was created.',
+    removesAll: 'This cut would remove an entire body. Make the profile smaller or the path shorter.',
+    empty: 'The sweep and the bodies have no common volume.',
     noEffect: 'The cut does not remove material from any target body.',
   },
   combine: {
@@ -141,7 +148,7 @@ export function evaluate(f, state, ctx) {
       );
     const sketches = new Map(state.sketches),
       regions = findRegions(f);
-    sketches.set(f.id, { frame: frame.frame, regions, lines: linesOf(f) });
+    sketches.set(f.id, { frame: frame.frame, regions, lines: linesOf(f), source: f });
     return {
       state: { ...state, sketches },
       result: {
@@ -350,6 +357,33 @@ export function evaluate(f, state, ctx) {
     if (volume(next.shape) > volume(target.shape) * (1 - 1e-6))
       fail('shell-too-thick', `A wall of ${f.thickness} mm leaves nothing to take out of this body: it is as thick as the body, or thicker. Make it thinner.`);
     return { state: { ...state, bodies: state.bodies.map((b) => (b === target ? body(b.id, next) : b)) }, result: {} };
+  }
+  if (f.type === 'sweep') {
+    const sk = state.sketches.get(f.sketch);
+    if (!sk) fail('sketch-error', 'The sketch of this sweep is missing, suppressed or could not be built.');
+    const pk = state.sketches.get(f.path);
+    if (!pk) fail('path-lost', 'The sketch of its path is missing, suppressed or could not be built.');
+    const { regions, guessed } = regionsOf(f, sk, 'sweep');
+    const targets = state.bodies.filter((b) => f.targets === null || f.targets.includes(b.id));
+    if (!targets.length && ['cut', 'intersect'].includes(f.operation)) fail('no-target', 'There is no body to cut or intersect.');
+    const P = (p) => toWorld(pk.frame, p);
+    let tool = null;
+    for (const region of regions) {
+      // an open path starts at its end nearest the profile: the profile is carried from where it is drawn
+      const chain = chainOf(pk.source, toLocal(pk.frame, toWorld(sk.frame, region.inside)).slice(0, 2));
+      if (chain.problem) fail('path-invalid', chain.problem);
+      const path = {
+        closed: chain.closed,
+        pieces: chain.pieces.map((p) =>
+          p.kind === 'circle' ? { entity: p.entity, kind: 'circle', c: P(p.c), r: p.r, n: pk.frame.n } : p.kind === 'arc' ? { entity: p.entity, kind: 'arc', a: P(p.a), m: P(p.m), b: P(p.b) } : { entity: p.entity, kind: 'line', a: P(p.a), b: P(p.b) }
+        ),
+      };
+      const shape = own(swept(f.id, sk.frame, region, path));
+      tool = tool ? own(boolean('fuse', tool, shape, f.id)) : shape;
+    }
+    let { bodies, result } = applyTool(f.id, f.operation, state.bodies, targets, tool, own, body, WORDS.sweep);
+    if (guessed) result = { code: 'profile-guessed', message: 'The profile outline changed. The area under the original selection was used.' };
+    return { state: { ...state, bodies }, result, tool };
   }
   if (f.type === 'mirror') {
     if (!state.bodies.length) fail('no-target', 'There is nothing to mirror yet: the part has no body before this mirror.');

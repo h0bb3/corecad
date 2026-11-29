@@ -315,6 +315,36 @@ Tried in `test/spike-mirror.test.html` (2026-11-29):
 - CoreCAD labels each face of the image `fid/image/<label>` for each label
   of the face it is the image of (`mirrorImage` in `src/kernel/shapes.js`).
 
+## Sweep
+
+```js
+const mk = new OC.BRepOffsetAPI_MakePipeShell(spine.wrapped);          // the path: a wire of lines and arcs, or a circle
+mk.SetTransitionMode(OC.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner);
+mk.Add(profileWire.wrapped, false, false);                            // one wire: no faces, so no holes
+mk.Build();
+mk.MakeSolid();
+const solid = r.cast(mk.Shape());
+```
+
+Tried in `test/spike-sweep.test.html` (2026-11-29):
+
+- `BRepOffsetAPI_MakePipe(spine, profileFace)` is exact along lines and
+  arcs (a bent pipe to the last digit, by Pappus), round a closed circle (a
+  ring), and with a hole in the profile (a tube). **At a sharp corner of the
+  path it gives an invalid solid of half the volume.** Not used.
+- `MakePipeShell` with right corners is as exact along the bend, mitres a
+  sharp corner exactly (a 6 x 6 square round a right angle: 36 · 60), and
+  closes round a circle. It takes wires, not faces: a profile with a hole is
+  its outline swept, with the hole swept and cut out (exact).
+- **The profile is carried from where it is drawn**: one that is not at
+  the start of the path is swept beside the path, moved as the path goes.
+  CoreCAD starts an open path at its end nearest the profile.
+- **Its history**: `Generated(edge of the profile)` gives one face for each
+  piece of the path, in the path's order; `FirstShape()` and `LastShape()`
+  are the two ends. CoreCAD labels a face `fid/side/<profile entity>` and
+  `fid/along/<path entity>`, and the ends `fid/start` and `fid/end`
+  (`swept` in `src/kernel/shapes.js`).
+
 ## Reading STEP
 
 ```js

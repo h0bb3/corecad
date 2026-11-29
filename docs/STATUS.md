@@ -19,8 +19,8 @@ What it does:
   of features are worked out from them and follow when they change.
 - **Solids**: extrude and revolve (new body, join, cut, intersect), fillet
   and chamfer, shell (a body hollowed out, faces opened), mirror (a half
-  made whole, or a left hand from a right), in an editable history with
-  undo and redo. A revolve with a
+  made whole, or a left hand from a right), sweep (a profile along a path:
+  a pipe, a rail, a ring), in an editable history with undo and redo. A revolve with a
   rise climbs its axis as it turns: a thread, a spring or a screw is one
   feature.
 - **Parts**: each with its own history and its own place; groups; copies and
@@ -58,9 +58,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 65 commands behind `window.corecad.run`, 73 where the page has a store
+- **For an agent**: 66 commands behind `window.corecad.run`, 74 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 74 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 75 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -76,7 +76,7 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 217 tests in 28 pages (2026-11-29); the kernel pages run
+- `python tools/run_tests.py`: 225 tests in 30 pages (2026-11-29); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -184,10 +184,10 @@ Not verified:
 
 ## Next
 
-Operations that the others cannot make up: **shell** and **mirror** (done
-2026-11-29, the log, "Shell" and "Mirror"), then **sweep**, **loft**, in
-that order (the owner, 2026-11-29: named numbers first, which are done, then
-these). The kernel build has the classes for all four
+Operations that the others cannot make up: **shell**, **mirror** and
+**sweep** (done 2026-11-29, the log, "Shell", "Mirror", "Sweep"), then
+**loft** (the owner, 2026-11-29: named numbers first, which are done, then
+these, in this order). The kernel build has the classes for all four
 (`docs/kernel-classes.txt`: `BRepOffsetAPI_MakeThickSolid`,
 `BRepBuilderAPI_Transform`, `BRepOffsetAPI_MakePipe`,
 `BRepOffsetAPI_ThruSections`), but none of them has been run here: try each
@@ -1494,6 +1494,39 @@ The second of the operations the others cannot make up.
 
 Not done: mirroring single features or bodies (a mirror takes the part's
 bodies as they stand), mirroring in a sketch.
+
+## Sweep (2026-11-29)
+
+The third of the operations the others cannot make up, and the first that
+takes two sketches.
+
+- **Tried first** (`test/spike-sweep.test.html`, KERNEL_NOTES "Sweep"):
+  `MakePipe` is exact on smooth paths but gives an invalid solid of half the
+  volume round a sharp corner; `MakePipeShell` with right corners is exact
+  on both, mitred at the corner, and closes round a circle. Its history
+  gives the face each edge of the profile makes along each piece of the
+  path, in order, and the two ends.
+- **`sweep`** takes the profile's sketch (and which regions) and the path's
+  sketch: another sketch of the same part whose lines and arcs make one
+  chain, open or closed, or one circle (`src/sketch/path.js`, `chainOf`,
+  which says where a path branches or falls apart). An open path is followed
+  from its end nearest the profile, which is carried from where it is drawn.
+  Holes in the profile are swept and cut out: a tube. New, join, cut,
+  intersect, as for extrude.
+- **Faces named** `fid/side/<profile entity>` and `fid/along/<path
+  entity>`; an open path's ends `fid/start` and `fid/end`.
+- `edit_feature` changes its path and its operation. In the page: a row in
+  the history, no dialog and no numbers.
+- 66 commands (74 with shared folders).
+- Tests: `test/kernel-sweep.test.html` (4: the chain of a path, from its
+  end nearest the profile, and what is not a path; a bent pipe, exact, its
+  faces named; mitred round a corner, a ring, a tube; the path made longer,
+  a branched path said, a copy of the part). `test/spike-sweep.test.html`
+  (4: what the kernel does). `tools/e2e_api.py`: a bent pipe, another path
+  given to it (mitred), a groove cut along a plate, what is refused.
+
+Not done: a twist along the way, a path that is not in one plane (it is a
+sketch), a profile that changes along the way (a loft, next).
 
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 

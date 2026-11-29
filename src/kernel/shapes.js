@@ -764,3 +764,80 @@ export function mirrorImage(fid, body, plane) {
     own.end();
   }
 }
+/**
+ * A profile carried along a path (KERNEL_NOTES, "Sweep"): each loop of the profile swept with
+ * BRepOffsetAPI_MakePipeShell, right corners where the path turns sharply, the holes' sweeps cut out of the
+ * outline's. `path`: { pieces, closed } in space, each piece { entity, kind: 'line', a, b } or
+ * { entity, kind: 'arc', a, m, b } or { entity, kind: 'circle', c, r, n }, in order along the path.
+ * Faces: `fid/side/<profile entity>` and `fid/along/<path entity>` for what each line or arc of the profile
+ * makes along each piece of the path; `fid/start` and `fid/end` for the two ends of a path that is open.
+ */
+export function swept(fid, frame, region, path) {
+  const { OC, r } = kernel(),
+    own = scope();
+  try {
+    const spine = own(
+      r.assembleWire(
+        path.pieces.map((p) => own(p.kind === 'line' ? edgeLine(p.a, p.b) : p.kind === 'arc' ? edgeArc(p.a, p.m, p.b) : r.makeCircle(p.r, p.c, p.n)))
+      )
+    );
+    const sweepLoop = (loop) => {
+      for (const positive of [true, false]) {
+        const origins = [],
+          wire = loopWire(frame, loop, positive, 0, origins, own),
+          mk = own(new OC.BRepOffsetAPI_MakePipeShell(spine.wrapped));
+        mk.SetTransitionMode(OC.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner);
+        mk.Add(wire.wrapped, false, false);
+        try {
+          mk.Build();
+        } catch (e) {
+          if (isFatal(e)) throw e;
+          throw new FeatureError('sweep-failed', `The kernel could not carry the profile along this path: ${errorText(e)}. A profile larger than a bend of the path is round cannot follow it.`);
+        }
+        if (!mk.IsDone()) throw new FeatureError('sweep-failed', 'The kernel could not carry the profile along this path. A profile larger than a bend of the path is round cannot follow it.');
+        mk.MakeSolid();
+        const shape = r.cast(mk.Shape());
+        if (volume(shape) < 0 && positive) {
+          shape.delete(); // the loop ran the other way round to the path: once more, the other way
+          continue;
+        }
+        const { faces, find } = indexShape(shape),
+          labels = faces.map(() => []);
+        const put = (raw, label) => {
+          const i = find(raw);
+          if (i >= 0) labels[i].push(label);
+        };
+        for (const edge of wire.edges) {
+          const id = originOf(edge, origins);
+          listToArray(mk.Generated(edge.wrapped)).forEach((raw, k) => {
+            if (id) put(raw, `${fid}/side/${id}`);
+            if (path.pieces[k]) put(raw, `${fid}/along/${path.pieces[k].entity}`);
+            raw.delete();
+          });
+          edge.delete();
+        }
+        if (!path.closed) {
+          put(mk.FirstShape(), `${fid}/start`);
+          put(mk.LastShape(), `${fid}/end`);
+        }
+        return { shape, faces, labels: labels.map((l) => (l.length ? sortLabels(l) : [`${fid}/x`])) };
+      }
+      throw new FeatureError('sweep-failed', 'The sweep came out inside out.');
+    };
+    let out = sweepLoop(region.outer);
+    for (const hole of region.holes) {
+      const cutter = sweepLoop(hole),
+        next = boolean('cut', out, cutter, fid);
+      dispose(cutter);
+      dispose(out);
+      out = next;
+    }
+    if (!countSolids(out.shape) || !isValid(out.shape)) {
+      dispose(out);
+      throw new FeatureError('sweep-failed', 'The sweep does not give a whole solid: the profile may cross itself where the path bends. Try a smaller profile, or wider bends.');
+    }
+    return out;
+  } finally {
+    own.end();
+  }
+}

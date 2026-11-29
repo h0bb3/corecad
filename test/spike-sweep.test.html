@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CoreCAD kernel spike: sweep</title>
+<script type="module">
+import { test, ok, eq, near, run } from './harness.js';
+
+test('the kernel sweeps profiles along paths', async () => {
+  const result = await new Promise((done, fail) => {
+    const w = new Worker('./spike-sweep-worker.js', { type: 'module' });
+    w.onmessage = e => done(e.data);
+    w.onerror = e => fail(new Error('worker: ' + (e.message || 'failed to load')));
+  });
+  window.__spike = result;
+  ok(!result.fatal, result.fatal);
+  const bad = result.steps.filter(s => !s.ok);
+  ok(!bad.length, () => bad.map(s => `${s.name}: ${s.error}`).join(' || '));
+});
+const the = (name) => window.__spike.steps.find(s => s.name.includes(name)).v;
+test('MakePipe is exact along lines and arcs, round a circle and with a hole; at a sharp corner it is not valid', () => {
+  for (const name of ['a rod', 'a bent pipe', 'a circle r 3 round a closed circle', 'a tube)']) { const v = the(name); ok(v.valid, name); near(v.vol, v.exact, 1e-3, name); }
+  ok(!the('(a sharp corner), MakePipe').valid, 'MakePipe round a sharp corner');
+});
+test('MakePipeShell with right corners: exact along the bend, mitred at a sharp corner, a ring, a tube by a cut', () => {
+  const bent = the('MakePipeShell along the bent path'); ok(bent.valid); near(bent.vol, bent.exact, 1e-3); eq(bent.perEdge, [3], 'one face for each piece of the path');
+  eq([bent.first, bent.last], ['Face', 'Face']);
+  const corner = the('the same with MakePipeShell'); ok(corner.valid); eq(corner.vol, corner.mitred);
+  const ring = the('MakePipeShell round a closed circle'); ok(ring.valid); near(ring.vol, ring.exact, 1e-3);
+  const tube = the('a tube: the outer swept'); ok(tube.valid); near(tube.vol, tube.outer - tube.inner, 1e-3);
+});
+test('its history: each side of the profile makes a face along each piece of the path, in order; the two ends', () => {
+  const v = the('what each side of the square makes');
+  eq(v.perEdge, [[0, 4], [1, 5], [2, 6], [3, 7]]); eq([v.firstFace, v.lastFace], [8, 9]);
+});
+run();
+</script>

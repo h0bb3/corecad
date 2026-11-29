@@ -55,6 +55,7 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | a hole | `add_sketch` on the face, `add_to_sketch` with a circle, `extrude` with `operation: "cut"` (a cut on a face goes into the body) |
 | a tray, a cup, a drawer, a case with walls | the solid as it is outside, then `shell` with the faces to open and the wall ([Shell](#shell-hollowing-a-body-out)) |
 | a part that is the same on both sides | its half on one side of a plane, then `mirror` in that plane ([Mirror](#mirror-a-half-made-whole)) |
+| a pipe, a rail, a handle, a ring, a groove along a path | a sketch of the profile, a sketch of the path, then `sweep` ([Sweep](#sweep-a-profile-along-a-path)) |
 | a left-hand part from a right-hand one | `copy_part`, then `mirror` the copy with `replace: true` |
 | a part that was made elsewhere | `import` with the text of its STEP file |
 | the parts of another project | `import` with that project (`get_document` gives one) |
@@ -502,6 +503,43 @@ await corecad.run('shell', { faces: [{ part: 'Drawer', side: 'top' }, { part: 'D
 - Not made: a wall that grows outward (the kernel rounds every outer edge
   then; draw the outside instead), walls of different thicknesses.
 
+## Sweep: a profile along a path
+
+A pipe is a circle carried along a path. The path is drawn in a sketch of its
+own, the profile in another, across the path where it begins:
+
+```js
+// the path on XY: a line, a bend of radius 20, a line; the profile on XZ, where the path begins
+await corecad.run('add_to_sketch', { sketch: 'f2', shapes: [
+  { type: 'line', from: [0, 0], to: [0, 30] },
+  { type: 'arc', center: [20, 30], from: [20, 50], to: [0, 30] },
+  { type: 'line', from: [20, 50], to: [60, 50] } ] });
+await corecad.run('add_to_sketch', { sketch: 'f1', shapes: [{ type: 'circle', center: [0, 0], diameter: 6 }] });
+await corecad.run('sweep', { sketch: 'f1', path: 'f2' });
+```
+
+- **The path** is a sketch of the same part whose lines and arcs (not its
+  construction geometry) make one chain, end to end, open or closed; or
+  which is one circle (a ring). A path that branches, or is in pieces, is
+  refused with where.
+- **The profile** is closed regions of another sketch (`profiles` as for
+  extrude), drawn across the path: a path on XY, a profile on XZ or YZ. It
+  is carried from where it is drawn: draw it where the path begins. An open
+  path is followed from its end nearest the profile.
+- Where the path turns sharply the solid is mitred; along an arc it bends
+  round. A profile with a hole makes a tube. Volumes are exact.
+- `operation` as for extrude: a new body, joined, cut (a groove along a
+  plate), or what it has in common with the bodies.
+- **Its faces are named** after the edge of the profile that made them and
+  the piece of the path they run along; an open path's ends are its `start`
+  and `end`.
+- `edit_feature` changes its `path` and `operation`; changing either
+  sketch changes the sweep. `get_state` gives its `sketch`, `path`,
+  `operation` and how many `profiles`. In the page it is a row in the
+  history, with no dialog and no numbers.
+- Not made: a profile turned as it goes (a twist), a path that is not in
+  one plane, a profile that changes size along the way (that is a loft).
+
 ## Mirror: a half made whole
 
 A part that is the same on both sides is drawn as its half, then mirrored:
@@ -922,6 +960,7 @@ Arguments in brackets are optional.
 | `add_constraint` | [sketch], type, refs | Adds a geometric constraint; refused with the reason if it conflicts or repeats. |
 | `remove_from_sketch` | [sketch], ids | Removes entities, dimensions or constraints. |
 | `extrude` | [sketch], [profiles], [distance], [through_all], [operation], [distance2], [flip] | Extrudes regions of a sketch: new body, join, cut or intersect. |
+| `sweep` | sketch, [profiles], path, [operation] | Carries closed regions of a sketch along the chain of lines and arcs (or the circle) of another: a pipe, a rail, a ring. |
 | `revolve` | [sketch], [profiles], axis, [angle], [rise], [left_handed], [operation], [flip] | Turns regions of a sketch about a line of that sketch: new body, join, cut or intersect. With a `rise` they also move along the line as they turn: a thread. |
 | `import` | format, content or link | Brings a STEP file in as a part of fixed geometry, or the parts of another CoreCAD project with their histories; with a link to a shared file, as a linked import. |
 | `fillet` | edges, radius | Rounds edges. |
