@@ -1,6 +1,7 @@
 import { DocError } from '../core/errors.js';
 import { validateFeature, descriptionProblem } from './features.js';
 import { validateJoint, validateFollows } from './joints.js';
+import { validatePin, validatePins } from './loops.js';
 import { PART_ID, COLOR } from './parts.js';
 import { validateDrawings } from '../drawing/model.js';
 import { validateSource } from './library.js';
@@ -84,6 +85,7 @@ export function validateDocument(doc) {
       errors.push(`${name}: a painted face needs its body, its labels and a colour written #rrggbb.`);
     errors.push(...validateSource(p, name));
     errors.push(...validateJoint(p, name));
+    errors.push(...validatePin(p, name));
     if (descriptionProblem(p.description)) errors.push(`${name}: ${descriptionProblem(p.description)}`);
   }
   for (const p of parts.values()) {
@@ -100,7 +102,7 @@ export function validateDocument(doc) {
     if (p.link === p.id) errors.push(`${name}: a linked copy cannot link to itself.`);
     if (p.link && parts.get(p.link)?.link) errors.push(`${name}: a linked copy links to a part with a history, not to another copy.`);
   }
-  errors.push(...validateFollows([...parts.values()]));
+  errors.push(...validateFollows([...parts.values()]), ...validatePins([...parts.values()]));
   const ids = new Set();
   for (const f of doc.features) {
     if (!f || !/^f[1-9][0-9]*$/.test(f.id) || Number(f.id.slice(1)) > doc.seq || ids.has(f.id)) {

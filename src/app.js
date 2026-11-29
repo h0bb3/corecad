@@ -67,6 +67,7 @@ import { sheetToPDF } from './drawing/pdf.js';
 import { createSharePage, createShareDialog } from './share/page.js';
 import { importOf, copyBeside } from './doc/library.js';
 import { driveJoint, clampValue, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followersOf } from './doc/joints.js';
+import { moveJoint, closeLoops, pinGap, pinHolds, loopsThrough, loopOf } from './doc/loops.js';
 
 const $ = (s) => document.querySelector(s),
   id = (s) => document.getElementById(s),
@@ -289,6 +290,7 @@ view.overlay((ctx) => {
       if (!draft && bridgeOn()) drawPointed(ctx);
       drawSectionArrow(ctx);
       drawJoint(ctx);
+      drawPins(ctx);
     }
   }
 });
@@ -805,8 +807,19 @@ function grabJoint(p, e) {
 function jointTo(value) {
   const g = jointDrag;
   g.range ??= jointRange(g.base, g.id);
-  g.value = clampValue(g.range, +clampValue(g.range, value).toFixed(4));
-  g.doc = driveJoint(g.base, g.id, g.value); // what is on screen until it is let go
+  g.loop ??= loopsThrough(g.base, g.id).length > 0;
+  const v = clampValue(g.range, +clampValue(g.range, value).toFixed(4));
+  if (g.loop) {
+    // in a loop: closed again from where it stands on the screen, so that each joint keeps to the way it was
+    // going; where the loop cannot close, it stops there
+    const r = moveJoint(g.doc, g.id, v);
+    g.doc = r.doc;
+    g.value = r.problem ? partById(r.doc, g.id).joint.value : v;
+    g.stopped = r.problem ?? null;
+  } else {
+    g.value = v;
+    g.doc = driveJoint(g.base, g.id, g.value); // what is on screen until it is let go
+  }
   refreshScene();
   view.dirty();
   // the kernel is asked only when a combine depends on where parts stand
@@ -845,8 +858,9 @@ function dropJoint() {
   view.canvas.style.cursor = '';
   const base = g.base,
     p = partById(base, g.id);
-  if (p && Math.abs(g.value - g.value0) > 1e-9) store.commit(driveJoint(base, g.id, g.value), `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, g.value)}`);
+  if (p && Math.abs(g.value - g.value0) > 1e-9) store.commit(g.doc, `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, +g.value.toFixed(4))}`);
   else store.cancelPreview();
+  if (g.stopped) toast(g.stopped);
   refreshScene();
   renderBrowser();
   view.dirty();
@@ -920,6 +934,11 @@ function jointControls(p) {
     together = [
       leader ? `Moves with ${esc(leader.name)}, ${fmt(j.follows.ratio, 4)} × as far` : '',
       followers.length ? `${followers.map((x) => esc(x.name)).join(', ')} ${followers.length > 1 ? 'move' : 'moves'} with it` : '',
+      ...loopsThrough(d, p.id).map((x) => {
+        const others = loopOf(d, x).filter((y) => y !== p.id).map((y) => esc(partById(d, y).name));
+        return `In the loop ${esc(x.name)}'s pin closes${others.length ? `: ${others.join(', ')} ${others.length > 1 ? 'move' : 'moves'} with it` : ''}`;
+      }),
+      pinText(d, p),
     ].filter(Boolean);
   return `<div class="joint-row" title="${esc(what)}. Drag the ${turn ? 'ring' : 'arrow'} in the view, or this.">${
     turn ? '⟳ Turned' : '⇕ Slid'
@@ -928,6 +947,44 @@ function jointControls(p) {
   }<input id="joint-value" class="joint-value" value="${esc(fmt(j.value, 4))}" title="Where it stands on its joint, in ${turn ? 'degrees' : 'mm'}: Enter keeps it"><span>${turn ? '°' : 'mm'}</span></div>${
     together.length ? `<p class="joint-together">${together.join('. ')}.</p>` : ''
   }`;
+}
+/** What a part's pin holds it on, and whether it holds, as a sentence (or ''). */
+function pinText(d, p) {
+  if (!p.pin) return '';
+  const g = pinGap(d, p),
+    on = partById(d, p.pin.on.part);
+  return `Pinned to ${esc(on?.name ?? '?')}${g && !pinHolds(g) ? ` (${fmt(g.gap, 3)} mm off: the loop is open)` : ''}`;
+}
+/** The pins of the selected part and of the loops its joint is in: a ring where each is held, and its line. */
+function drawPins(ctx) {
+  if (editor || draft || mover || openSheet) return;
+  const d = viewDoc(),
+    p = partById(d, selectedPart);
+  if (!p) return;
+  const pins = [...(p.pin ? [p] : []), ...loopsThrough(d, p.id).filter((x) => x.id !== p.id)];
+  ctx.save();
+  ctx.strokeStyle = JOINT_INK;
+  ctx.lineWidth = 1.5;
+  for (const x of pins) {
+    const g = pinGap(d, x);
+    if (!g) continue;
+    const reach = 40 * view.mmPerPx,
+      c = VM.project(view.view, view.vp, g.through),
+      a = VM.project(view.view, view.vp, VM.add(g.through, VM.mul(g.along, -reach))),
+      b = VM.project(view.view, view.vp, VM.add(g.through, VM.mul(g.along, reach)));
+    ctx.globalAlpha = 0.9;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(c[0], c[1], 6, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.globalAlpha = 0.6;
+    ctx.setLineDash([6, 3, 2, 3]);
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 /** The slider in the part's actions is moved: the part is shown there, and kept when it is let go. */
 function jointInput(e) {
@@ -945,7 +1002,14 @@ function jointInput(e) {
       e.target.value = fmt(p.joint.value, 4);
       return;
     }
-    if (Math.abs(v - p.joint.value) > 1e-9) store.commit(driveJoint(store.state.doc, p.id, v), `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, v)}`);
+    if (Math.abs(v - p.joint.value) <= 1e-9) return;
+    const r = moveJoint(store.state.doc, p.id, v);
+    if (r.problem) {
+      toast(r.problem);
+      e.target.value = fmt(p.joint.value, 4);
+      return;
+    }
+    store.commit(r.doc, `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, v)}`);
   }
 }
 id('browser-actions').addEventListener('input', jointInput);
@@ -1363,7 +1427,7 @@ function renderFeatureActions() {
       ? `<p class="described" data-action="${f ? 'rename-feature' : 'rename-part'}" title="What ${esc(x.name)} is and why: click to change it">${esc(x.description)}</p>`
       : '';
   if (p) {
-    setHTML('browser-actions', about(p) + (p.joint ? jointControls(p) : '') + `<button data-action="move-part" title="Place ${esc(
+    setHTML('browser-actions', about(p) + (p.joint ? jointControls(p) : p.pin ? `<p class="joint-together">${pinText(store.state.doc, p)}.</p>` : '') + `<button data-action="move-part" title="Place ${esc(
       p.name
     )}: position, rotation and parent · M">Move</button><button data-action="copy-part" title="A copy of its own, with its own history, free to change">Copy</button><button data-action="link-part" title="A linked copy: it shows this part in another place and changes with it">Linked copy</button>${
       p.link
@@ -1523,7 +1587,8 @@ function renderBrowser() {
           ? 'copy of ' + source.name
           : 'original is gone'
         : '';
-      const note = [said, moved].filter(Boolean).join(' · ');
+      const pinned = p.pin ? 'pinned to ' + (partById(doc, p.pin.on.part)?.name ?? '?') : '';
+      const note = [said, moved, pinned].filter(Boolean).join(' · ');
       return (
         `<div role="button" tabindex="0" draggable="true" class="tree-row part-row ${
           !selectedFeature && selectedPart === p.id ? 'selected' : ''
@@ -2875,8 +2940,11 @@ function endMove(apply) {
   mover = null;
   id('panel').hidden = true;
   view.canvas.style.cursor = '';
-  if (apply && next !== base) store.commit(next, 'Move ' + name);
-  else store.cancelPreview();
+  if (apply && next !== base) {
+    const closed = closeLoops(next);
+    store.commit(closed.doc, 'Move ' + name);
+    if (closed.problem) toast(closed.problem);
+  } else store.cancelPreview();
   refreshScene();
   view.dirty();
   renderBrowser();

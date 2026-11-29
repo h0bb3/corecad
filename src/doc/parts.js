@@ -9,11 +9,12 @@ import * as Mat from '../core/mat.js';
 
 /** @typedef {{ id: string, name: string, parent: string | null, pos: number[], rot: number[],
  *              hidden?: boolean, link?: string, group?: true, color?: string, paint?: Paint[],
- *              joint?: import('./joints.js').Joint, description?: string }} Part
+ *              joint?: import('./joints.js').Joint, pin?: import('./loops.js').Pin, description?: string }} Part
  *  group: a container: it has a place and holds parts, and never has features of its own.
  *  color: '#rrggbb', the colour of the whole part (of a group: of what is in it that has none of its
  *  own). paint: faces that have a colour of their own. joint: how it moves where it stands
- *  (doc/joints.js). description: what it is, what it is for and why it is made so, for whoever
+ *  (doc/joints.js). pin: a line of it held on a line of another part, closing a loop of joints
+ *  (doc/loops.js). description: what it is, what it is for and why it is made so, for whoever
  *  reads the model next (a person or an agent), as a comment is in code. */
 /** A face with a colour of its own: the face by the labels it carried when it was painted, on the body it was on.
  *  @typedef {{ body: string, labels: string[], color: string }} Paint */
@@ -112,20 +113,28 @@ export function removePart(doc, id) {
   for (const f of doc.features) if (gone.has(f.part)) delete bodies[f.id];
   // a drawing shows one part: it goes with it
   const drawings = doc.drawings?.filter((d) => !gone.has(d.part));
-  return dropLooseFollows({ ...doc, parts: doc.parts.filter((p) => !gone.has(p.id)), features, bodies, ...(drawings ? { drawings } : {}) });
+  return dropLoose({ ...doc, parts: doc.parts.filter((p) => !gone.has(p.id)), features, bodies, ...(drawings ? { drawings } : {}) });
 }
 
-/** Joints that follow one that is not there any more (its part, or its joint) move on their own from where they stand. */
-export function dropLooseFollows(doc) {
-  const has = (id) => !!partById(doc, id)?.joint,
-    loose = (p) => p.joint?.follows && !has(p.joint.follows.part);
-  if (!doc.parts.some(loose)) return doc;
+/** What hangs on something that is not there any more: a joint that follows one that is gone (its part,
+ *  or its joint) moves on its own from where it stands; a pin on a part that is gone is taken off. */
+export function dropLoose(doc) {
+  const looseFollow = (p) => p.joint?.follows && !partById(doc, p.joint.follows.part)?.joint,
+    loosePin = (p) => p.pin && !partById(doc, p.pin.on.part);
+  if (!doc.parts.some((p) => looseFollow(p) || loosePin(p))) return doc;
   return {
     ...doc,
     parts: doc.parts.map((p) => {
-      if (!loose(p)) return p;
-      const { follows: _, ...joint } = p.joint;
-      return { ...p, joint };
+      let q = p;
+      if (looseFollow(q)) {
+        const { follows: _, ...joint } = q.joint;
+        q = { ...q, joint };
+      }
+      if (loosePin(q)) {
+        const { pin: _, ...rest } = q;
+        q = rest;
+      }
+      return q;
     }),
   };
 }
@@ -171,7 +180,7 @@ export function ungroup(doc, id) {
     );
   let next = doc;
   for (const child of childrenOf(doc, id)) next = setParent(next, child.id, g.parent ?? null);
-  return dropLooseFollows({ ...next, parts: next.parts.filter((p) => p.id !== id) });
+  return dropLoose({ ...next, parts: next.parts.filter((p) => p.id !== id) });
 }
 
 /** The group new parts go into when `id` is what is selected: a selected group itself, the group a
@@ -423,8 +432,10 @@ export function copyPart(doc, id, { linked = false } = {}) {
   for (const f of doc.features) if (parts.has(f.part)) features.set(f.id, 'f' + ++seq);
   const newParts = ids.map((p) => {
     const old = partById(doc, p),
-      copy = renamed(old, features, parts);
-    return p === id ? { ...copy, name: copyName(doc, old.name), parent: old.parent ?? null } : copy;
+      { pin, ...copy } = renamed(old, features, parts),
+      // a pin on a part copied with it is the copy's; one on a part outside would close a loop it is not in
+      own = pin && parts.has(old.pin.on.part) ? { ...copy, pin } : copy;
+    return p === id ? { ...own, name: copyName(doc, old.name), parent: old.parent ?? null } : own;
   });
   const newFeatures = doc.features.filter((f) => parts.has(f.part)).map((f) => renamed(f, features, parts));
   const bodies = { ...doc.bodies };
@@ -477,8 +488,8 @@ export function unlinkPart(doc, id) {
   if (!partById(doc, link.link)) throw Error('The part this copy is linked to no longer exists.');
   const copied = copyPart(doc, link.link);
   let next = updatePart(copied.doc, copied.id, (p) => {
-    const { hidden, joint, description, ...rest } = p;
-    // the copy's own joint and description, not the original's
+    const { hidden, joint, description, pin, ...rest } = p;
+    // the copy's own joint, pin and description, not the original's
     return {
       ...rest,
       name: link.name,
@@ -488,11 +499,16 @@ export function unlinkPart(doc, id) {
       ...(link.hidden ? { hidden: true } : {}),
       ...(link.joint ? { joint: structuredClone(link.joint) } : {}),
       ...(link.description ? { description: link.description } : {}),
+      ...(link.pin ? { pin: structuredClone(link.pin) } : {}),
     };
   });
-  // What stood under the link now stands under the copy, and what followed its joint follows the copy's;
-  // other links to the link's source are untouched.
-  const onCopy = (p) => (p.joint?.follows?.part === id ? { ...p, joint: { ...p.joint, follows: { ...p.joint.follows, part: copied.id } } } : p);
+  // What stood under the link now stands under the copy, what followed its joint follows the copy's, and
+  // what was pinned to it is pinned to the copy; other links to the link's source are untouched.
+  const onCopy = (p) => {
+    let q = p.joint?.follows?.part === id ? { ...p, joint: { ...p.joint, follows: { ...p.joint.follows, part: copied.id } } } : p;
+    if (q.pin?.on.part === id) q = { ...q, pin: { ...q.pin, on: { ...q.pin.on, part: copied.id } } };
+    return q;
+  };
   next = { ...next, parts: next.parts.filter((p) => p.id !== id).map((p) => onCopy(p.parent === id ? { ...p, parent: copied.id } : p)) };
   next = { ...next, features: next.features.map((f) => (f.type === 'combine' && f.tools?.includes(id) ? { ...f, tools: f.tools.map((t) => (t === id ? copied.id : t)) } : f)) };
   return { doc: next, id: copied.id };

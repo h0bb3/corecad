@@ -1,0 +1,130 @@
+<!doctype html><meta charset="utf-8"><title>Loops that close</title><script type="module">
+import {test,eq,ok,near,run} from './harness.js';
+import {createDocument} from '../src/doc/model.js';
+import {validateDocument,serialize,parse} from '../src/doc/schema.js';
+import {makePart,addPart,updatePart,partById,copyPart,unlinkPart,removePart,worldOf} from '../src/doc/parts.js';
+import {addJoint,driveJoint,followJoint} from '../src/doc/joints.js';
+import {setPin,pinGap,loopOf,loopsThrough,moveJoint,closeLoops,validatePin,HELD} from '../src/doc/loops.js';
+import * as Mat from '../src/core/mat.js';
+
+const R=10,L=40; // the crank's throw and the rod's length
+/** An engine: a crank turning on its z axis at the origin, a piston sliding along x, and a rod that hangs on
+ *  the piston by its wrist pin and is pinned to the crank's pin at its other end. Crank at 0: all in a line. */
+function engine({pistonLimits={},pin=true}={}){
+ let d=createDocument('Engine');
+ const add=(data)=>{const m=makePart(d,data);d=addPart(m.doc,m.part);return m.part.id;};
+ const E=add({name:'Engine',group:true});
+ const C=add({name:'Crank',parent:E});
+ const P=add({name:'Piston',parent:E,pos:[R+L,0,0]});
+ const Rd=add({name:'Rod',parent:P});
+ d=addJoint(d,C,{type:'revolute',at:[0,0,0],axis:[0,0,1]});
+ d=addJoint(d,P,{type:'slider',at:[0,0,0],axis:[1,0,0],...pistonLimits});
+ d=addJoint(d,Rd,{type:'revolute',at:[0,0,0],axis:[0,0,1]});
+ if(pin)d=setPin(d,Rd,{at:[-L,0,0],axis:[0,0,1],on:{part:C,at:[R,0,0],axis:[0,0,1]}});
+ return {d,E,C,P,Rd};
+}
+const value=(d,id)=>partById(d,id).joint.value;
+const gap=(d,id)=>pinGap(d,partById(d,id)).gap;
+/** Where the piston stands for a crank angle: the rod reaches from the crank's pin back to the line. */
+const pistonAt=(deg)=>{const t=deg*Math.PI/180;return R*Math.cos(t)+Math.sqrt(L*L-(R*Math.sin(t))**2)-(R+L);};
+
+test('a pin closes a loop: the crank turned, the piston and the rod go where the rod reaches',()=>{
+ const {d,C,P,Rd}=engine();
+ eq(loopOf(d,partById(d,Rd)),[Rd,P,C],'from the rod up to the engine, and from the crank up to it');
+ eq(loopsThrough(d,C).map(p=>p.id),[Rd]);
+ eq(gap(d,Rd),0,'in a line, it holds');
+ eq(validateDocument(d),[]);
+ for(const deg of [30,90,180,270,360]){
+  const r=moveJoint(d,C,deg);
+  ok(!r.problem,r.problem);
+  near(value(r.doc,P),pistonAt(deg),1e-6,`piston, crank at ${deg}°`);
+  ok(gap(r.doc,Rd)<1e-6,`the pin holds at ${deg}°`);
+  eq(value(r.doc,C),deg,'the crank is where it was put');
+ }
+ const at90=moveJoint(d,C,90).doc;
+ near(value(at90,Rd),-Math.asin(R/L)*180/Math.PI,1e-6,'the rod leans down to the crank\'s pin');
+ // the crank turned the other way: the piston comes back the same, the rod leans the other way
+ const back=moveJoint(d,C,-90).doc;
+ near([value(back,P),value(back,Rd)],[pistonAt(90),Math.asin(R/L)*180/Math.PI],1e-6);
+});
+
+test('moved from the piston, the crank follows the way it was going; past a dead centre it cannot',()=>{
+ const {d,C,P}=engine();
+ const at90=moveJoint(d,C,90).doc;
+ const pushed=moveJoint(at90,P,pistonAt(120));
+ ok(!pushed.problem,pushed.problem);
+ near(value(pushed.doc,C),120,1e-5,'pushed in, the crank goes on round the way it stood');
+ const r=moveJoint(at90,P,5);
+ ok(/the loop that Rod's pin closes on Crank cannot close/.test(r.problem),r.problem);
+ ok(/Piston goes as far as -?0(\.\d+)? mm that way/.test(r.problem),r.problem);
+ near(value(r.doc,P),0,0.02,'the rod is straight at its furthest');
+});
+
+test('a joint in the loop is kept inside its limits, and the move is refused where it would leave them',()=>{
+ const {d,C,P}=engine({pistonLimits:{min:-15,max:0}});
+ const r=moveJoint(d,C,180);
+ ok(/With Crank at \d+(\.\d+)?°, Piston would slide to -1[5-9]\.\d+ mm, past its limits \(from -15 mm to 0 mm\)\. Crank goes as far as \d+(\.\d)?° that way\./.test(r.problem),r.problem);
+ const far=+r.problem.match(/as far as (\d+(\.\d)?)°/)[1];
+ near(pistonAt(far),-15,0.05,'it stops where the piston does');
+ ok(value(r.doc,P)>=-15-1e-9,'what it gives back is inside');
+});
+
+test('made, a pin closes its loop the least it can; a loop with nothing to move is said',()=>{
+ let {d,C,P,Rd}=engine({pin:false});
+ d=driveJoint(d,Rd,5); // the rod leans off the crank's pin
+ d=setPin(d,Rd,{at:[-L,0,0],axis:[0,0,1],on:{part:C,at:[R,0,0],axis:[0,0,1]}});
+ ok(gap(d,Rd)>3,'open');
+ const r=closeLoops(d);
+ ok(!r.problem,r.problem);
+ ok(gap(r.doc,Rd)<1e-6,'closed');
+ ok(Math.abs(value(r.doc,Rd))<5,'the rod came back towards the line');
+ // two plates, no joints between them
+ let q=createDocument('Plates');
+ const a=makePart(q,{name:'Plate A'});q=addPart(a.doc,a.part);
+ const b=makePart(q,{name:'Plate B',pos:[0,5,0]});q=addPart(b.doc,b.part);
+ q=setPin(q,a.part.id,{at:[0,0,0],axis:[0,0,1],on:{part:b.part.id,at:[0,0,0],axis:[0,0,1]}});
+ ok(/Nothing between Plate A and Plate B can move/.test(closeLoops(q).problem),closeLoops(q).problem);
+ // a pin whose lines are crossed cannot be brought onto each other by joints that turn about z
+ const crossed=setPin(engine({pin:false}).d,Rd,{at:[-L,0,0],axis:[1,0,0],on:{part:C,at:[R,0,0],axis:[0,0,1]}});
+ ok(/stay 90° apart/.test(closeLoops(crossed).problem),closeLoops(crossed).problem);
+});
+
+test('pins are checked, saved, copied with what they hold on to, and let go when it goes',()=>{
+ const {d,E,C,P,Rd}=engine();
+ eq(validatePin({pin:{at:[0,0,0],axis:[0,0,2],on:{part:C,at:[0,0,0],axis:[0,0,1]}}},'Rod'),['Rod: a pin is a point "at" and an "axis" of length 1, and "on": the part it is held on, with its point and axis.']);
+ eq(validateDocument(setPin(d,Rd,{...partById(d,Rd).pin,on:{...partById(d,Rd).pin.on,part:Rd}})),['Rod: a part cannot be pinned to itself.']);
+ eq(parse(serialize(d)).parts.find(p=>p.id===Rd).pin,partById(d,Rd).pin);
+ const c=copyPart(d,E);
+ const [C2]=c.doc.parts.filter(p=>p.parent===c.id&&p.name.startsWith('Crank')).map(p=>p.id);
+ const R2=c.doc.parts.find(p=>p.name.startsWith('Rod')&&p.id!==Rd);
+ eq(R2.pin.on.part,C2,'a copied engine: its rod is pinned to its own crank');
+ eq(moveJoint(c.doc,C2,90).doc.parts.find(p=>p.id===C).joint.value,0,'and turns without the first');
+ const broken=setPin(c.doc,Rd,{...partById(d,Rd).pin,on:{...partById(d,Rd).pin.on,at:[500,0,0]}});
+ ok(!moveJoint(broken,C2,90).problem,'the first engine\'s loop open past mending does not stop the second');
+ eq(copyPart(d,Rd).doc.parts.at(-1).pin,undefined,'a rod copied alone is pinned to nothing');
+ eq(partById(removePart(d,C),Rd).pin,undefined,'its crank gone, the rod is let go');
+ // a linked copy of the crank that the rod is pinned to, unlinked: the rod is pinned to what it becomes
+ const l=copyPart(d,C,{linked:true});
+ let u=setPin(l.doc,Rd,{...partById(d,Rd).pin,on:{...partById(d,Rd).pin.on,part:l.id}});
+ u=unlinkPart(u,l.id);
+ eq(partById(u.doc,Rd).pin.on.part,u.id);
+ eq(validateDocument(u.doc),[]);
+});
+
+test('a gear that drives the crank: what follows and what closes a loop move together',()=>{
+ let {d,E,C,P,Rd}=engine();
+ const g=makePart(d,{name:'Gear',parent:E,pos:[0,-30,0]});d=addPart(g.doc,g.part);
+ d=addJoint(d,g.part.id,{type:'revolute',at:[0,0,0],axis:[0,0,1]});
+ d=followJoint(d,C,g.part.id,-0.5);
+ eq(loopsThrough(d,g.part.id).map(p=>p.id),[Rd],'the gear moves the crank, so it moves the loop');
+ const r=moveJoint(d,g.part.id,-180);
+ ok(!r.problem,r.problem);
+ eq(value(r.doc,C),90);
+ near(value(r.doc,P),pistonAt(90),1e-6);
+ const t0=performance.now();
+ moveJoint(d,C,720);
+ ok(performance.now()-t0<2000,`two turns in ${Math.round(performance.now()-t0)} ms`);
+});
+
+run();
+</script>

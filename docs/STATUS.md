@@ -26,7 +26,8 @@ What it does:
   stands under its parent, the axis taken from a hole, a pin, an edge or a
   face, with limits; moved by command or dragged in the view. Joints that
   move together at a ratio (gears, a rack and its pinion, a screw), from any
-  of them.
+  of them; loops that close (an engine's crank, rod and piston, four bars),
+  a pin holding a part's free end on another.
 - **Descriptions**: the project, every part and group and every feature says
   what it is, what it is for and why it is made so, as comments do in code;
   agents are told to read them first and to write them.
@@ -53,9 +54,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 61 commands behind `window.corecad.run`, 69 where the page has a store
+- **For an agent**: 62 commands behind `window.corecad.run`, 70 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 70 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 71 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -69,7 +70,7 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 185 tests in 22 pages (2026-11-28); the kernel pages run
+- `python tools/run_tests.py`: 195 tests in 23 pages (2026-11-29); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -1284,7 +1285,7 @@ The owner asked to go on with joints that move together.
   joint, never round in a ring; `validateFollows` refuses a project whose
   values do not agree with what they follow.
 - **What goes**: a follower whose joint or part is gone moves on its own
-  (`dropLooseFollows` in `removePart`, `removeJoint`, `ungroup`). A copy of a
+  (`dropLoose` in `removePart`, `removeJoint`, `ungroup`). A copy of a
   group copies what follows what inside it (ids are renamed with it); a copy
   of one follower follows what it followed. `unlink_part` hands the link's
   followers to the copy it becomes. In a linked import the links are the
@@ -1303,8 +1304,56 @@ The owner asked to go on with joints that move together.
   pinion's ring dragged 40° by hand with the others following, one undo
   step; saved and read).
 
-Not done: loops that close (a crank and its rod, four bars), where one joint
-is not a fixed ratio of another.
+Not done then: loops that close (a crank and its rod, four bars), where one
+joint is not a fixed ratio of another. Done the same day: below.
+
+## Loops that close (2026-11-29)
+
+The crank and its rod, which `follow_joint` cannot do: how far the piston
+goes is not a fixed ratio of how far the crank turns.
+
+- **`pin_part`** holds a line of a part (the hole at a rod's free end) on a
+  line of another (the crank's pin): `pin: {at, axis, on: {part, at, axis}}`
+  (`src/doc/loops.js`). The part hangs on its own joint at its other end, so
+  a pin closes a loop of joints: from each of the two parts up to the first
+  part both stand under (`loopOf`). One more joint kind was not needed: the
+  pin is the second hinge of the rod, and the joints are the unknowns.
+- **Solved numerically** (`moveJoint`): the driven joint (and what follows
+  it) is set, then Levenberg-Marquardt moves the other joints in the loops
+  (each set of joints that follow each other as one unknown, by its first)
+  the least it can until every pin holds (the point off the other line, and
+  the turn between the lines, weighed 1 radian as 50 mm). It goes in steps
+  of 2° or 1 mm from where it stands, so each joint keeps to its branch: the
+  rod stays on its side of the crank, a crank pushed from its piston goes on
+  round. Where it cannot close or a joint in the loop would pass its limits,
+  it halves the last step to say how far it goes. One turn of a crank on a
+  model of 44 parts: 0.4 s; a drag step 0.3 ms.
+- **When a part in a loop is placed** (`move_part`, or by hand), the loop is
+  closed again, the least the joints can (`closeLoops`); when it cannot be,
+  the move is kept and said (`loop_open`), and the pin shows `holds: false`.
+- **What goes**: a pin on a part that goes is taken off (`dropLoose`, which
+  also frees followers). A copy of a group keeps its pins inside it; a part
+  copied alone is pinned to nothing; `unlink_part` re-pins what was pinned
+  to the link onto the copy it becomes. An import update is refused when it
+  drops a part a pin outside it holds on to.
+- **In the page**: the drag closes the loop at every step from where it
+  stands on the screen, and stops where it cannot go on (the reason as a
+  toast when it is let go); the pins show as small rings on their lines; the
+  actions say which loop a joint is in and what moves with it.
+- 62 commands (70 with shared folders).
+- Tests: `test/loops.test.html` (6: a crank turned all the way round with the
+  piston where the rod reaches; pushed from the piston past and up to its
+  furthest; a limit in the loop, said with how far it goes; a pin made on an
+  open loop, a loop with nothing to move, crossed lines; checked, saved,
+  copied with its engine, let go, unlinked; a gear that drives the crank, two
+  turns timed). `tools/e2e_joints.py`: an engine made by command (a crank with
+  a hole, a piston, a rod with two holes), pinned, turned to 90° and 180°,
+  refused at the piston's limit, pushed from the piston, its crank moved and
+  the loop closed again, refused pins; by hand, the crank's ring dragged 40°
+  with the piston and rod following, one undo step; saved and read.
+
+Not done: a part held at two points without a joint of its own (it hangs on
+one), ball joints, cams, a joint driven through time (an animation).
 
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 

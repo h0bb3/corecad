@@ -15,7 +15,7 @@
 // Pure functions of the document. doc/parts.js `localOf` applies a joint (`jointMatrix`), so
 // everything that places parts (the view, combines, export, drawings) sees it where it stands.
 import * as Mat from '../core/mat.js';
-import { partById, updatePart, worldOf, localOf, jointMatrix, dropLooseFollows } from './parts.js';
+import { partById, updatePart, worldOf, localOf, jointMatrix, dropLoose } from './parts.js';
 
 /** @typedef {{ part: string, ratio: number, offset: number }} Follows  its value is offset + ratio × part's joint's */
 /** @typedef {{ type: 'revolute' | 'slider', at: number[], axis: number[], value: number, min?: number, max?: number, follows?: Follows }} Joint */
@@ -68,7 +68,7 @@ export function addJoint(doc, id, { type, at, axis, min, max }) {
 
 /** Takes a part's joint off; the part stays where it stands now, and joints that followed it move on their own. */
 export function removeJoint(doc, id) {
-  return dropLooseFollows(
+  return dropLoose(
     updatePart(doc, id, (p) => {
       const { joint: _, ...rest } = p;
       return { ...rest, ...Mat.toPlacement(localOf(p)) };
@@ -100,7 +100,7 @@ export function keepValues(from, to) {
   });
 }
 
-export { jointMatrix, dropLooseFollows };
+export { jointMatrix, dropLoose };
 export const jointOf = (doc, id) => partById(doc, id)?.joint ?? null;
 
 // ---- joints that move together: gears, a rack and its pinion, a screw and its nut
@@ -253,7 +253,7 @@ export function followJoint(doc, id, leader, ratio) {
 /** After a linked import is brought to another version: the joints that follow others stand where those
  *  put them; one that cannot (its own limits) moves on its own from where it stands. */
 export function settleFollowers(doc) {
-  let next = dropLooseFollows(doc);
+  let next = dropLoose(doc);
   for (const root of next.parts.filter((p) => p.joint && !p.joint.follows)) {
     const { order } = jointSet(next, root.id);
     for (const mid of order.slice(1)) {

@@ -7,7 +7,7 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
 
 - [docs/STATUS.md](docs/STATUS.md): where it stands, what is decided, what
   is open for the owner, what is next, and the log of all work.
-- [docs/COMMANDS.md](docs/COMMANDS.md): the 61 commands (69 with shared
+- [docs/COMMANDS.md](docs/COMMANDS.md): the 62 commands (70 with shared
   folders), and the rule of one way to do each thing.
 - [docs/KERNEL_NOTES.md](docs/KERNEL_NOTES.md) before touching the kernel:
   OpenCascade gets several things wrong without saying so (threads, see
@@ -28,7 +28,7 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
 ## Routine
 
 - After any change to a page file: `python tools/stamp.py`.
-- Tests: `python tools/run_tests.py` (185 tests in 22 pages), then
+- Tests: `python tools/run_tests.py` (195 tests in 23 pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`,
   `e2e_api.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
   `e2e_bridge.py`, `e2e_view.py` and `e2e_share.py`; `e2e_joints.py`. Set `PYTHONIOENCODING=utf-8`.
@@ -45,11 +45,11 @@ For the next agent, on 2026-11-28. `main` is clean, pushed and published
 ## Open threads
 
 - **Joints and descriptions** (2026-11-28, STATUS.md "Joints and
-  descriptions"), and **linked joints** (2026-11-29, `follow_joint`: gears, a
-  rack, a screw): done and tested. Not done: mates that pull parts together,
-  loops that close (crank and rod, four bars), a ball joint, a button that
-  springs back, an animation through a joint's range, joints in the
-  headset.
+  descriptions"), **linked joints** (2026-11-29, `follow_joint`: gears, a
+  rack, a screw) and **loops that close** (2026-11-29, `pin_part`: a crank,
+  its rod and piston): done and tested. Not done: mates that pull parts
+  together, a ball joint, cams, a button that springs back, an animation
+  through a joint's range, joints in the headset.
 
 - **Shared folders** (2026-11-28, STATUS.md "Shared folders and linked
   imports"): live since 2026-11-29 (the store, `/CoreCAD/folders` and relay

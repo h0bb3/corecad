@@ -82,6 +82,15 @@ all their limits (`jointRange`); a joint follows one other, never round in a
 ring, and a project whose values do not agree with what they follow is
 refused (`validateFollows`).
 
+A part may be pinned to another: `pin: {at, axis, on: {part, at, axis}}`, a
+line of its own (in its frame) held on a line of `on.part` (in that part's
+frame). The pin closes a loop of joints (from each of the two parts up to
+the first part both stand under, `loopOf`); moving a joint in it moves the
+others the least they can to keep the pin on its line, in steps, numerically
+(Levenberg-Marquardt over the values of the joints in the loop, each set of
+joints that follow each other as one, `doc/loops.js`). The values are kept
+in the project; a pin that does not hold is shown, not refused.
+
 `meta.description`, a part's `description` and a feature's `description` are
 plain text (at most 4000 characters): what it is, what it is for and why. A
 feature's is not part of its geometry key: describing it rebuilds nothing.

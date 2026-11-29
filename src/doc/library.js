@@ -128,6 +128,7 @@ function usersOf(doc, partIds) {
     if (f.type === 'combine' && !partIds.has(f.part) && (f.tools ?? []).some((t) => partIds.has(t))) out.push(`${f.name} of ${partById(doc, f.part)?.name ?? f.part}`);
   for (const d of doc.drawings ?? []) if (partIds.has(d.part)) out.push(`the drawing ${d.name}`);
   for (const p of doc.parts) if (p.joint?.follows && partIds.has(p.joint.follows.part) && !partIds.has(p.id)) out.push(`the joint of ${p.name}`);
+  for (const p of doc.parts) if (p.pin && partIds.has(p.pin.on.part) && !partIds.has(p.id)) out.push(`the pin of ${p.name}`);
   return out;
 }
 

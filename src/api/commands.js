@@ -28,7 +28,8 @@ import { partById, featuresOf, worldOf, makePart, addPart, updatePart, removePar
 import { PALETTE, colorFrom } from './colors.js';
 import * as Mat from '../core/mat.js';
 import { sizeOf, between, total, axisOf } from './measure3d.js';
-import { JOINT_TYPES, UNIT, addJoint, removeJoint, driveJoint, jointProblem, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followJoint, followProblem, followersOf } from '../doc/joints.js';
+import { JOINT_TYPES, UNIT, addJoint, removeJoint, jointProblem, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followJoint, followProblem, followersOf } from '../doc/joints.js';
+import { setPin, pinGap, pinHolds, loopOf, loopsThrough, moveJoint, closeLoops } from '../doc/loops.js';
 import { descriptionProblem, MAX_DESCRIPTION } from '../doc/features.js';
 import { faceRefFrom, edgeRefFrom, topoOfBody } from '../doc/refs.js';
 import { canonicalFrame, toLocal } from '../core/plane.js';
@@ -266,6 +267,21 @@ export const TOOLS = [
       ),
     },
     ['follows']
+  ),
+  tool(
+    'pin_part',
+    'Closes a loop, as the rod of an engine does between its piston and its crank, or the coupler of a four-bar linkage between its two cranks: a line of the part (the axis of the hole at the rod\'s free end) is held on a line of another part (the axis of the crank\'s pin), so that it turns about that line freely but stays on it. The part hangs on its own joint at its other end (the rod stands under the piston and turns on the wrist pin), so the pin closes a loop of joints, from each of the two parts up to the first part both stand under: whenever one of them is moved (edit_joint, or by hand), the others move to keep the loop closed, each the least it can, and a move is refused where the loop cannot close or a joint in it would pass its limits. Made, the joints in the loop move the least they can to close it; refused when they cannot. A part has one pin; pinning it again takes its place; on: null takes it off. The lines are taken from the model as it is now. Answers the part, with its pin, and the joints that moved.',
+    {
+      part: PART_ARG,
+      axis: {
+        description:
+          'The line of the part itself that is held: as add_joint\'s axis ("x", "y" or "z" through its origin; or a face or an edge of its own: "this", { "face": index }, { "edge": index }, a side name). A round face or a circular edge gives its axis: the hole at a rod\'s end.',
+      },
+      on: {
+        description:
+          'The line of the other part it is held on: { "part": id or name, with "face", "edge" or "side" as for axis, or "axis": "x", "y" or "z" (its own) }: the crank\'s pin. Or "this": the face or edge the person has selected (whose part it is). null: the pin taken off.',
+      },
+    }
   ),
   tool('delete_joint', 'Takes a part\'s joint off. The part stays where it stands now: its position and rotation become those. Joints that followed it move on their own from then on.', { part: PART_ARG }),
   tool(
@@ -856,6 +872,7 @@ export function createCommands(app) {
         position: round(p.pos),
         rotation: round(p.rot),
         ...(p.joint ? { joint: jointRow(d, p) } : {}),
+        ...(p.pin ? { pin: pinRow(d, p) } : {}),
         ...(p.hidden ? { hidden: true } : {}),
         ...(p.color ? { color: p.color } : {}),
         ...(p.paint?.length ? { painted_faces: p.paint.length } : {}),
@@ -878,6 +895,9 @@ export function createCommands(app) {
       leader ? `it moves with ${leader.name} (${leader.id}), ${round(j.follows.ratio, 6)} times as far` : '',
       followers.length ? `${followers.map((x) => `${x.name} (${x.id})`).join(', ')} ${followers.length > 1 ? 'move' : 'moves'} with it` : '',
       together ? (rangeText(range) ? `with what moves with it, it can go ${rangeText(range)}` : 'nothing that moves with it has limits') : '',
+      ...loopsThrough(d, p.id).map(
+        (x) => `it is in the loop that the pin of ${x.name} (${x.id}) closes: moving it moves ${loopOf(d, x).filter((y) => y !== p.id).map((y) => partById(d, y).name).join(', ')} to keep the loop closed`
+      ),
     ].filter(Boolean);
     return {
       type: j.type,
@@ -892,6 +912,26 @@ export function createCommands(app) {
       moves: `${j.type === 'revolute' ? 'turns about' : 'slides along'} the line through "through" along "along"${rangeText(j) ? ', ' + rangeText(j) : ''}; at ${valueText(j)} now${said.length ? '; ' + said.join('; ') : ''}. position and rotation are where it stands at 0.`,
     };
   }
+  /** A part's pin as get_state shows it: its line in space, what it is held on, whether it holds, the loop it closes. */
+  function pinRow(d, p) {
+    const g = pinGap(d, p),
+      on = partById(d, p.pin.on.part),
+      loop = loopOf(d, p);
+    return {
+      on: p.pin.on.part,
+      through: round(g.through),
+      along: round(g.along),
+      holds: pinHolds(g),
+      ...(pinHolds(g) ? {} : { gap: round(g.gap, 3), angle: round(g.angle, 3) }),
+      loop,
+      closes: `its line through "through" along "along" is held on a line of ${on.name}; the loop runs through the joints of ${
+        loop.map((x) => partById(d, x).name).join(', ') || 'nothing (no joint can move it)'
+      }, which move together to keep it closed.`,
+    };
+  }
+  /** The joints whose values differ between two documents, but `except`'s: [{ part, value }]. */
+  const movedJoints = (before, after, except) =>
+    after.parts.filter((x) => x.joint && x.id !== except && Math.abs((partById(before, x.id)?.joint?.value ?? 0) - x.joint.value) > 1e-9).map((x) => ({ part: x.id, value: round(x.joint.value) }));
   const partOutcome = (pid, more = {}) => ({ part: partRows().find((x) => x.id === pid) ?? null, ...more, problems: problems(), bodies: bodyRows() });
 
   function sketchInfo(f) {
@@ -1918,7 +1958,10 @@ export function createCommands(app) {
       if (a.parent !== undefined) next = setParent(next, p.id, parentFrom(a.parent)); // it stays where it is in space
       const cur = partById(next, p.id);
       next = updatePart(next, p.id, { pos: vec3(a.position, 'position', cur.pos), rot: vec3(a.rotation, 'rotation', cur.rot) });
-      return partChange(next, 'Move ' + p.name, p.id);
+      // a part in a loop that is placed elsewhere: the joints in the loop close it again, or it is said that they cannot
+      const closed = closeLoops(next),
+        moved = closed.problem ? [] : movedJoints(next, closed.doc);
+      return partChange(closed.doc, 'Move ' + p.name, p.id, closed.problem ? { loop_open: closed.problem } : moved.length ? { moved_with: moved } : undefined);
     },
     async add_joint(a) {
       free();
@@ -1959,9 +2002,11 @@ export function createCommands(app) {
       if (a.value !== undefined) {
         const why = moveProblem(next, p.id, a.value);
         if (why) throw Error(why);
-        next = driveJoint(next, p.id, a.value);
-        const others = jointSet(next, p.id).order.filter((x) => x !== p.id);
-        if (others.length) more = { moved_with: others.map((x) => ({ part: x, value: round(partById(next, x).joint.value) })) };
+        const moved = moveJoint(next, p.id, a.value);
+        if (moved.problem) throw Error(moved.problem);
+        const others = movedJoints(next, moved.doc, p.id);
+        next = moved.doc;
+        if (others.length) more = { moved_with: others };
       }
       return partChange(next, a.value !== undefined ? `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, a.value)}` : `Limits of ${p.name}`, p.id, more);
     },
@@ -1981,6 +2026,38 @@ export function createCommands(app) {
       if (!Number.isFinite(a.ratio) || a.ratio === 0)
         throw Error(`"ratio" is how far ${p.name} moves for each ${l.joint.type === 'revolute' ? 'degree' : 'mm'} ${l.name} moves, in ${p.joint.type === 'revolute' ? 'degrees' : 'mm'}: a number other than 0 (negative: the other way).`);
       return partChange(followJoint(doc(), p.id, l.id, a.ratio), `${p.name} follows ${l.name}`, p.id);
+    },
+    async pin_part(a) {
+      free();
+      await settled();
+      const p = partOf(a.part);
+      if (a.on === undefined) throw Error('"on" is the line of the other part it is held on ({ "part": ..., "edge" or "face" ... }), or null to take the pin off.');
+      if (a.on === null) {
+        if (!p.pin) throw Error(`${p.name} has no pin.`);
+        return partChange(setPin(doc(), p.id, null), `Unpin ${p.name}`, p.id);
+      }
+      if (a.axis === undefined) throw Error('"axis" is the line of the part itself that is held (the hole at a rod\'s free end): as add_joint\'s axis.');
+      if (theirWord(a.axis) && theirWord(a.on)) throw Error('"axis" and "on" cannot both be what the person has selected: name one of them.');
+      const own = jointAxis(p, a.axis);
+      let q, line;
+      if (theirWord(a.on)) {
+        const picks = picksFrom(a.on);
+        if (picks.length !== 1) throw Error(`${picks.length} faces and edges are selected: "on" is one of them.`);
+        q = partById(doc(), picks[0].body.part);
+        line = jointAxis(q, a.on);
+      } else {
+        if (!a.on || typeof a.on !== 'object' || Array.isArray(a.on) || a.on.part === undefined)
+          throw Error('"on" says whose line it is held on: { "part": id or name, and "face", "edge", "side" or "axis" }.');
+        q = partOf(a.on.part);
+        const { part: _, axis, ...rest } = a.on;
+        line = jointAxis(q, axis !== undefined ? axis : rest);
+      }
+      if (q.id === p.id) throw Error(`${p.name} cannot be pinned to itself: "on" is a line of another part.`);
+      const pinned = setPin(doc(), p.id, { at: own.at, axis: own.axis, on: { part: q.id, at: line.at, axis: line.axis } }),
+        closed = closeLoops(pinned);
+      if (closed.problem) throw Error(closed.problem);
+      const moved = movedJoints(pinned, closed.doc);
+      return partChange(closed.doc, `Pin ${p.name} to ${q.name}`, p.id, { axis_from: own.from, on_from: line.from, ...(moved.length ? { moved_with: moved } : {}) });
     },
     async delete_joint(a) {
       free();

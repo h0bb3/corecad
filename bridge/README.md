@@ -113,7 +113,7 @@ The public CoreCAD connects to the relay mounted at `vibedit.app/CoreCAD`
 points a page at a relay on your own machine instead; only localhost is
 accepted there.
 
-Relay 0.3.0 takes 128 tools from a tab (64 before): CoreCAD has 69 commands
+Relay 0.3.0 takes 128 tools from a tab (64 before): CoreCAD has 70 commands
 where it has shared folders.
 
 ## The store: shared folders and files

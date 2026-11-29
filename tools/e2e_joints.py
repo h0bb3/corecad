@@ -265,6 +265,83 @@ def run(p, url='index.html?test=1'):
     p.screenshot(shots / 'joints_gears.png')
     step('by hand: the pinion\'s ring dragged 40°; the gear and the rack move with it, one undo step; the slider stops at the rack\'s end')
 
+    # ---- a loop that closes: an engine's crank, its piston, and the rod between them, pinned to the crank
+    Y, throw, rod_length = 150, 10, 40
+    crank = part('Crank')
+    s = call('add_sketch', plane='XY', part=crank)
+    call('add_to_sketch', sketch=s['id'], shapes=[{'type': 'rectangle', 'center': [5, 0], 'width': 20, 'height': 10},
+                                                   {'type': 'circle', 'center': [throw, 0], 'diameter': 6}])
+    call('extrude', sketch=s['id'], distance=5)
+    call('move_part', part=crank, position=[0, Y, 0])
+    piston = block('Piston', [16, 16, 16], position=[throw + rod_length, Y, 0])
+    rod = part('Rod')
+    s = call('add_sketch', plane='XY', part=rod)
+    call('add_to_sketch', sketch=s['id'], shapes=[{'type': 'rectangle', 'center': [-rod_length / 2, 0], 'width': rod_length + 12, 'height': 10},
+                                                   {'type': 'circle', 'center': [0, 0], 'diameter': 6},
+                                                   {'type': 'circle', 'center': [-rod_length, 0], 'diameter': 6}])
+    call('extrude', sketch=s['id'], distance=4)
+    call('move_part', part=rod, position=[throw + rod_length, Y, 6])
+    call('move_part', part=rod, parent=piston)                         # it hangs on the piston, by its wrist pin
+    call('add_joint', part=crank, type='revolute', axis='z')
+    call('add_joint', part=piston, type='slider', axis='x', min=-15, max=0)
+    call('add_joint', part=rod, type='revolute', axis='z')
+
+    def hole_at(pid, x):
+        edges = call('list_edges', part=pid, edges={'kind': 'circle'})[0]['edges']
+        return min(edges, key=lambda e: abs(e['center'][0] - x) + abs(e['center'][1] - Y))['edge']
+    pinned = call('pin_part', part=rod, axis={'edge': hole_at(rod, throw)}, on={'part': crank, 'edge': hole_at(crank, throw)})
+    pin = pinned['part']['pin']
+    assert pin['on'] == crank and pin['holds'] is True and pin['loop'] == [rod, piston, crank] and 'moved_with' not in pinned, pinned
+    near(pin['through'][:2], [throw, Y], 1e-3, 'the pin is at the end of the rod, on the crank\'s')
+
+    def piston_at(deg):                                               # where the rod reaches from the crank's pin
+        t = math.radians(deg)
+        return throw * math.cos(t) + math.sqrt(rod_length ** 2 - (throw * math.sin(t)) ** 2) - (throw + rod_length)
+    out = call('edit_joint', part=crank, value=90)
+    moved = {x['part']: x['value'] for x in out['moved_with']}
+    near([moved[piston], moved[rod]], [piston_at(90), -math.degrees(math.asin(throw / rod_length))], 1e-3, 'the crank a quarter round: the piston drawn in, the rod leaning')
+    assert row(rod)['pin']['holds'] is True
+    assert 'in the loop that the pin of Rod (%s) closes: moving it moves Rod, Piston' % rod in row(crank)['joint']['moves'], row(crank)['joint']['moves']
+    err = fails('edit_joint', 'Piston would slide to', part=crank, value=180)   # the piston may go 15 mm in, and would go 20
+    assert 'past its limits (from -15 mm to 0 mm). Crank goes as far as' in err, err
+    assert row(crank)['joint']['value'] == 90, 'a refused move moves nothing'
+    call('edit_joint', part=piston, min=-25)
+    call('edit_joint', part=crank, value=180)
+    near(row(piston)['joint']['value'], -20, 1e-3, 'the crank half round: the piston drawn in by twice its throw')
+    call('edit_joint', part=crank, value=200)                         # past the dead centre, where the piston cannot say which way
+    call('edit_joint', part=piston, value=piston_at(250))               # moved from the piston: the crank goes on round
+    near(row(crank)['joint']['value'], 250, 1e-3, 'pushed from the piston, the crank goes on the way it was going')
+    call('edit_joint', part=crank, value=90)
+    out = call('move_part', part=crank, position=[0, Y + 2, 0])         # the crank's bearing moved: the loop closes again
+    assert row(rod)['pin']['holds'] is True and out.get('moved_with'), out.get('moved_with')
+    call('undo')
+    fails('pin_part', 'cannot be brought onto Plate\'s line', part=gear, axis='z', on={'part': plate, 'axis': 'z'})
+    fails('pin_part', 'cannot be pinned to itself', part=rod, axis='z', on={'part': rod, 'axis': 'x'})
+    call('pin_part', part=rod, on=None)
+    assert 'pin' not in row(rod)
+    call('undo')
+    step('a rod pinned to a crank closes a loop: the crank turned, the piston and the rod follow; refused at the piston\'s limit; pushed from the piston; closed again when the crank is moved')
+
+    # by hand: the crank's ring, 40° round; the piston and the rod go with it, in one undo step
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % rod)
+    p.wait('!!document.querySelector("#browser-actions .joint-together")')
+    said = p.js('document.querySelector("#browser-actions .joint-together").textContent')
+    assert said == "In the loop Rod's pin closes: Piston, Crank move with it. Pinned to Crank.", said
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % crank)
+    call('set_view', view='top')
+    h = p.js('corecad.jointHandle')
+    assert h and h['part'] == crank and h['value'] == 90, h
+    p.move(h['x'], h['y'])
+    p.drag(h['x'], h['y'], *h['ahead'], steps=20)
+    p.wait('!corecad.busy')
+    near([row(crank)['joint']['value'], row(piston)['joint']['value']], [130, piston_at(130)], 1e-3, 'turned 40° by hand, the piston with it')
+    assert row(rod)['pin']['holds'] is True
+    assert call('undo')['undone'] == 'Turn Crank to 130°'
+    near(row(piston)['joint']['value'], piston_at(90), 1e-3, 'undone together')
+    call('redo')
+    p.screenshot(shots / 'joints_engine.png')
+    step('by hand: the crank\'s ring dragged 40°; the piston and the rod keep to it, one undo step')
+
     # ---- saved and opened again, joints and descriptions are there
     doc = call('get_document')
     call('new_document')
@@ -272,7 +349,8 @@ def run(p, url='index.html?test=1'):
     st = call('get_state')
     assert st['description'].startswith('A small cabinet') and next(x for x in st['parts'] if x['id'] == door)['joint']['value'] == after
     assert next(x for x in st['parts'] if x['id'] == rack)['joint']['follows']['part'] == pinion
-    step('a project keeps its joints, where they stand and what they follow, and its descriptions')
+    assert next(x for x in st['parts'] if x['id'] == rod)['pin']['holds'] is True
+    step('a project keeps its joints, where they stand and what they follow, its pins, and its descriptions')
 
     errors = p.errors()
     assert not errors, errors

@@ -65,6 +65,7 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | a part that turns and slides | a group with a slider joint, and the part in it with a revolute one |
 | opening the door, pressing the button | `edit_joint` with `value` |
 | gears that mesh, a rack and its pinion, a screw in its nut | a joint for each, then `follow_joint` with the `ratio` between them ([Joints that move together](#joints-that-move-together)) |
+| an engine's crank, rod and piston; a four-bar linkage | the rod under the piston on a revolute joint, then `pin_part` its free end onto the crank's pin ([Loops that close](#loops-that-close)) |
 | what a thing is and why | `description` with `edit_document`, `edit_part` or `edit_feature` ([Descriptions](#descriptions-what-it-is-and-why)) |
 | taking a group away | `move_part` with `parent` for each part in it, then `delete_part` |
 | moving by an offset | `get_state` for where it is, `move_part` with the new `position` |
@@ -262,8 +263,73 @@ await corecad.run('edit_joint', { part: 'Rack', value: 15.708 });   // the pinio
 - In the page, the selected part's joint shows the axes of those that move
   with it too, fainter; its actions say what it moves with; the list shows
   `⟳ -60° with Gear`. Linking is done by an agent: there is no dialog for it.
-- Not made: a loop that closes, a crank and its rod or four bars, where how
-  far one joint moves is not a fixed ratio of another.
+
+### Loops that close
+
+An engine's rod is held at both ends: on the piston by its wrist pin, and on
+the crank by the crank's pin. A part hangs on one joint, so the rod hangs on
+the piston (it stands under it, with a revolute joint about the wrist pin),
+and `pin_part` holds its other end: a line of the rod (the axis of the hole
+at its free end) is kept on a line of the crank (the axis of its pin). The
+rod turns about that line freely, but stays on it.
+
+The pin closes a loop of joints: from each of the two parts up to the first
+part both stand under (here the rod's, the piston's and the crank's). When
+one of them is moved, by `edit_joint` or by hand, the others move to keep
+the loop closed, each the least it can; what is not in the loop stays.
+
+```js
+// the crank turns on its z axis; the piston slides along x; the rod hangs on the piston at its wrist pin
+await corecad.run('move_part', { part: 'Rod', parent: 'Piston' });
+await corecad.run('add_joint', { part: 'Crank', type: 'revolute', axis: 'z' });
+await corecad.run('add_joint', { part: 'Piston', type: 'slider', axis: 'x', min: -25, max: 0 });
+await corecad.run('add_joint', { part: 'Rod', type: 'revolute', axis: 'z' });
+await corecad.run('pin_part', { part: 'Rod', axis: { edge: 4 }, on: { part: 'Crank', edge: 9 } });
+// { part: { ..., pin: { on: 'o20', holds: true, loop: ['o22', 'o21', 'o20'], through, along, closes } }, ... }
+await corecad.run('edit_joint', { part: 'Crank', value: 90 });
+// { ..., moved_with: [{ part: 'o21', value: -11.2702 }, { part: 'o22', value: -14.4775 }] }
+```
+
+- **The lines** are given as a joint's axis is: `axis` is a line of the part
+  itself (a round face or a circular edge of its own: the hole at the rod's
+  end), `on` a line of the other part with `part` saying whose (`{ part,
+  edge }`, `{ part, face }`, `{ part, side }`, `{ part, axis: "z" }`), or
+  `"this"`. They are taken from the model as it is now: a hole moved later
+  does not move its pin (pin it again).
+- **Made**, the joints in the loop move the least they can to close it, and
+  answer `moved_with`. Refused when they cannot: `Nothing between Plate A
+  and Plate B can move` (no joints in the loop), `Rod's pin cannot be
+  brought onto Crank's line by the joints between them (Rod, Piston, Crank):
+  it stays 12 mm off at best` (too far, or lines that are not parallel to
+  joints that turn about parallel axes).
+- **Moving a joint in a loop** goes there in small steps, the loop closed at
+  each, so that every joint keeps to the way it was going: the rod does not
+  jump to the other side of the crank, and a crank pushed from its piston
+  goes on round the way it was turning. A move is refused where the loop
+  cannot close (`the loop that Rod's pin closes on Crank cannot close`: the
+  rod cannot reach) or a joint in it would pass its limits (`With Crank at
+  114°, Piston would slide to -15.1245 mm, past its limits (from -15 mm to
+  0 mm). Crank goes as far as 113.1° that way.`). At a dead centre (the crank and the rod in a
+  line) a piston cannot say which way its crank is to turn: move the crank
+  there.
+- **Placed elsewhere**: when a part in a loop is moved (`move_part`, or by
+  hand), the joints in it close the loop again, the least they can
+  (`moved_with`); when they cannot, the move is kept and `loop_open` says
+  why, and `get_state` shows the pin with `holds: false` and its `gap`.
+- A part has one pin; pinning it again takes its place; `on: null` takes it
+  off. It goes when the part it is pinned to goes. A copy of a group copies
+  the pins inside it (a second engine); a part copied alone is pinned to
+  nothing. Joints that follow others (`follow_joint`) and loops work
+  together: a gear can drive a crank.
+- `get_state` gives a pinned part's `pin` (`on`, `through`, `along`,
+  `holds`, `loop`, and `gap` and `angle` while it does not hold), and a
+  joint in a loop says so in its `moves`. In the page, the selected part's
+  pin, and the pins of the loops its joint is in, show as a small ring on
+  their line; its actions say what moves with it; the list says `pinned to
+  Crank`. Pinning is done by an agent: there is no dialog for it.
+- Not made: a part held at two points without a joint of its own (a rod with
+  a pin at each end: it hangs on one), a ball joint, a cam, gears that are
+  not a fixed ratio.
 
 ## Descriptions: what it is and why
 
@@ -746,6 +812,7 @@ Arguments in brackets are optional.
 | `add_joint` | [part], type, axis, [flip], [min], [max] | A joint: the part turns about (revolute) or slides along (slider) an axis taken from the model, where it stands under its parent. |
 | `edit_joint` | [part], [value], [min], [max] | Moves a part on its joint, or changes its limits. |
 | `follow_joint` | [part], follows, [ratio] | Makes a part's joint move with another's, `ratio` times as far; `follows: null`: on its own again. |
+| `pin_part` | [part], [axis], on | Holds a line of the part on a line of another, closing a loop of joints; `on: null` takes it off. |
 | `delete_joint` | [part] | Takes a joint off; the part stays where it stands. |
 | `copy_part` | [part], [linked] | A copy of its own, or a linked copy that follows the original, where the original stands. |
 | `set_color` | color, [part], [faces] | A colour for a part, or for single faces. |
