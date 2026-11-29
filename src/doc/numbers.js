@@ -28,6 +28,7 @@ export const FORMULA_FIELDS = {
   revolve: { angle: ['angle'], rise: ['rise'] },
   fillet: { radius: ['radius'] },
   chamfer: { distance: ['distance'] },
+  shell: { thickness: ['thickness'] },
 };
 
 const read = (f, path) => path.reduce((o, k) => o?.[k], f);

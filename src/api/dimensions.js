@@ -136,6 +136,8 @@ function driving(f, { frame = null, matrix = Mat.IDENTITY, sketch = null } = {})
   }
   if (f.type === 'fillet' && f.edges?.length) return [item('radius', f.radius, 'R ' + fmt(f.radius), 'fillet radius', [], f.edges[0].hint.mid, change('radius'))];
   if (f.type === 'chamfer' && f.edges?.length) return [item('distance', f.distance, 'C ' + fmt(f.distance), 'chamfer distance', [], f.edges[0].hint.mid, change('distance'))];
+  // in the middle of the first face it opened: the opening the wall is seen round
+  if (f.type === 'shell' && f.faces?.length) return [item('thickness', f.thickness, fmt(f.thickness), 'shell wall thickness', [], f.faces[0].hint.center, change('thickness'))];
   if (f.type === 'box') {
     const [x, y, z] = f.size,
       lo = f.origin === 'corner' ? [0, 0, 0] : [-x / 2, -y / 2, f.origin === 'center' ? -z / 2 : 0],

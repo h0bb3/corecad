@@ -47,6 +47,31 @@ export function edgeRefFrom(body, edge, k = 'k1') {
     hint: { kind: e.kind, mid: e.mid, length: e.length },
   };
 }
+/** A reference to any face of a body, flat or round (the faces a shell opens): its labels, how many faces
+ *  carry them, and where it was. */
+export function anyFaceRefFrom(body, face) {
+  const b = topoOfBody(body),
+    f = b.faces[face];
+  if (!f) throw Error(`Body ${b.id} has no face ${face}.`);
+  return {
+    body: b.id,
+    labels: [...f.labels],
+    of: b.faces.filter((x) => same(x.labels, f.labels)).length,
+    hint: { center: f.center, area: f.area },
+  };
+}
+/** The face a reference of anyFaceRefFrom means now: the one whose labels are most like its own, the nearest
+ *  to where it was among equals. { status: 'ok' | 'lost', hit: { body, face, info } | null } */
+export function resolveAnyFaceRef(ref, bodies) {
+  for (const group of groups(bodies.map(topoOfBody), ref.body)) {
+    const all = group.flatMap((body) => body.faces.map((face, i) => ({ body, face: i, info: face, score: overlap(ref.labels, face.labels) })));
+    const max = Math.max(0, ...all.map((x) => x.score));
+    if (!max) continue;
+    const hits = all.filter((x) => x.score === max).sort((a, b) => dist(a.info.center, ref.hint.center) - dist(b.info.center, ref.hint.center));
+    return { status: 'ok', hit: hits[0], count: hits.length };
+  }
+  return { status: 'lost', hit: null, count: 0 };
+}
 export function resolveFaceRef(ref, bodies) {
   for (const group of groups(bodies.map(topoOfBody), ref.body)) {
     const all = group.flatMap((body) =>

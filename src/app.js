@@ -1568,7 +1568,7 @@ function renderBrowser() {
   const results = store.state.build?.features ?? [],
     bodies = store.state.build?.bodies ?? [],
     used = usedParts(),
-    symbols = { import: '⇩', sketch: '▱', extrude: '⬡', revolve: '◔', hole: '⊙', fillet: '◜', chamfer: '◩', box: '▣', cylinder: '◎', sphere: '●', combine: '◐' };
+    symbols = { import: '⇩', sketch: '▱', extrude: '⬡', revolve: '◔', hole: '⊙', fillet: '◜', chamfer: '◩', shell: '◫', box: '▣', cylinder: '◎', sphere: '●', combine: '◐' };
   const featureRow = (f, depth) => {
     const r = results.find((r) => r.id === f.id);
     return `<button class="tree-row ${selectedFeature === f.id ? 'selected' : ''} ${

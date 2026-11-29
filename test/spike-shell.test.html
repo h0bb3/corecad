@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CoreCAD kernel spike: shell</title>
+<script type="module">
+import { test, ok, eq, near, run } from './harness.js';
+
+test('the kernel hollows solids out with faces opened', async () => {
+  const result = await new Promise((done, fail) => {
+    const w = new Worker('./spike-shell-worker.js', { type: 'module' });
+    w.onmessage = e => done(e.data);
+    w.onerror = e => fail(new Error('worker: ' + (e.message || 'failed to load')));
+  });
+  window.__spike = result;
+  ok(!result.fatal, result.fatal);
+  const bad = result.steps.filter(s => !s.ok);
+  ok(!bad.length, () => bad.map(s => `${s.name}: ${s.error}`).join(' || '));
+});
+const the = (name) => window.__spike.steps.find(s => s.name.includes(name)).v;
+test('inward, with the arc join: exact for flat faces and round ones, one valid solid', () => {
+  for (const name of ['60 x 40 x 20 with its top open', 'top and front open', 'a cylinder with its top open']) {
+    const v = the(name); ok(v.done && v.valid, name); near(v.vol, v.exact, 1e-3, name);
+  }
+  ok(the('round hole through it').valid && the('filleted upright edges').valid);
+});
+test('its history: each face kept generates its inside; an opened face is modified into the rim', () => {
+  const faces = the('60 x 40 x 20 with its top open').history.faces;
+  const top = faces.find(f => f.n[2] === 1);
+  eq([top.deleted, top.modified, top.generated], [false, 1, 0]);
+  ok(faces.filter(f => f !== top).every(f => !f.deleted && f.modified === 0 && f.generated === 1));
+});
+test('outward the arc join rounds every outer edge; a wall thicker than the solid gives the solid back unchanged', () => {
+  const out = the('2 mm outward'); ok(out.valid && out.vol < out.exact && out.faces > 11);
+  const thick = the('thicker than the box'); ok(thick.done); eq([thick.vol, thick.faces], [7200, 6], 'no error: the solid as it was');
+});
+run();
+</script>

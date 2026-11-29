@@ -379,19 +379,20 @@ export function appearanceOf(doc, item, faces) {
 // ------------------------------------------------------------------ copies
 const FEATURE_REF = /^(f[1-9][0-9]*)(\/.*)?$/;
 /** Every string in `value` that names a feature of `features` (an id, or a face label that starts
- *  with one) or a part of `parts` is renamed. Names given by people are left alone. */
+ *  with one, and the ids inside such a label: a shell's inner face is `f9/inner/f2/start`) or a part
+ *  of `parts` is renamed. Names given by people, and formulas of named numbers, are left alone. */
 export function renameRefs(value, features, parts, key = '') {
   return renamed(value, features, parts, key);
 }
 function renamed(value, features, parts, key = '') {
   if (typeof value === 'string') {
-    if (key === 'name') return value;
+    if (key === 'name' || key === 'formula') return value;
     const m = FEATURE_REF.exec(value);
-    if (m && features.has(m[1])) return features.get(m[1]) + (m[2] ?? '');
+    if (m && features.has(m[1])) return features.get(m[1]) + (m[2] ?? '').replace(/\/(f[1-9][0-9]*)(?=\/|$)/g, (s, id) => '/' + (features.get(id) ?? id));
     return parts.get(value) ?? value;
   }
   if (Array.isArray(value)) return value.map((v) => renamed(v, features, parts, key));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, renamed(v, features, parts, k)]));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === 'formulas' ? v : renamed(v, features, parts, k)]));
   return value;
 }
 

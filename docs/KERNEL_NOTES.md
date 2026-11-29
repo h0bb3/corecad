@@ -251,6 +251,44 @@ that, the mesh 0.1 to 0.3 s); a groove of 4.5 turns cut in a block 1 s. An
 outline with a hole is the outer one made solid and the hole's cut out of it
 (1.8 s for 2.5 turns).
 
+## Shell
+
+```js
+const open = new OC.NCollection_List_TopoDS_Shape();  // a list of shapes has this name in this build
+open.Append(face.wrapped);                            // (TopTools_ListOfShape does not exist here)
+const mk = new OC.BRepOffsetAPI_MakeThickSolid();
+mk.MakeThickSolidByJoin(solid.wrapped, open, -thickness, 1e-3, OC.BRepOffset_Mode.BRepOffset_Skin,
+  false, false, OC.GeomAbs_JoinType.GeomAbs_Arc, false);   // no progress range in this build
+const out = r.cast(mk.Shape());
+```
+
+Tried in `test/spike-shell.test.html` (2026-11-29):
+
+- **Negative is inward.** The outside stays where it was and the wall goes
+  in. replicad's own `shape.shell(t, finder)` turns the sign round
+  (`-thickness`): there a positive thickness is inward.
+- **Exact** inward: a 60 x 40 x 20 box with its top open, 2 mm: 11712 mm³
+  to the last digit, 11 faces; with its top and front open: 9696; a
+  cylinder r 10 with its top open, 1 mm: π (100 · 30 − 81 · 29). A plate
+  with a round hole through it, and a box with rounded upright edges, come
+  out valid; the hole gets a wall of its own.
+- **Its history**: each face that stays is not modified (it is the same
+  face), and *generates* one face: its inside. An opened face is *modified*
+  into the rim round the opening, in its own plane. `IsDeleted` is false for
+  all of them. CoreCAD labels the inside `fid/inner/<label of the face>` and
+  the rim keeps the opened face's labels and gets `fid/rim`
+  (`thickSolid` in `src/kernel/shapes.js`).
+- **Outward** (a positive thickness) with the arc join rounds every outer
+  edge (13696 mm³ where sharp edges would give 13952): not what a person
+  means by "walls 2 mm out". CoreCAD's shell goes inward only.
+- **A wall as thick as the solid or thicker gives the solid back unchanged**,
+  done, valid, no error (a box 3 mm high, 5 mm walls: 7200 mm³, 6 faces).
+  The feature compares the volumes and says so.
+- With nothing opened `MakeThickSolid` is not the tool: `MakeOffsetShape`
+  gives the inner solid (32256 mm³ for the box above, 2 mm in) to cut out,
+  which leaves a closed hollow with no way in. Not made: it cannot be
+  printed or seen into.
+
 ## Reading STEP
 
 ```js

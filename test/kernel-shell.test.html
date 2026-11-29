@@ -1,0 +1,66 @@
+<!doctype html><meta charset="utf-8"><title>Kernel: shell</title><script type="module">
+import {test,eq,ok,near,run} from './harness.js';
+import {createKernel} from '../src/kernel/client.js';
+import {createDocument,makeFeature,addFeature,updateFeature} from '../src/doc/model.js';
+import {makePart,addPart,copyPart} from '../src/doc/parts.js';
+import {validateDocument} from '../src/doc/schema.js';
+import {anyFaceRefFrom,faceRefFrom} from '../src/doc/refs.js';
+import {findRegions,profileRefFrom} from '../src/sketch/profiles.js';
+import {sk,circle} from './fixtures/sketches.js';
+const k=createKernel(),PI=Math.PI;
+const good=r=>{eq(r.status,'done');ok(!r.features.some(f=>f.status==='error'),()=>JSON.stringify(r.features));return r;};
+const part=(d,data={})=>{const m=makePart(d,data);return [addPart(m.doc,m.part),m.part.id];};
+const feat=(d,type,p,data={})=>{const m=makeFeature(d,type,{part:p,...data});return [addFeature(m.doc,m.feature),m.feature.id];};
+const status=(r,id)=>r.features.find(f=>f.id===id);
+const faceWith=(b,label)=>b.mesh.faces.findIndex(f=>f.labels.includes(label));
+/** A box of part p, built, and a shell of it with the faces of these sides opened. */
+async function tray(size,sides,thickness){
+ let d=createDocument('Tray'),p,b,s;[d,p]=part(d);[d,b]=feat(d,'box',p,{size});
+ const built=good(await k.rebuild(d)).bodies[0];
+ [d,s]=feat(d,'shell',p,{faces:sides.map(x=>anyFaceRefFrom(built,faceWith(built,`${b}/${x}`))),thickness});
+ return {d,p,b,s};
+}
+
+test('a box with its top opened: a tray, its walls inside the box it was, exact',async()=>{
+ await k.ready;
+ const {d,b,s}=await tray([60,40,20],['top'],2);eq(validateDocument(d),[]);
+ const r=good(await k.rebuild(d,{purpose:'commit'})),body=r.bodies[0];
+ eq(r.bodies.length,1);eq(body.id,b,'the body hollowed out is the box\'s');
+ near(body.volume,60*40*20-56*36*18,1e-6);near(body.bbox,[[-30,-20,0],[30,20,20]],1e-6,'the outside stays');
+ eq(body.mesh.faces.length,11,'five outside, five inside, the rim');
+ const inner=body.mesh.faces[faceWith(body,`${s}/inner/${b}/bottom`)];
+ ok(inner,'the inside of the bottom is named after the bottom');near(inner.plane.n,[0,0,1],1e-9);near(inner.plane.d,2,1e-9,'2 mm above the bottom, facing up');
+ for(const side of ['left','right','front','back']) ok(faceWith(body,`${s}/inner/${b}/${side}`)>=0,side);
+ const rim=body.mesh.faces[faceWith(body,`${s}/rim`)];
+ ok(rim.labels.includes(`${b}/top`),'the rim is what the top became, in its plane');near(rim.area,60*40-56*36,1e-6);
+});
+
+test('two faces opened: a drawer; a thicker wall; the box made longer and the shell with it',async()=>{
+ const {d,b,s}=await tray([60,40,20],['top','front'],2);
+ near(good(await k.rebuild(d)).bodies[0].volume,60*40*20-56*38*18,1e-6);
+ near(good(await k.rebuild(updateFeature(d,s,{thickness:3}))).bodies[0].volume,60*40*20-54*37*17,1e-6);
+ near(good(await k.rebuild(updateFeature(d,b,{size:[80,40,20]}))).bodies[0].volume,80*40*20-76*38*18,1e-6,'its faces are found again by their names');
+});
+
+test('a wall as thick as the body leaves nothing to take out: said, not built',async()=>{
+ const {d,s}=await tray([60,40,3],['top'],5);
+ const r=await k.rebuild(d);
+ eq(status(r,s).status,'error');ok(/leaves nothing to take out/.test(status(r,s).message),status(r,s).message);
+});
+
+test('the inside is a face like any other: a boss sketched on the inner bottom; a copy of the part is a tray too',async()=>{
+ let {d,p,s}=await tray([60,40,20],['top'],2),sid,eid;
+ const body=good(await k.rebuild(d)).bodies[0];
+ const inside=body.mesh.faces.findIndex(f=>f.labels.some(l=>l.startsWith(`${s}/inner/`)&&l.endsWith('/bottom')));
+ const c=sk();circle(c,0,0,5);
+ [d,sid]=feat(d,'sketch',p,{...c,plane:{kind:'face',ref:faceRefFrom(body,inside)}});
+ [d,eid]=feat(d,'extrude',p,{sketch:sid,profiles:findRegions(d.features.find(f=>f.id===sid)).map(profileRefFrom),extent:{type:'oneSide',distance:5},operation:'join'});
+ eq(validateDocument(d),[]);
+ const r=good(await k.rebuild(d));near(r.bodies[0].volume,11712+PI*25*5,1e-5,'a post stands on the floor of the tray');
+ const copy=copyPart(d,p);
+ const both=good(await k.rebuild(copy.doc));
+ eq(both.bodies.length,2);near(both.bodies[1].volume,11712+PI*25*5,1e-5,'the copy\'s sketch finds the inside of its own floor');
+});
+
+run();
+</script>

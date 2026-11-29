@@ -1,11 +1,11 @@
 import { FeatureError } from '../core/errors.js';
 import { validateFeature, extentInterval } from '../doc/features.js';
-import { frameOfSketch, resolveFaceRef, resolveEdgeRef } from '../doc/refs.js';
+import { frameOfSketch, resolveFaceRef, resolveEdgeRef, resolveAnyFaceRef } from '../doc/refs.js';
 import { findRegions, resolveProfile } from '../sketch/profiles.js';
 import { indexSketch } from '../sketch/model.js';
 import { canonicalFrame, toWorld } from '../core/plane.js';
 import { sub, mul, dot } from '../core/vec.js';
-import { prism, revolved, screwed, stepSolids, isValid, boolean, cylinder, blend, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
+import { prism, revolved, screwed, stepSolids, isValid, boolean, cylinder, blend, thickSolid, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
 import { topoOf } from './topo.js';
 import { errorText, isFatal } from './occ.js';
 
@@ -335,6 +335,21 @@ export function evaluate(f, state, ctx) {
           : {}),
       },
     };
+  }
+  if (f.type === 'shell') {
+    // the faces it opens, found again by their labels: all on one body, which is hollowed out
+    const found = f.faces.map((ref) => resolveAnyFaceRef(ref, topologies()));
+    if (found.some((x) => !x.hit))
+      fail('ref-lost', `${found.filter((x) => !x.hit).length} of the ${f.faces.length} faces this shell opens no longer exist. Edit the shell and choose the faces to open again.`);
+    const ids = [...new Set(found.map((x) => x.hit.body.id))];
+    if (ids.length > 1) fail('shell-bodies', 'The faces this shell opens are on more than one body: a shell hollows out one body.');
+    const target = state.bodies.find((b) => b.id === ids[0]),
+      open = [...new Set(found.map((x) => x.hit.face))];
+    const next = own(thickSolid(f.id, target, open, f.thickness));
+    // a wall as thick as the body, or thicker, leaves it as it was, and the kernel says nothing (KERNEL_NOTES, "Shell")
+    if (volume(next.shape) > volume(target.shape) * (1 - 1e-6))
+      fail('shell-too-thick', `A wall of ${f.thickness} mm leaves nothing to take out of this body: it is as thick as the body, or thicker. Make it thinner.`);
+    return { state: { ...state, bodies: state.bodies.map((b) => (b === target ? body(b.id, next) : b)) }, result: {} };
   }
   if (f.type === 'import') {
     // ctx.imported: the texts of what was imported, unpacked before the features are built (engine.js)

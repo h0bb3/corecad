@@ -32,7 +32,7 @@ import { JOINT_TYPES, UNIT, addJoint, removeJoint, jointProblem, axisInSpace, va
 import { setPin, pinGap, pinHolds, loopOf, loopsThrough, moveJoint, closeLoops } from '../doc/loops.js';
 import { descriptionProblem, MAX_DESCRIPTION } from '../doc/features.js';
 import { amountOf, setNumber, describeNumber, renameNumber, removeNumber, numberByName, numbersOf, numberRows, applyNumbers, withFormula, withDimensionFormula, FORMULA_FIELDS } from '../doc/numbers.js';
-import { faceRefFrom, edgeRefFrom, topoOfBody } from '../doc/refs.js';
+import { faceRefFrom, edgeRefFrom, anyFaceRefFrom, topoOfBody } from '../doc/refs.js';
 import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
 import { sectionText } from '../view/section.js';
@@ -201,8 +201,17 @@ export const TOOLS = [
   tool('fillet', 'Rounds edges of a body with a radius.', { edges: EDGES_ARG, radius: amount('Millimetres.') }, ['edges', 'radius']),
   tool('chamfer', 'Bevels edges of a body by a distance.', { edges: EDGES_ARG, distance: amount('Millimetres.') }, ['edges', 'distance']),
   tool(
+    'shell',
+    'Hollows a body out: the faces named are opened (taken away), and every other face gets a wall of the thickness on its inside; the outside stays as it is. A box with its top opened is a tray, with its top and front opened a drawer. The inside of each face can be named later: list_faces shows the new faces, and a sketch, a fillet or a colour takes them like any other.',
+    {
+      faces: { description: 'The faces to open, all on one body: "this" (the faces the person has selected, or the one they point at); a side name such as "top"; { "face": index } from list_faces (any face, round ones too); or a list of these. Each may say whose with "part" or "body".' },
+      thickness: amount('The wall, in mm.'),
+    },
+    ['faces', 'thickness']
+  ),
+  tool(
     'edit_feature',
-    'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
+    'Changes a feature\'s parameters, name, description or suppression; the features after it are rebuilt (not for a name or a description alone). Extrude: distance, through_all, distance2, operation, flip. Revolve: angle, rise, left_handed, axis, operation, flip. Fillet: radius. Chamfer: distance. Shell: thickness, faces. Combine: operation, with, keep. What a person made with the page\'s own tools is changed here too: a hole (diameter, depth, through_all, at), a box (size, origin), a cylinder (diameter, height, origin), a sphere (diameter, origin). (A sketch is changed with set_dimension, add_to_sketch and remove_from_sketch; where a part stands with move_part.)',
     {
       id: str('The feature\'s id, such as "f3"; or "this": the feature the person has selected in the history, or the one that made the face or edge they have selected or point at (the wall or the rim of a hole, say).'),
       name: str('A new name.'),
@@ -215,6 +224,7 @@ export const TOOLS = [
       diameter: numb('mm'), depth: numb('mm'), at: { type: 'array', items: { type: 'number' }, description: '[x, y] on the face' }, radius: amount('mm.'),
       size: VEC('a box: [x, y, z] in mm'), height: numb('mm'), origin: str('base, center or corner'),
       with: { type: 'array', items: { type: 'string' }, description: 'a combine: the other parts, by id or name' }, keep: bool('a combine: leave the other parts as they are'),
+      thickness: amount('a shell: its wall, in mm.'), faces: { description: 'a shell: the faces it opens, given as for shell.' },
     },
     ['id']
   ),
@@ -1019,6 +1029,7 @@ export function createCommands(app) {
     if (f.type === 'hole') return { diameter: f.diameter, ...(f.depth === 'all' ? { through_all: true } : { depth: f.depth }), at: round(f.at), on_body: f.face?.body };
     if (f.type === 'fillet') return { radius: f.radius, edges: f.edges.length };
     if (f.type === 'chamfer') return { distance: f.distance, edges: f.edges.length };
+    if (f.type === 'shell') return { thickness: f.thickness, opened: f.faces.length, body: f.faces[0]?.body };
     if (f.type === 'box') return { size: f.size, origin: f.origin };
     if (f.type === 'cylinder') return { diameter: f.diameter, height: f.height, origin: f.origin };
     if (f.type === 'sphere') return { diameter: f.diameter, origin: f.origin };
@@ -1219,6 +1230,29 @@ export function createCommands(app) {
     made.feature = formulated(made.feature, n);
     made.feature.edges = hits.map((h, i) => edgeRefFrom(h.body, h.edge, 'k' + (i + 1)));
     made.feature.kseq = hits.length;
+    return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
+  }
+  /** The faces a shell opens, as references: the person's, or described; all on one body. */
+  function openedFaces(given) {
+    const refs = Array.isArray(given) ? given : [given];
+    if (!refs.length) throw Error('Name at least one face to open: a shell with nothing opened would be a hollow with no way in.');
+    const picks = refs.flatMap((ref) => picksFrom(ref));
+    if (picks.some((x) => x.kind !== 'face')) throw Error('A shell opens faces: what is selected or was named includes an edge.');
+    const bodiesOf = [...new Set(picks.map((x) => x.body.id))];
+    if (bodiesOf.length > 1) throw Error(`Those faces are on ${bodiesOf.length} bodies (${bodiesOf.join(', ')}): a shell hollows out one body.`);
+    const b = picks[0].body;
+    if (partById(doc(), b.part)?.link) throw Error(LINKED_FACE({ part: b.part }));
+    const seen = new Set();
+    return { part: b.part, refs: picks.filter((x) => !seen.has(x.index) && seen.add(x.index)).map((x) => anyFaceRefFrom(b, x.index)) };
+  }
+  async function shell(a) {
+    free();
+    await settled();
+    const n = amounts(a, ['thickness']);
+    positive(n.a.thickness, 'The wall thickness');
+    const opened = openedFaces(a.faces);
+    const made = makeFeature(doc(), 'shell', { part: opened.part, faces: opened.refs, thickness: n.a.thickness });
+    made.feature = formulated(made.feature, n);
     return apply(addFeature(made.doc, made.feature), made.feature, 'Apply ' + made.feature.name);
   }
 
@@ -1947,6 +1981,7 @@ export function createCommands(app) {
     },
     fillet: (a) => blend('fillet', a),
     chamfer: (a) => blend('chamfer', a),
+    shell: (a) => shell(a),
     async edit_feature(a) {
       free();
       await settled();
@@ -1959,6 +1994,7 @@ export function createCommands(app) {
           hole: ['diameter', 'depth', 'through_all', 'at'],
           fillet: ['radius'],
           chamfer: ['distance'],
+          shell: ['thickness', 'faces'],
           box: ['size', 'origin'],
           cylinder: ['diameter', 'height', 'origin'],
           sphere: ['diameter', 'origin'],
@@ -2005,6 +2041,14 @@ export function createCommands(app) {
       }
       if (f.type === 'fillet' && a.radius !== undefined) next.radius = a.radius;
       if (f.type === 'chamfer' && a.distance !== undefined) next.distance = a.distance;
+      if (f.type === 'shell') {
+        if (a.thickness !== undefined) next.thickness = positive(a.thickness, 'The wall thickness');
+        if (a.faces !== undefined) {
+          const opened = openedFaces(a.faces);
+          if (opened.part !== f.part) throw Error(`Those faces are on ${partById(doc(), opened.part)?.name}: a shell opens faces of its own part (${partById(doc(), f.part)?.name}).`);
+          next.faces = opened.refs;
+        }
+      }
       if (f.type === 'box' && a.size !== undefined) next.size = vec3(a.size, 'size');
       if (['cylinder', 'sphere'].includes(f.type) && a.diameter !== undefined) next.diameter = a.diameter;
       if (f.type === 'cylinder' && a.height !== undefined) next.height = a.height;

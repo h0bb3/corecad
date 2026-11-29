@@ -683,3 +683,55 @@ export function blend(kind, fid, body, picks, size) {
     b.delete();
   }
 }
+/**
+ * A body hollowed out: the faces `open` (indices of its faces) taken away and every other face given a wall
+ * `thickness` thick on its inside (KERNEL_NOTES, "Shell"). The outside stays as it was, with its labels.
+ * The inner face of each face is labelled `fid/inner/<label>` for each label of that face, so that a later
+ * feature can name "the inside of the bottom"; what an opened face became (the rim round the opening, in
+ * its plane) keeps that face's labels and gets `fid/rim`.
+ */
+export function thickSolid(fid, body, open, thickness) {
+  const { OC, r } = kernel(),
+    own = scope(),
+    mk = new OC.BRepOffsetAPI_MakeThickSolid();
+  try {
+    const list = own(new OC.NCollection_List_TopoDS_Shape());
+    for (const i of open) list.Append(body.faces[i].wrapped);
+    try {
+      mk.MakeThickSolidByJoin(body.shape.wrapped, list, -thickness, 1e-3, OC.BRepOffset_Mode.BRepOffset_Skin, false, false, OC.GeomAbs_JoinType.GeomAbs_Arc, false);
+    } catch (e) {
+      if (isFatal(e)) throw e;
+      throw new FeatureError('shell-failed', `The kernel could not hollow the body out with a wall of ${formatNumber(thickness)} mm: ${errorText(e)}. Try a thinner wall, or other faces to open.`);
+    }
+    if (!mk.IsDone()) throw new FeatureError('shell-failed', `The kernel could not hollow the body out with a wall of ${formatNumber(thickness)} mm. Try a thinner wall, or other faces to open.`);
+    const out = carry(
+      mk,
+      [body],
+      r.cast(mk.Shape()),
+      (sets, find) => {
+        body.faces.forEach((face, i) => {
+          for (const raw of listToArray(mk.Generated(face.wrapped))) {
+            const k = find(raw);
+            if (k >= 0) body.labels[i].forEach((l) => sets[k].add(`${fid}/inner/${l}`));
+            raw.delete();
+          }
+        });
+        for (const i of open)
+          for (const raw of listToArray(mk.Modified(body.faces[i].wrapped))) {
+            const k = find(raw);
+            if (k >= 0) sets[k].add(`${fid}/rim`);
+            raw.delete();
+          }
+      },
+      fid
+    );
+    if (countSolids(out.shape) !== 1 || !isValid(out.shape)) {
+      dispose(out);
+      throw new FeatureError('shell-failed', `A wall of ${formatNumber(thickness)} mm does not give one whole solid here. Try a thinner wall.`);
+    }
+    return out;
+  } finally {
+    mk.delete();
+    own.end();
+  }
+}

@@ -58,6 +58,7 @@ export function makeFeature(doc, type, data = {}) {
     hole: { face: null, at: [0, 0], diameter: 5, depth: 'all' },
     fillet: { edges: [], radius: 2, kseq: 0 },
     chamfer: { edges: [], distance: 1, kseq: 0 },
+    shell: { faces: [], thickness: 2 },
     box: { size: [40, 30, 20], origin: 'base' },
     cylinder: { diameter: 20, height: 30, origin: 'base' },
     sphere: { diameter: 30, origin: 'base' },
@@ -71,7 +72,7 @@ export function makeFeature(doc, type, data = {}) {
 }
 export function dependsOn(f) {
   const out = new Set(f.sketch ? [f.sketch] : []);
-  const refs = [f.plane?.ref, f.face, ...(f.edges ?? [])].filter(Boolean);
+  const refs = [f.plane?.ref, f.face, ...(f.edges ?? []), ...(f.faces ?? [])].filter(Boolean);
   refs.forEach((r) => {
     if (r.body) out.add(r.body);
     for (const label of r.labels ?? r.faces?.flat() ?? []) out.add(label.split('/')[0]);

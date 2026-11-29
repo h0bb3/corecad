@@ -108,6 +108,16 @@ feature's geometry key.
 plain text (at most 4000 characters): what it is, what it is for and why. A
 feature's is not part of its geometry key: describing it rebuilds nothing.
 
+`shell` hollows a body out: `{faces, thickness}`. `faces` are references to
+any face (`{body, labels, of, hint: {center, area}}`, `refs.js`,
+`anyFaceRefFrom`), all on one body, at least one: those faces are opened, and
+every other face gets a wall `thickness` thick on its inside; the outside
+stays. The inside of a face is labelled `<shell>/inner/<label>` for each of
+that face's labels; what an opened face became (the rim, in its plane) keeps
+its labels and gets `<shell>/rim`. A copy of a part renames the feature ids
+inside such labels too. A wall that leaves nothing to take out is an error of
+the feature.
+
 `revolve` turns closed areas of a sketch about a line of the same sketch:
 `{sketch, profiles, axis, angle, rise, left_handed, flip, operation, targets}`. `axis` is the id
 of a line (a construction line, or a side of the outline); the areas lie on
@@ -298,7 +308,7 @@ of the model is a millimetre of the room until it is sized by hand.
 
 Deferred: the brief's “should” tools (2D corner operations, trim, offset, mirror,
 projected geometry, a section tool), plus imports,
-sweep, loft, shell, patterns, and mates between parts (parts are placed by
+sweep, loft, patterns, and mates between parts (parts are placed by
 position and rotation; joints move them about or along an axis, each alone). Revolve and measuring were deferred at first
 and are done since, and so are named numbers. Arithmetic without a name
 in a number field is evaluated once. Desktop mouse/keyboard

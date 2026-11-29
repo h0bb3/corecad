@@ -19,7 +19,7 @@ from browser import Browser, ROOT  # noqa: E402
 
 COMMANDS = ('get_state get_selection measure get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
-            'extrude revolve import fillet chamfer edit_feature '
+            'extrude revolve import fillet chamfer shell edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
             'undo redo reload_app cancel_edit export screenshot set_view set_section set_xray '
             'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view align_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing').split()
@@ -732,6 +732,60 @@ def run(p, url='index.html?test=1'):
     p.screenshot(ROOT / '.scratch' / 'e2e_api_revolve.png')
     undo_to(untouched)
     step('revolve: a ring, part of a turn and the other way, about a side of the outline, a groove cut; its angle on the model')
+
+    # ---- shell: a tray and a drawer hollowed out of blocks; the inside named and built on
+    call('new_document', name='Trays')
+    tray = block('Tray', [60, 40, 20])
+    r = call('shell', faces={'part': tray, 'side': 'top'}, thickness=2)
+    assert r['status'] == 'ok' and r['type'] == 'shell', r
+    sid = r['id']
+    near(vol(r, tray), 60 * 40 * 20 - 56 * 36 * 18, 1e-3, 'a tray with 2 mm walls, inside the block it was')
+    faces = call('list_faces', part=tray)[0]['faces']
+    assert len(faces) == 11, len(faces)
+    floor = next(f for f in faces if f.get('normal') == [0, 0, 1] and abs(f['center'][2] - 2) < 1e-6)
+    s2 = call('add_sketch', plane={'part': tray, 'face': floor['face']})
+    call('add_to_sketch', sketch=s2['id'], shapes=[{'type': 'circle', 'center': [0, 0], 'diameter': 10}])
+    post = call('extrude', sketch=s2['id'], distance=5)
+    near(vol(post, tray), 11712 + math.pi * 25 * 5, 1e-2, 'a post that stands on the floor inside')
+    # its wall as a formula; the post goes down with the floor
+    call('set_number', name='wall', value=2)
+    out = call('edit_feature', id=sid, thickness='wall * 1.5')
+    assert out['status'] == 'ok', out
+    near(vol(out, tray), 60 * 40 * 20 - 54 * 34 * 17 + math.pi * 25 * 5, 1e-2, 'walls of 3 mm')
+    f = feature(sid)
+    assert f['thickness'] == 3 and f['opened'] == 1 and f['formulas'] == {'thickness': 'wall * 1.5'}, f
+    call('set_number', name='wall', value=1)
+    near(vol(call('get_state'), tray), 60 * 40 * 20 - 57 * 37 * 18.5 + math.pi * 25 * 5, 1e-2, 'the wall follows its number')
+    # two faces opened: a drawer
+    drawer = block('Drawer', [60, 40, 20], position=[100, 0, 0])
+    d = call('shell', faces=[{'part': drawer, 'side': 'top'}, {'part': drawer, 'side': 'front'}], thickness=2)
+    near(vol(d, drawer), 60 * 40 * 20 - 56 * 38 * 18, 1e-3, 'a drawer: its top and its front open')
+    # what is refused, and why
+    plate = block('Plate', [60, 40, 3], position=[0, 100, 0])
+    before = call('get_document')
+    fails('shell', 'leaves nothing to take out', faces={'part': plate, 'side': 'top'}, thickness=5)
+    fails('shell', 'on 2 bodies', faces=[{'part': plate, 'side': 'top'}, {'part': drawer, 'side': 'bottom'}], thickness=1)
+    fails('shell', 'includes an edge', faces={'part': plate, 'edge': 0}, thickness=1)
+    fails('shell', 'positive number', faces={'part': plate, 'side': 'top'}, thickness=0)
+    fails('shell', 'needs "faces"', thickness=1)
+    fails('edit_feature', 'it has no radius', id=sid, radius=2)
+    assert call('get_document') == before
+    # in the page: a row in the history, its wall on the model, typed over there; no dialog
+    p.click(f'[data-feature="{sid}"]')
+    label = next(l for l in p.js('corecad.dimensions') if l['feature'] == sid)
+    assert label['key'] == 'thickness' and label['text'] == '1.5 = wall * 1.5' and label['editable'], label
+    p.click(label['x'], label['y'])
+    p.wait('!!document.querySelector(".dim-input")')
+    assert p.js('document.querySelector(".dim-input").value') == 'wall * 1.5'
+    p.key('a', modifiers=2)
+    p.type('2')
+    p.key('Enter')
+    p.wait('!corecad.busy && corecad.doc.features.find(f => f.id === ' + json.dumps(sid) + ').thickness === 2')
+    assert 'formulas' not in feature(sid), 'a number typed over the formula takes its place'
+    p.js('document.querySelector(' + json.dumps(f'[data-feature="{sid}"]') + ').dispatchEvent(new MouseEvent("dblclick", {bubbles: true}))')
+    assert 'has no dialog' in p.js('document.getElementById("toast").textContent') and not p.js('!!corecad.draft')
+    p.screenshot(ROOT / '.scratch' / 'e2e_api_shell.png')
+    step('shell: a tray and a drawer, exact; a post on the floor inside; the wall from a named number, and typed over on the model; what is refused')
 
     # ---- revolve with a rise: a thread is one feature, a tooth that climbs its axis as it turns
     call('new_document', name='Thread')

@@ -53,6 +53,7 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | a cylinder | the same with a circle |
 | a ball | `add_sketch` on XZ, `add_to_sketch` with a half disc (an arc and the line that closes it), `revolve` about that line |
 | a hole | `add_sketch` on the face, `add_to_sketch` with a circle, `extrude` with `operation: "cut"` (a cut on a face goes into the body) |
+| a tray, a cup, a drawer, a case with walls | the solid as it is outside, then `shell` with the faces to open and the wall ([Shell](#shell-hollowing-a-body-out)) |
 | a part that was made elsewhere | `import` with the text of its STEP file |
 | the parts of another project | `import` with that project (`get_document` gives one) |
 | a part from a library that follows it | `import` with the link of a shared file, then `update_import` when its file is newer |
@@ -466,6 +467,39 @@ await corecad.run('set_number', { name: 'tail', value: 30 });
   dialog, take a formula the same way. Making and naming them is done by
   an agent.
 
+## Shell: hollowing a body out
+
+A tray is a block with its top opened and walls left round the rest; a
+drawer has its front opened too. `shell` takes the faces to open and the
+thickness of the wall:
+
+```js
+await corecad.run('shell', { faces: 'top', thickness: 2 });
+await corecad.run('shell', { faces: [{ part: 'Drawer', side: 'top' }, { part: 'Drawer', side: 'front' }], thickness: 'wall' });
+```
+
+- **The outside stays** as it was; the wall goes inward, the same thickness
+  everywhere, round holes and rounded edges too. Volumes are exact.
+- **The faces** are given as `set_color` takes them: `"this"`, a side
+  name, `{ face: index }` from `list_faces` (round faces too), each with its
+  `part` or `body`, or a list; all on one body, at least one. A closed hollow
+  with no opening is not made.
+- **The inside is named**: each face's inside is labelled after it, so a
+  sketch on the floor of a tray, a fillet along the inside or a colour holds
+  when the block or the wall changes. `list_faces` lists the new faces (the
+  floor inside a 20 mm tray with 2 mm walls is the flat face facing up at
+  z = 2). The rim round an opening is what the opened face became: a sketch
+  that was on the top is on the rim.
+- Refused, with the reason: a wall that leaves nothing to take out (as
+  thick as the body or more), faces on two bodies, an edge among the faces,
+  a wall the kernel cannot make (`Try a thinner wall`).
+- `edit_feature` changes its `thickness` (a number or a formula of named
+  numbers) and its `faces`. `get_state` gives its `thickness`, how many
+  faces it `opened`, and its `body`. In the page it is a row in the history;
+  its wall is a number on the model, typed over there; it has no dialog.
+- Not made: a wall that grows outward (the kernel rounds every outer edge
+  then; draw the outside instead), walls of different thicknesses.
+
 ## Threads: revolve with a rise
 
 `revolve` with a `rise` moves the outline along the axis as it turns:
@@ -860,6 +894,7 @@ Arguments in brackets are optional.
 | `import` | format, content or link | Brings a STEP file in as a part of fixed geometry, or the parts of another CoreCAD project with their histories; with a link to a shared file, as a linked import. |
 | `fillet` | edges, radius | Rounds edges. |
 | `chamfer` | edges, distance | Bevels edges. |
+| `shell` | faces, thickness | Hollows a body out: the faces opened, a wall of the thickness inside the rest. |
 | `edit_feature` | id, and what to change | Changes a feature's parameters, name, description or suppression. |
 | `delete_feature` | id, [with_dependents] | Deletes a feature (and, if asked, what is built on it). |
 | `add_part` | - | An empty part at the origin, for sketches. |

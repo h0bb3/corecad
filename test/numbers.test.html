@@ -130,6 +130,12 @@ test('what is imported brings its numbers: the same one shared, another renamed;
  eq(validateDocument(linked.doc),[]);
  const c=copyPart(d,d.parts[0].id);
  eq(c.doc.features.filter(f=>f.type==='sketch').map(f=>f.constraints.find(x=>x.formula)?.formula),['width','width'],'a copy uses the same numbers');
+ // a number whose name looks like a feature's id is not taken for one when a part is copied
+ let f1=setNumber(d,'f1',60);
+ f1=updateFeature(f1,sk,withDimensionFormula(featureById(f1,sk),w,'f1'));
+ const c1=copyPart(f1,f1.parts[0].id);
+ eq(c1.doc.features.filter(f=>f.type==='sketch').map(f=>f.constraints.find(x=>x.id===w).formula),['f1','f1']);
+ eq(validateDocument(c1.doc),[]);
 });
 
 test('a value given as a formula: worked out, and the formula kept only where it names a number',()=>{

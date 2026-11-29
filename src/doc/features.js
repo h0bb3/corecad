@@ -34,6 +34,9 @@ export const MAX_DESCRIPTION = 4000;
 /** Why a description cannot be kept, or null. */
 export const descriptionProblem = (v) =>
   v === undefined || (typeof v === 'string' && v.length <= MAX_DESCRIPTION) ? null : `A description is text of at most ${MAX_DESCRIPTION} characters.`;
+/** A reference to any face (refs.js, anyFaceRefFrom): its labels, how many carry them, and where it was. */
+export const validAnyFaceRef = (r) =>
+  !!r && labels(r.labels) && typeof r.body === 'string' && Number.isInteger(r.of) && r.of > 0 && vec(r.hint?.center, 3) && Number.isFinite(r.hint.area);
 export function validateFeature(f) {
   const errors = [],
     check = (v, msg) => {
@@ -139,6 +142,10 @@ export function validateFeature(f) {
         `${f.type === 'fillet' ? 'Radius' : 'Distance'} must be positive.`
       );
       check(Number.isInteger(f.kseq) && f.kseq >= 0, 'Invalid edge key counter.');
+      break;
+    case 'shell':
+      check(Array.isArray(f.faces) && f.faces.length > 0 && f.faces.every(validAnyFaceRef), 'Choose at least one face to open.');
+      check(size(f.thickness), 'The wall thickness must be positive.');
       break;
     case 'box':
       check(vec(f.size, 3) && f.size.every(size), 'Width, depth and height must be positive.');

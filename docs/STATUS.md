@@ -18,7 +18,8 @@ What it does:
   each a number or a formula of the others; sketch dimensions and the sizes
   of features are worked out from them and follow when they change.
 - **Solids**: extrude and revolve (new body, join, cut, intersect), fillet
-  and chamfer, in an editable history with undo and redo. A revolve with a
+  and chamfer, shell (a body hollowed out, faces opened), in an editable
+  history with undo and redo. A revolve with a
   rise climbs its axis as it turns: a thread, a spring or a screw is one
   feature.
 - **Parts**: each with its own history and its own place; groups; copies and
@@ -56,9 +57,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 63 commands behind `window.corecad.run`, 71 where the page has a store
+- **For an agent**: 64 commands behind `window.corecad.run`, 72 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 72 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 73 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -74,7 +75,7 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 202 tests in 24 pages (2026-11-29); the kernel pages run
+- `python tools/run_tests.py`: 210 tests in 26 pages (2026-11-29); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -182,9 +183,9 @@ Not verified:
 
 ## Next
 
-Operations that the others cannot make up, none started: **shell**,
-**mirror**, **sweep**, **loft**, in that order (the owner, 2026-11-29: named
-numbers first, which are done, then these). The kernel build has the classes for all four
+Operations that the others cannot make up: **shell** (done 2026-11-29, the
+log, "Shell"), then **mirror**, **sweep**, **loft**, in that order (the
+owner, 2026-11-29: named numbers first, which are done, then these). The kernel build has the classes for all four
 (`docs/kernel-classes.txt`: `BRepOffsetAPI_MakeThickSolid`,
 `BRepBuilderAPI_Transform`, `BRepOffsetAPI_MakePipe`,
 `BRepOffsetAPI_ThruSections`), but none of them has been run here: try each
@@ -1416,6 +1417,48 @@ clearance.
 Not done: a part's position or rotation, and a joint's value or limits,
 worked out from named numbers; functions in formulas; making a number in
 the page by hand.
+
+## Shell (2026-11-29)
+
+The first of the operations the others cannot make up, in the owner's
+order: shell, mirror, sweep, loft.
+
+- **Tried first** (`test/spike-shell.test.html`, KERNEL_NOTES "Shell"):
+  `BRepOffsetAPI_MakeThickSolid` by join, with a list of faces to open,
+  makes exact walls (a tray of 11712 mm³ to the last digit), round faces
+  and holes too. In this build a list of shapes is
+  `NCollection_List_TopoDS_Shape`. Its history: every face that stays
+  generates its inside; an opened face becomes the rim. Outward it rounds
+  every outer edge, and a wall thicker than the solid gives the solid back
+  unchanged without a word.
+- **`shell`** takes the faces to open (as `set_color` takes faces: "this",
+  a side, `{ face }`, a list; all on one body) and the wall's `thickness`
+  (a number or a formula of named numbers). The outside stays; the wall
+  goes inward only. `{faces, thickness}` in the project; the faces are
+  references to any face (`anyFaceRefFrom`, `resolveAnyFaceRef` in
+  `src/doc/refs.js`), found again by their labels after a rebuild.
+- **The inside is named**: `fid/inner/<label>` for each label of the face
+  it is the inside of, so a sketch on the floor inside holds when the block
+  or the wall changes; the rim keeps the opened face's labels and gets
+  `fid/rim`. A copy of a part renames the ids inside such labels too
+  (`renameRefs`), and leaves formulas alone (a number named `f1` is not a
+  feature).
+- A wall that leaves nothing to take out is said (`shell-too-thick`); faces
+  on two bodies, an edge among them, a wall the kernel cannot make, are
+  refused with the reason.
+- `edit_feature` changes its thickness and its faces; its wall is a number
+  on the model (in the middle of the first opening), typed over there; no
+  dialog.
+- 64 commands (72 with shared folders).
+- Tests: `test/kernel-shell.test.html` (4: a tray, exact, its inside and rim
+  named; a drawer, a thicker wall, the box made longer; too thick, said; a
+  post sketched on the floor inside, and a copy of the part).
+  `test/spike-shell.test.html` (4: what the kernel does). `tools/e2e_api.py`:
+  a tray and a drawer by command, a post on the floor inside, the wall from
+  a named number and typed over on the model, what is refused.
+
+Not done: a wall that grows outward, walls of different thicknesses, a
+closed hollow with no opening.
 
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 
