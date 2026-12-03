@@ -5,11 +5,29 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { createCloud } = require('../cloud/pool.js');
+const { execFileSync } = require('node:child_process');
+const { createCloud, permissionFlags } = require('../cloud/pool.js');
 
 const installed = fs.existsSync(path.join(__dirname, '..', 'node_modules', 'replicad-opencascadejs', 'package.json'));
 const textOf = (r) => r.content.map((c) => c.text ?? `[${c.type}]`).join(' ');
+
+test('a cloud tab may read this checkout and nothing else, and may start no process', () => {
+  const root = path.resolve(__dirname, '..', '..');
+  const outside = path.join(os.tmpdir(), `corecad-outside-${process.pid}.txt`);
+  fs.writeFileSync(outside, 'not for the cloud');
+  try {
+    const probe = `const fs = require('fs'), r = [];
+      for (const f of process.argv.slice(1)) try { fs.readFileSync(f); r.push('read'); } catch (e) { r.push(e.code); }
+      try { require('child_process').execFileSync(process.execPath, ['-v']); r.push('ran'); } catch (e) { r.push(e.code); }
+      console.log(JSON.stringify(r));`;
+    const out = execFileSync(process.execPath, [...permissionFlags(root), '-e', probe, path.join(root, 'README.md'), outside], { encoding: 'utf8' });
+    assert.deepEqual(JSON.parse(out), ['read', 'ERR_ACCESS_DENIED', 'ERR_ACCESS_DENIED']);
+  } finally {
+    fs.unlinkSync(outside);
+  }
+});
 
 test('a cloud tab builds a part; a new one goes on from the project it was given; what needs the tab says so', { skip: !installed && 'npm install in bridge/ first' }, async () => {
   const cloud = createCloud({ idleMs: 60_000 });

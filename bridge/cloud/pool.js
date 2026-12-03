@@ -2,18 +2,23 @@
 // are done here, by CoreCAD's own code (child.mjs, tab.mjs) in a process for each project.
 //
 // A process has no network, writes nothing to disk and reads only this checkout (Node's permission
-// model, where the Node has it); it is given no environment of the host. It stops when it has been
+// model: a Node without one is refused); it is given no environment of the host. The Node it runs on
+// is the relay's own, or the one CORECAD_NODE names (so a host on an older Node can run the cloud). It stops when it has been
 // idle a while, when it takes too long over a command, or when it grows too big; the next command
 // starts a new one from the project as the relay keeps it. At most `max` run at once.
 'use strict';
-const { fork } = require('node:child_process');
+const { fork, execFileSync } = require('node:child_process');
 const path = require('node:path');
 
-/** Node's permission model: what a cloud tab may do. Empty where this Node has none. */
-function permissionFlags(root) {
-  const has = (f) => process.allowedNodeEnvironmentFlags.has(f);
+/** Node's permission model, in the Node that runs the cloud tabs: what a cloud tab may do. Throws where that Node has none. */
+function permissionFlags(root, node = process.execPath) {
+  const probe = `console.log(JSON.stringify({ v: process.version, f: ['--permission', '--experimental-permission', '--allow-worker', '--disable-warning'].filter((f) => process.allowedNodeEnvironmentFlags.has(f)) }))`;
+  const { v, f } = JSON.parse(execFileSync(node, ['-e', probe], { encoding: 'utf8', timeout: 30_000 }));
+  const has = (x) => f.includes(x);
   const on = has('--permission') ? '--permission' : has('--experimental-permission') ? '--experimental-permission' : null;
-  return on ? [on, `--allow-fs-read=${root}`, '--allow-worker', ...(has('--disable-warning') ? ['--disable-warning=PERM0006'] : [])] : [];
+  if (!on || !has('--allow-worker'))
+    throw new Error(`the cloud needs Node 20 or newer (22 or newer is best), for its permission model: ${node} is ${v}. CORECAD_NODE may name another Node for the cloud tabs.`);
+  return [on, `--allow-fs-read=${root}`, '--allow-worker', ...(has('--disable-warning') ? ['--disable-warning=PERM0006'] : [])];
 }
 
 /**
@@ -22,17 +27,18 @@ function permissionFlags(root) {
  * @param {number} [options.idleMs]         a cloud tab with nothing to do stops after this
  * @param {number} [options.callTimeoutMs]  a command that takes longer stops its cloud tab
  * @param {number} [options.maxRssMb]       a cloud tab that grows bigger stops after its answer
+ * Throws when the Node for the cloud tabs has no permission model (see permissionFlags).
  */
 function createCloud(options = {}) {
-  const opt = { entry: path.join(__dirname, 'child.mjs'), root: path.resolve(__dirname, '..', '..'), max: 3, idleMs: 2 * 60_000, callTimeoutMs: 85_000, maxRssMb: 1536, ...options };
-  const flags = permissionFlags(opt.root);
+  const opt = { entry: path.join(__dirname, 'child.mjs'), root: path.resolve(__dirname, '..', '..'), node: process.env.CORECAD_NODE || process.execPath, max: 3, idleMs: 2 * 60_000, callTimeoutMs: 85_000, maxRssMb: 1536, ...options };
+  const flags = permissionFlags(opt.root, opt.node);
   /** key (the relay's, for a project) -> { child, calls: Map id -> { resolve, reject, timer }, seq, idle, last } */
   const tabs = new Map();
 
   function spawn(code) {
     const env = { CORECAD_MAX_RSS_MB: String(opt.maxRssMb) };
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot; // Windows needs it
-    const child = fork(opt.entry, [], { execArgv: [...flags, '--max-old-space-size=768'], env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    const child = fork(opt.entry, [], { execPath: opt.node, execArgv: [...flags, '--max-old-space-size=768'], env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
     const t = { child, calls: new Map(), seq: 0, idle: null, last: Date.now() };
     child.on('message', (m) => {
       const c = m?.type === 'result' && t.calls.get(m.id);

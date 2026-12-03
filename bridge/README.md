@@ -136,6 +136,11 @@ Node, on the project as the tab last sent it.
   and nothing else, write nothing, start no process and reach no network
   (where Node has a network permission, as Node 26 does; and `fetch` and
   `WebSocket` are taken away in `cloud/env.mjs` in any case).
+- The processes need Node 20 or newer (22 or newer is best), for the
+  permission model: `createCloud` throws on an older one rather than run
+  them without it. They run on the relay's Node, or on the one
+  `CORECAD_NODE` names (a path), so a host on an older Node can still have
+  the cloud.
 - It needs `npm install` here: the kernel's packages (`replicad`,
   `replicad-opencascadejs`) at exactly the versions `src/kernel/occ.js`
   loads from the CDN (`cloud/tab.mjs` refuses others). A host that runs the

@@ -1585,6 +1585,11 @@ the project kept at most 24 hours after the tab.
   code (`options.keepDir`) and reads them back at the start; 10 projects
   and 32 MB a person; a process idle 2 minutes stops. Not signed in, the
   Connect dialog offers the sign-in instead of the choice.
+- Found when vibedit.app took relay 0.4.0 (with the cloud off; its Node is
+  18): on a Node without the permission model the pool ran its processes
+  without it. Now it refuses (throws at the start), and `CORECAD_NODE` may
+  name a newer Node for the processes alone. A test checks that a process
+  can read the checkout, nothing outside it, and start no process.
 - Tests: `bridge/test/cloud.test.js` (eight: a closed tab, a tab that does
   not take a call, a hidden tab that took one and froze, forget, the copy
   expiring, no sign-in or a forged one, a restart from disk with no code in
