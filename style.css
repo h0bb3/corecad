@@ -619,11 +619,13 @@ main {
 }
 .start-address {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 7px;
 }
 .start-address input {
-  flex: 1;
+  flex: 1 1 200px;
+  min-width: 0;
   font: 11.5px ui-monospace, Consolas, monospace;
   padding: 6px 8px;
 }
@@ -633,6 +635,9 @@ main {
 }
 .bridge-status .start-link {
   margin-left: 4px;
+}
+.nowrap {
+  white-space: nowrap;
 }
 .start-link {
   padding: 0;
@@ -1105,6 +1110,28 @@ main {
 @media (max-width: 760px) {
   .appbar {
     padding: 0 9px;
+  }
+  /* a phone: the bars keep every button and scroll sideways, and the page itself stays as wide as the screen */
+  .brand {
+    flex: none;
+  }
+  .app-actions,
+  .viewbar {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .app-actions > *,
+  .viewbar > * {
+    flex: none;
+  }
+  /* an empty project on a phone: the start screen has the width; the tree comes back with the first part */
+  main:has(.welcome:not([hidden])) .browser {
+    display: none;
+  }
+  .welcome {
+    left: 16px;
+    width: calc(100% - 32px);
   }
   .bar-divider,
   .brand small,

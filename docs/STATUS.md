@@ -1555,6 +1555,18 @@ The last of the four operations, and with it sketches above the ground.
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
 
+## On a phone (2026-12-03)
+
+The owner, from a phone: not a target, but it should not look wonky. The
+bar of the page's actions made the page wider than the screen, so a phone
+showed it zoomed out with an empty strip at the right, and the address box
+on the start screen was squeezed to nothing. Under 760 pixels the bar of
+actions and the view bar now scroll sideways (every button is still
+there), the address and its button wrap, and an empty project leaves the
+tree out (it comes back with the first part), so the start screen has the
+width. Checked in a 400-pixel window: the page is as wide as the window.
+Not checked on a phone itself.
+
 ## Found and shared (2026-12-03)
 
 The owner: make the pages friendly to search engines and to links shared.

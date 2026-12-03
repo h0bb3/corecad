@@ -4943,7 +4943,7 @@ function renderStart(b) {
       <span class="bridge-status ${b.status}"><i></i>${esc(said)}${
         off ? ' <button class="start-link" data-action="start-connect" title="Your agent has this address already: connect without copying">Connect only</button>' : ''
       }</span></li>
-    <li class="${on ? 'now' : ''}"><b>Paste it into your agent's chat</b>: Claude, ChatGPT, Cursor, Codex, or any other that speaks MCP. One that can add an MCP server itself does so; in a chat app it tells you where the address goes (<button class="start-link" data-action="start-copy-address" title="Copy only the address, for a connector's address field">copy the address only</button>).</li>
+    <li class="${on ? 'now' : ''}"><b>Paste it into your agent's chat</b>: Claude, ChatGPT, Cursor, Codex, or any other that speaks MCP. One that can add an MCP server itself does so; in a chat app it tells you where the address goes <span class="nowrap">(<button class="start-link" data-action="start-copy-address" title="Copy only the address, for a connector's address field">copy the address only</button>).</span></li>
     <li><b>Ask for a part</b>: “a wall hook for a 12 mm rod, with two screw holes”. Click a face and say <b>this</b>. Undo takes back any step.</li>
   </ol>`;
 }
