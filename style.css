@@ -581,6 +581,19 @@ main {
 .agent-start {
   position: relative;
 }
+.bridge-cloud {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.modal .bridge-cloud input {
+  flex: none;
+  width: auto;
+  margin: 3px 0 0;
+}
 .start-close {
   position: absolute;
   top: 6px;

@@ -11,6 +11,8 @@
 // ORIGINS: comma-separated pages that may connect as a tab (default: the public CoreCAD).
 // ALLOW_LOCAL=1: also pages on localhost (development).
 // STORE_DIR: where the store keeps its files; without it there is no store.
+// CLOUD=1: commands go on in a cloud tab when a tab is away (cloud/pool.js; needs `npm install` here, with
+// the CoreCAD checkout this is part of).
 // STORE_DEV=1: "Authorization: Bearer dev" (or "Bearer dev.<anything>", a sign-in as the page keeps one) is a
 // signed-in person (development, tests).
 // Put it behind TLS (a reverse proxy): the code in the address is the key.
@@ -106,7 +108,11 @@ if (require.main === module) {
     port: Number(process.env.PORT || 8787),
     host: process.env.HOST || '127.0.0.1',
     base: process.env.BASE || '/CoreCAD',
-    relayOptions: { ...(origins.length ? { origins } : {}), allowLocalOrigins: process.env.ALLOW_LOCAL === '1' },
+    relayOptions: {
+      ...(origins.length ? { origins } : {}),
+      allowLocalOrigins: process.env.ALLOW_LOCAL === '1',
+      ...(process.env.CLOUD === '1' ? { cloud: require('./cloud/pool.js').createCloud(), ...(process.env.TOOK_MS ? { tookMs: Number(process.env.TOOK_MS) } : {}) } : {}),
+    },
     storeOptions: process.env.STORE_DIR
       ? {
           dir: process.env.STORE_DIR,

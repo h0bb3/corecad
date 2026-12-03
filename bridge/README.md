@@ -77,9 +77,13 @@ client, so it cannot announce a changed list (`notifications/tools/list_changed`
 - A holder of the code can read and change **the CAD model in that tab**
   through the announced commands. They cannot run script in the page, reach
   other tabs, or touch anything else in the browser.
-- The model passes through the relay (in memory only; nothing is stored or
-  logged) and on to the MCP client. "Nothing leaves your computer" is true of
-  CoreCAD only while this is not connected.
+- The model passes through the relay and on to the MCP client. "Nothing
+  leaves your computer" is true of CoreCAD only while this is not connected.
+- With the cloud (below, on unless the person turns it off in the Connect
+  dialog), the relay keeps the latest copy of the project, which it can
+  read, in memory: while the tab is connected and for 24 hours after, never
+  on disk and never logged. Turning it off, Disconnect and New address delete
+  it at once. Without the cloud the relay keeps nothing.
 - The relay accepts tabs only from the pages listed in `origins`, refuses
   codes shorter than 20 characters, and bounds everything: tabs at once,
   message size, calls waiting, time per call.
@@ -89,6 +93,42 @@ client, so it cannot announce a changed list (`notifications/tools/list_changed`
   from it (`checkInput` in `src/api/mirror.js`). Whoever has the code could
   use the MCP address as well, so a watching page is no weaker a key. Four
   viewers a code, 64 KB a message from one.
+
+## The cloud: the work goes on while the tab is away
+
+A tab is away when it is closed, when the computer sleeps, or when a phone
+freezes it in the background. With a cloud (`options.cloud`; `CLOUD=1` for
+`server.js`) an agent's commands then go on in a **cloud tab**: CoreCAD's own
+store, commands and kernel (`src/`, the same files the page loads) run in
+Node, on the project as the tab last sent it.
+
+- A tab that takes part says `cloud` in its hello, sends its project
+  (gzip, base64) with each answer and a moment after each change by hand,
+  and says `took` as soon as a call comes.
+- The relay hands over when the tab is gone, or does not say `took` within
+  8 s, or (hidden) does not answer within 30 s. It tells the tab `away`,
+  and the calls not answered go to the cloud tab, in order. The first answer
+  from the cloud starts with a note that says so.
+- What needs the person or a screen answers that it needs the tab:
+  `screenshot`, a download, the selection, shared folders, `reload_app`.
+- When the tab is back (it connects again, or wakes and says `back`), it
+  gets the project as the cloud left it (`cloud`), as one step that Undo
+  takes back, and the calls are its own again. A count of handovers
+  (`epoch`) keeps a copy sent before that from counting.
+- `cloud/pool.js` runs a process for each project being worked on (three at
+  once; one idle for 5 minutes stops; one that takes over 85 s over a
+  command, or grows past 1.5 GB, stops, and the next command starts a new
+  one from the kept project). A process is started with none of the host's
+  environment and, under Node's permission model, may read this checkout
+  and nothing else, write nothing, start no process and reach no network
+  (where Node has a network permission, as Node 26 does; and `fetch` and
+  `WebSocket` are taken away in `cloud/env.mjs` in any case).
+- It needs `npm install` here: the kernel's packages (`replicad`,
+  `replicad-opencascadejs`) at exactly the versions `src/kernel/occ.js`
+  loads from the CDN (`cloud/tab.mjs` refuses others). A host that runs the
+  cloud must keep its checkout of CoreCAD close to the published page: a
+  project saved by a newer page may not open in an older cloud tab (it then
+  says so, and the tab is needed).
 
 ## The pieces
 
@@ -100,7 +140,12 @@ client, so it cannot announce a changed list (`notifications/tools/list_changed`
   server.js`; `ALLOW_LOCAL=1` lets pages on localhost connect). Put it behind
   TLS.
 - `test/relay.test.js`: `npm test`, with the SDK's own MCP client on one side
-  and a stand-in tab on the other.
+  and a stand-in tab on the other. `test/cloud.test.js`: the handovers, with
+  a stand-in cloud; `test/cloud-tab.test.js`: the real cloud tab.
+- `cloud/`: the cloud tab. `pool.js` (what the relay is given), `child.mjs`
+  (one process), `tab.mjs` (CoreCAD's commands with no screen), `env.mjs`
+  and `worker-boot.mjs` (what the page's code expects of a browser),
+  `hooks.mjs` (the kernel from `node_modules` instead of the CDN).
 - `store.js`: the store of shared folders and files (see below), with no
   server of its own either: a host gives it requests (`handle(req, res, op)`).
   `server.js` mounts it at `{BASE}/store` when `STORE_DIR` is set

@@ -1,0 +1,112 @@
+// Cloud tabs for the relay (relay.js, options.cloud): when a CoreCAD tab is away, an agent's commands
+// are done here, by CoreCAD's own code (child.mjs, tab.mjs) in a process for each project.
+//
+// A process has no network, writes nothing to disk and reads only this checkout (Node's permission
+// model, where the Node has it); it is given no environment of the host. It stops when it has been
+// idle a while, when it takes too long over a command, or when it grows too big; the next command
+// starts a new one from the project as the relay keeps it. At most `max` run at once.
+'use strict';
+const { fork } = require('node:child_process');
+const path = require('node:path');
+
+/** Node's permission model: what a cloud tab may do. Empty where this Node has none. */
+function permissionFlags(root) {
+  const has = (f) => process.allowedNodeEnvironmentFlags.has(f);
+  const on = has('--permission') ? '--permission' : has('--experimental-permission') ? '--experimental-permission' : null;
+  return on ? [on, `--allow-fs-read=${root}`, '--allow-worker', ...(has('--disable-warning') ? ['--disable-warning=PERM0006'] : [])] : [];
+}
+
+/**
+ * @param {object} [options]
+ * @param {number} [options.max]            cloud tabs at once
+ * @param {number} [options.idleMs]         a cloud tab with nothing to do stops after this
+ * @param {number} [options.callTimeoutMs]  a command that takes longer stops its cloud tab
+ * @param {number} [options.maxRssMb]       a cloud tab that grows bigger stops after its answer
+ */
+function createCloud(options = {}) {
+  const opt = { entry: path.join(__dirname, 'child.mjs'), root: path.resolve(__dirname, '..', '..'), max: 3, idleMs: 5 * 60_000, callTimeoutMs: 85_000, maxRssMb: 1536, ...options };
+  const flags = permissionFlags(opt.root);
+  /** code -> { child, calls: Map id -> { resolve, reject, timer }, seq, idle, last } */
+  const tabs = new Map();
+
+  function spawn(code) {
+    const env = { CORECAD_MAX_RSS_MB: String(opt.maxRssMb) };
+    if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot; // Windows needs it
+    const child = fork(opt.entry, [], { execArgv: [...flags, '--max-old-space-size=768'], env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    const t = { child, calls: new Map(), seq: 0, idle: null, last: Date.now() };
+    child.on('message', (m) => {
+      const c = m?.type === 'result' && t.calls.get(m.id);
+      if (!c) return;
+      t.calls.delete(m.id);
+      clearTimeout(c.timer);
+      const { type, id, ...reply } = m;
+      c.resolve(reply);
+      rest(code, t);
+    });
+    child.on('exit', () => {
+      if (tabs.get(code) === t) tabs.delete(code);
+      clearTimeout(t.idle);
+      for (const c of t.calls.values()) {
+        clearTimeout(c.timer);
+        c.reject(new Error('the cloud tab stopped before it answered'));
+      }
+      t.calls.clear();
+    });
+    child.on('error', () => {});
+    tabs.set(code, t);
+    return t;
+  }
+  function rest(code, t) {
+    clearTimeout(t.idle);
+    if (t.calls.size) return;
+    t.idle = setTimeout(() => stop(code), opt.idleMs);
+    t.idle.unref?.();
+  }
+  function stop(code) {
+    const t = tabs.get(code);
+    if (!t) return;
+    tabs.delete(code);
+    clearTimeout(t.idle);
+    t.child.kill();
+  }
+  /** Room for one more: stops the one idle longest when all places are taken. */
+  function place() {
+    if (tabs.size < opt.max) return true;
+    const idle = [...tabs.entries()].filter(([, t]) => !t.calls.size).sort((a, b) => a[1].last - b[1].last)[0];
+    if (!idle) return false;
+    stop(idle[0]);
+    return true;
+  }
+
+  return {
+    /** Runs a command on the project with this code. `doc`: the project as the relay keeps it (packed). */
+    run(code, doc, name, args) {
+      let t = tabs.get(code);
+      if (!t) {
+        if (!place()) return Promise.reject(new Error('the cloud is full just now: try again in a few minutes, or open the CoreCAD tab'));
+        t = spawn(code);
+      }
+      clearTimeout(t.idle);
+      t.last = Date.now();
+      return new Promise((resolve, reject) => {
+        const id = ++t.seq;
+        const timer = setTimeout(() => {
+          reject(new Error(`no answer within ${Math.round(opt.callTimeoutMs / 1000)} s`));
+          stop(code);
+        }, opt.callTimeoutMs);
+        t.calls.set(id, { resolve, reject, timer });
+        t.child.send({ type: 'call', id, name, arguments: args, doc });
+      });
+    },
+    /** The cloud tab for this code stops (the person's tab has the project again). */
+    forget: stop,
+    get running() {
+      return tabs.size;
+    },
+    close() {
+      for (const code of [...tabs.keys()]) stop(code);
+    },
+  };
+}
+
+module.exports = { createCloud, permissionFlags };

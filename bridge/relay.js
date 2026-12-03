@@ -17,6 +17,15 @@
 // and says `watch`. What the tab shows goes to its viewers, and what a viewer points at goes
 // to the tab. The relay does not read either: it only passes them on. A viewer has no tools.
 //
+// THE CLOUD (options.cloud, bridge/cloud/pool.js): a tab that takes part says `cloud` in its hello and
+// sends its project (packed: gzip, base64) with each answer and after each change by hand. When the tab
+// is away (it is closed, or does not say `took` within a few seconds of a call: asleep, or frozen in the
+// background on a phone), the calls go to a cloud tab, CoreCAD's own code on the project as the tab last
+// sent it. When the tab is there again it gets the project as the cloud left it. The relay keeps a
+// tab's latest project in memory while the tab is connected and for `keepMs` after (24 h), and never on
+// disk; this is the one thing it reads (it hands it to the cloud tab), and only from tabs that send it.
+// A tab that turns it off (or disconnects) says `forget`: the copy goes at once.
+//
 // This file has no server of its own. A host gives it:
 //   acceptBrowser(ws, req)        an accepted WebSocket (the `ws` package) and its upgrade request
 //   handleMcp(req, res, code)     an HTTP request (req.body: the parsed JSON, or absent) for /mcp/<code>
@@ -30,7 +39,7 @@ const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 /** A code: 20 to 64 URL-safe characters. Short codes are refused: they could be guessed. */
 const CODE_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -48,6 +57,13 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ..
  * @param {number} [options.maxViewers]      how many viewers one code may have
  * @param {number} [options.maxViewersTotal] how many viewers there may be in all
  * @param {number} [options.maxViewerMessageBytes] largest message a viewer may send
+ * @param {{ run: (code: string, doc: string, name: string, args: object) => Promise<object>, forget: (code: string) => void, close?: () => void } | null} [options.cloud]
+ *   where calls go while a tab is away (bridge/cloud/pool.js); none: they fail as without it
+ * @param {number} [options.tookMs]          a tab that takes part must say `took` this soon after a call
+ * @param {number} [options.hiddenAnswerMs]  a hidden tab that took a call must answer it this soon
+ * @param {number} [options.keepMs]          how long a project is kept after its tab was last connected
+ * @param {number} [options.maxKept]         how many projects may be kept
+ * @param {number} [options.maxKeptBytes]    how much they may take in all
  */
 function createRelay(options = {}) {
   const opt = {
@@ -64,6 +80,12 @@ function createRelay(options = {}) {
     maxViewers: 4,
     maxViewersTotal: 400,
     maxViewerMessageBytes: 64 * 1024,
+    cloud: null,
+    tookMs: 8_000,
+    hiddenAnswerMs: 30_000,
+    keepMs: 24 * 3600_000,
+    maxKept: 500,
+    maxKeptBytes: 128 * 1024 * 1024,
     ...options,
   };
   /** code -> { code, ws, tools, instructions, pending: Map, seq, alive, since } */
@@ -75,6 +97,112 @@ function createRelay(options = {}) {
   const watching = (code) => [...(watchers.get(code) ?? [])];
   // What tools/list answers while no tab is connected: the tools of the last tab that said hello.
   let knownTools = [];
+  /** code -> the project of a tab that takes part in the cloud: { doc (packed, as the tab sent it), epoch (handovers so
+   *  far), fresh (the cloud changed it since the tab last had it), at, busy, queue, calls, noted, tools, instructions } */
+  const kept = new Map();
+  let keptBytes = 0;
+  const CLOUD_NOTE =
+    'Note: the CoreCAD tab is away (closed, asleep or in the background), so this and the commands after it run in the cloud tab, on the same project. Screenshots, the selection ("this") and downloads need the tab; the person gets the work when they open it again.';
+  /** This tab hands over to the cloud: the relay has one, the tab takes part, and its project is kept. */
+  const handsOver = (room) => !!opt.cloud && !!room.cloud && !!kept.get(room.code)?.doc;
+  function keep(code, doc) {
+    let k = kept.get(code);
+    if (!k) {
+      k = { doc: '', epoch: 0, fresh: false, at: Date.now(), busy: 0, queue: Promise.resolve(), calls: 0, noted: false, tools: [], instructions: '' };
+      kept.set(code, k);
+    }
+    keptBytes += doc.length - k.doc.length;
+    k.doc = doc;
+    k.at = Date.now();
+    // over the limits: the projects whose tabs went longest ago go first (never one with a tab, or at work)
+    if (kept.size > opt.maxKept || keptBytes > opt.maxKeptBytes)
+      for (const [c, o] of [...kept.entries()].filter(([c, o]) => !o.busy && !rooms.has(c)).sort((a, b) => a[1].at - b[1].at)) {
+        if (kept.size <= opt.maxKept && keptBytes <= opt.maxKeptBytes) break;
+        forget(c);
+      }
+    return k;
+  }
+  function forget(code) {
+    const k = kept.get(code);
+    if (!k) return;
+    kept.delete(code);
+    keptBytes -= k.doc.length;
+    opt.cloud?.forget?.(code);
+  }
+  /** The project a tab sent (with an answer, or after a change by hand). Not while the cloud has it. */
+  function takeDoc(room, m) {
+    if (!opt.cloud || !room.cloud || room.away || rooms.get(room.code) !== room) return;
+    if ((Number(m.epoch) || 0) < (kept.get(room.code)?.epoch ?? 0)) return; // sent before the cloud's work came back
+    if (typeof m.doc !== 'string' || !m.doc) return forget(room.code); // too big to send: no cloud for this project
+    const k = keep(room.code, m.doc);
+    k.tools = room.tools;
+    k.instructions = room.instructions;
+    k.fresh = false;
+  }
+  /** A call for a tab that is away: done in the cloud tab, in order, on the project as it is kept. */
+  function callCloud(code, name, args) {
+    const k = opt.cloud ? kept.get(code) : null;
+    if (!k?.doc) return Promise.resolve(text(`No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true));
+    k.busy++;
+    const job = k.queue.then(async () => {
+      try {
+        const r = await opt.cloud.run(code, k.doc, name, args);
+        if (typeof r?.doc === 'string' && r.doc) {
+          if (kept.get(code) === k) keptBytes += r.doc.length - k.doc.length;
+          k.doc = r.doc;
+          k.fresh = true;
+        }
+        k.at = Date.now();
+        k.calls++;
+        const fine = Array.isArray(r?.content) && r.content.length && r.content.every((c) => c && typeof c.type === 'string');
+        const content = fine ? [...r.content] : [{ type: 'text', text: 'The cloud tab answered in a form the bridge does not understand.' }];
+        if (!k.noted) {
+          k.noted = true;
+          content.unshift({ type: 'text', text: CLOUD_NOTE });
+        }
+        return { content, ...(r?.isError || !fine ? { isError: true } : {}) };
+      } catch (e) {
+        return text(`The cloud tab could not do it: ${e?.message ?? e}.`, true);
+      } finally {
+        k.busy--;
+      }
+    });
+    k.queue = job.then(
+      () => {},
+      () => {}
+    );
+    return job;
+  }
+  /** The tab does not answer: the cloud takes over, with the calls the tab has not answered, in order. */
+  function handover(room) {
+    if (room.away || !handsOver(room) || rooms.get(room.code) !== room) return;
+    room.away = true;
+    const k = kept.get(room.code);
+    k.epoch++;
+    k.calls = 0;
+    k.noted = false;
+    send(room.ws, { type: 'away', epoch: k.epoch });
+    for (const p of [...room.pending.values()]) p.move();
+  }
+  /** The tab is there again: when the cloud has done what it was asked, the tab gets the project as the cloud
+   *  left it, and the calls go to the tab again. */
+  function giveBack(room, k = kept.get(room.code)) {
+    if (room.returning) return;
+    room.returning = true;
+    const finish = () => {
+      if (rooms.get(room.code) !== room) return;
+      room.returning = false;
+      room.away = false;
+      opt.cloud?.forget?.(room.code);
+      send(room.ws, { type: 'cloud', epoch: k?.epoch ?? 0, calls: k?.calls ?? 0, ...(k?.fresh ? { doc: k.doc } : {}) });
+      if (k) {
+        k.fresh = false;
+        k.calls = 0;
+      }
+    };
+    const idle = () => (!k?.busy ? finish() : k.queue.then(idle));
+    idle();
+  }
 
   const STATUS_TOOL = {
     name: 'corecad_status',
@@ -107,8 +235,18 @@ function createRelay(options = {}) {
     if (rooms.get(room.code) === room) {
       rooms.delete(room.code);
       for (const v of watching(room.code)) send(v.ws, { type: 'host', on: false });
+      const k = kept.get(room.code);
+      if (k) k.at = Date.now();
+      // from here the cloud has the project: what the tab sent before is older than what it does
+      if (k && handsOver(room) && !room.away) {
+        k.epoch++;
+        k.calls = 0;
+        k.noted = false;
+      }
     }
-    for (const p of room.pending.values()) p.done(text(why, true));
+    // what it had not answered: to the cloud, when it takes part; else it fails
+    const cloud = handsOver(room);
+    for (const p of [...room.pending.values()]) cloud ? p.move() : p.done(text(why, true));
     room.pending.clear();
   }
 
@@ -159,12 +297,28 @@ function createRelay(options = {}) {
       seq: 0,
       alive: true,
       since: Date.now(),
+      cloud: !!m.cloud && !!opt.cloud, // it takes part: says `took`, sends its project
+      hidden: false,
+      away: false, // the cloud has its project: calls go there
+      returning: false,
     };
     rooms.set(room.code, room);
     knownTools = room.tools;
+    const k = kept.get(room.code);
+    if (k) {
+      k.tools = room.tools;
+      k.instructions = room.instructions;
+      k.at = Date.now();
+    }
     // viewers: who watches this code already (they may have come first, or stayed through a reload of the tab)
-    send(ws, { type: 'ready', version: VERSION, viewers: watching(room.code).map((v) => v.id) });
+    // the cloud worked on its project while it was away: it gets that first (`away`: send nothing before it)
+    const giving = !!(k && (k.fresh || k.busy));
+    send(ws, { type: 'ready', version: VERSION, viewers: watching(room.code).map((v) => v.id), cloud: !!opt.cloud, epoch: k?.epoch ?? 0, away: giving });
     for (const v of watching(room.code)) send(v.ws, { type: 'host', on: true });
+    if (giving) {
+      room.away = true;
+      giveBack(room, k);
+    } else if (k && !room.cloud) forget(room.code);
     return room;
   }
 
@@ -212,7 +366,35 @@ function createRelay(options = {}) {
             }
         return;
       }
+      if (m?.type === 'took') {
+        // the tab has the call: it is awake
+        const p = room.pending.get(m.id);
+        if (p && !p.took) {
+          p.took = true;
+          if (room.hidden) p.hurry();
+        }
+        return;
+      }
+      if (m?.type === 'hidden') {
+        room.hidden = !!m.on;
+        if (room.hidden) for (const p of room.pending.values()) if (p.took) p.hurry();
+        return;
+      }
+      if (m?.type === 'doc') return takeDoc(room, m);
+      if (m?.type === 'back') {
+        if (room.away) giveBack(room);
+        return;
+      }
+      if (m?.type === 'forget') {
+        // the person turned the cloud off, or disconnected: the copy goes now
+        const k = kept.get(room.code);
+        room.cloud = false;
+        forget(room.code);
+        if (room.away) giveBack(room, k);
+        return;
+      }
       if (m?.type !== 'result') return;
+      if (m.doc !== undefined) takeDoc(room, m);
       const p = room.pending.get(m.id);
       if (!p) return; // answered too late, or never asked
       const content = Array.isArray(m.content) && m.content.every((c) => c && typeof c.type === 'string') ? m.content : null;
@@ -229,21 +411,48 @@ function createRelay(options = {}) {
   function call(room, name, args) {
     if (room.pending.size >= opt.maxPending) return Promise.resolve(text('CoreCAD is still working on earlier commands. Wait for them, then try again.', true));
     return new Promise((resolve) => {
-      const id = ++room.seq;
-      const timer = setTimeout(
-        () => p.done(text(`CoreCAD did not answer within ${Math.round(opt.callTimeoutMs / 1000)} s. It may still be working: ask get_state before trying again.`, true)),
-        opt.callTimeoutMs
-      );
+      const id = ++room.seq,
+        timers = [];
       const p = {
+        took: false,
         done(result) {
-          clearTimeout(timer);
+          timers.forEach(clearTimeout);
           room.pending.delete(id);
           resolve(result);
         },
+        /** The tab has it but is hidden: it may be frozen before it answers. */
+        hurry() {
+          if (handsOver(room)) timers.push(setTimeout(() => handover(room), opt.hiddenAnswerMs));
+        },
+        /** The cloud does it instead. */
+        move() {
+          timers.forEach(clearTimeout);
+          room.pending.delete(id);
+          callCloud(room.code, name, args).then(resolve);
+        },
       };
+      timers.push(
+        setTimeout(
+          () => p.done(text(`CoreCAD did not answer within ${Math.round(opt.callTimeoutMs / 1000)} s. It may still be working: ask get_state before trying again.`, true)),
+          opt.callTimeoutMs
+        )
+      );
+      // a tab that takes part says `took` at once; one that does not is asleep or frozen
+      if (handsOver(room)) timers.push(setTimeout(() => !p.took && handover(room), opt.tookMs));
       room.pending.set(id, p);
-      if (!send(room.ws, { type: 'call', id, name, arguments: args })) p.done(text('The CoreCAD tab could not be reached. ' + HOW, true));
+      if (!send(room.ws, { type: 'call', id, name, arguments: args })) handsOver(room) ? p.move() : p.done(text('The CoreCAD tab could not be reached. ' + HOW, true));
     });
+  }
+  /** What corecad_status says. */
+  function status(now, k) {
+    if (now && !now.away)
+      return (
+        `A CoreCAD tab is connected (for ${Math.round((Date.now() - now.since) / 1000)} s) with ${now.tools.length} tools. Start with get_state.` +
+        (handsOver(now) ? ' If the tab goes away (closed, asleep, or in the background on a phone), the commands go on in the cloud tab, on the same project.' : '')
+      );
+    if (k?.doc)
+      return `The CoreCAD tab is away${now ? ' and coming back' : ''}. Its project is in the cloud tab, where the tools work on it as in the tab, except what needs the person or a screen: screenshots, the selection ("this"), downloads and shared folders. The person gets the work when they open the tab again. The cloud keeps the project for ${Math.round(opt.keepMs / 3600_000)} h after the tab was last connected.`;
+    return `No CoreCAD tab is connected to this address. ${HOW}`;
   }
 
   function buildServer(code) {
@@ -252,23 +461,26 @@ function createRelay(options = {}) {
       { name: 'corecad', version: VERSION },
       {
         capabilities: { tools: {} },
-        instructions: room?.instructions || `CoreCAD is a CAD program that runs in the user's browser tab; this server passes commands to that tab. If no tab is connected: ${HOW}`,
+        instructions: room?.instructions || (opt.cloud && kept.get(code)?.instructions) || `CoreCAD is a CAD program that runs in the user's browser tab; this server passes commands to that tab. If no tab is connected: ${HOW}`,
       }
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => {
-      const now = rooms.get(code);
+      const now = rooms.get(code),
+        k = opt.cloud ? kept.get(code) : null;
       if (now) send(now.ws, { type: 'seen', what: 'tools/list' });
-      return { tools: [STATUS_TOOL, ...(now?.tools ?? knownTools)] };
+      return { tools: [STATUS_TOOL, ...(now?.tools ?? (k?.doc ? k.tools : knownTools))] };
     });
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const name = request.params.name,
         args = request.params.arguments ?? {},
-        now = rooms.get(code);
-      if (name === STATUS_TOOL.name)
-        return text(now ? `A CoreCAD tab is connected (for ${Math.round((Date.now() - now.since) / 1000)} s) with ${now.tools.length} tools. Start with get_state.` : `No CoreCAD tab is connected to this address. ${HOW}`);
-      if (!now) return text(`No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true);
-      if (!now.tools.some((t) => t.name === name)) return text(`CoreCAD has no tool "${name}".`, true);
-      return call(now, name, args);
+        now = rooms.get(code),
+        k = opt.cloud ? kept.get(code) : null;
+      if (name === STATUS_TOOL.name) return text(status(now, k));
+      const tools = now?.tools ?? (k?.doc ? k.tools : null);
+      if (!tools) return text(`No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true);
+      if (!tools.some((t) => t.name === name)) return text(`CoreCAD has no tool "${name}".`, true);
+      if (now && !now.away) return call(now, name, args);
+      return callCloud(code, name, args);
     });
     return server;
   }
@@ -311,6 +523,8 @@ function createRelay(options = {}) {
 
   // Tabs that went away without saying so (a closed laptop) are noticed by a ping they do not answer.
   const pinger = setInterval(() => {
+    // a kept project goes `keepMs` after its tab was last connected
+    for (const [code, k] of [...kept]) if (!rooms.has(code) && !k.busy && Date.now() - k.at > opt.keepMs) forget(code);
     for (const room of rooms.values()) {
       if (!room.alive) {
         try {
@@ -361,8 +575,13 @@ function createRelay(options = {}) {
     get watching() {
       return viewerCount;
     },
+    /** How many projects are kept for the cloud, and how big they are in all (never which). */
+    get kept() {
+      return { projects: kept.size, bytes: keptBytes };
+    },
     close() {
       clearInterval(pinger);
+      opt.cloud?.close?.();
       for (const set of [...watchers.values()]) for (const v of [...set]) close(v.ws, 1001, 'the bridge is shutting down');
       for (const room of [...rooms.values()]) {
         leave(room, 'The bridge is shutting down.');

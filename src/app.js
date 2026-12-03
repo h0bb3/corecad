@@ -57,6 +57,8 @@ import { projectBlob, readProject, filename, download } from './persist.js';
 import { escapeHTML as esc, icon, tool, field, selectField, check, head } from './ui.js';
 import { createCommands, READS } from './api/commands.js';
 import { createBridge, activity } from './api/bridge.js';
+import { parse as parseDoc, serialize as serializeDoc } from './doc/schema.js';
+import { gzipText, gunzipText } from './core/pack.js';
 import { createMirror, checkInput } from './api/mirror.js';
 import { BUILD, published, freshReload } from './update.js';
 import { createDrawings } from './drawing/make.js';
@@ -4793,6 +4795,9 @@ const bridge = createBridge({
   tools: api.tools,
   keySuffix: new URLSearchParams(location.search).has('test') ? '.test' : '',
   onChange: renderBridge,
+  doc: () => store.state.doc,
+  pack: (d) => gzipText(serializeDoc(d)),
+  onCloud: cloudWork,
   onViewer: (viewer, on) => {
     if (!on) return mirror.leave(viewer);
     // everything as it is now, through the view: that is where the mirror hears of it
@@ -4806,11 +4811,26 @@ const bridge = createBridge({
   },
   onInput: seatInput,
 });
+store.subscribe(() => bridge.docChanged());
+/** The agent worked on in the cloud while this tab was away: its project, as one step that Undo takes back. */
+async function cloudWork({ doc, calls }) {
+  try {
+    const next = parseDoc(await gunzipText(doc));
+    if (editor) finishSketch(true);
+    if (draft) endFeature(false);
+    if (mover) endMove(false);
+    if (!store.commit(next, 'The agent, in the cloud')) store.open(next);
+    toast(`While this tab was away, your agent worked on in the cloud: ${calls} ${calls === 1 ? 'command' : 'commands'}. Undo takes it back.`);
+  } catch (e) {
+    toast('The work from the cloud could not be opened: ' + e.message);
+  }
+}
 const clock = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const clockS = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 /** The last commands an agent gave, newest first: "21:14:05 extrude", "21:14:09 fillet (refused)". */
 const recentLines = (b, most = 8) => [...b.recent].reverse().slice(0, most).map((c) => ({ ok: c.ok, text: `${clockS(c.at)}  ${c.name}${c.ok ? '' : '  (refused)'}` }));
 function bridgeStatus(b) {
+  if (b.status === 'on' && b.away) return 'Connected. Your agent is working in the cloud; this tab gets the work when it is done.';
   if (b.status === 'on')
     return b.last
       ? `Connected. Last command: ${b.last.name} at ${clock(b.last.at)} (${b.calls} so far).`
@@ -4863,6 +4883,12 @@ function secondSeat(b) {
     <p>Click the code to show it over the whole screen: a headset's camera reads it best that way.</p>
     <p id="bridge-viewers">${b.viewers ? `${b.viewers} ${b.viewers === 1 ? 'device is' : 'devices are'} watching.` : 'Nobody is watching.'}</p></div></div>`;
 }
+/** In the Connect dialog, where the relay has a cloud: whether it stands in for this tab when the tab is away. */
+function cloudChoice(b) {
+  if (!b.offered) return '';
+  return `<label class="bridge-cloud" title="Your agent works on when this tab is closed, asleep or in the background: on the server, on a copy of this project"><input type="checkbox" data-modal="cloud" ${b.cloud ? 'checked' : ''} title="Let the cloud stand in for this tab" />
+    <span><b>Keep working when this tab is away</b>: closed, asleep, or in the background on a phone. Your agent's commands are then done on the server by CoreCAD itself, on a copy of this project, and this tab gets the work when it is back (one step, which Undo takes back). Screenshots and what you click need the tab. For this the server keeps the latest copy of the project, which it can read, while this tab is connected and for up to 24 hours after, in memory and never on its disk. Turned off, or on Disconnect, the copy is deleted at once.</span></label>`;
+}
 function connectBody(b) {
   return `<p id="bridge-status" class="bridge-status ${b.status}"><i></i>${esc(bridgeStatus(b))}</p>
     <label class="bridge-address" title="The address of this tab for an MCP client. It works while this tab is connected.">The address of this tab
@@ -4880,6 +4906,7 @@ function connectBody(b) {
             .join('')}</ul>`
         : ''
     }
+    ${cloudChoice(b)}
     ${secondSeat(b)}
     <p class="bridge-note">To watch a tab that is open on another computer from this device, open <a href="view.html" title="The page that watches a CoreCAD tab: it reads the code of that tab's Connect dialog through a camera, or takes its address">the watching page</a>.</p>
     <p class="bridge-note">While connected, whoever has this address can read and change the model in this tab, and nothing else in your browser. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model. <b>New address</b> makes the old one useless.</p>`;
@@ -4898,6 +4925,7 @@ function openConnect() {
       else if (action === 'renew') bridge.renew();
       else if (action === 'copy') copyAddress();
       else if (action === 'agent-copy') copyAddress(true);
+      else if (action === 'cloud') bridge.setCloud(!bridge.state.cloud);
       else closeModal();
     },
     true
@@ -4931,7 +4959,9 @@ const qrMade = new Map();
 /** What is pasted into an agent's chat: the address and what it is, so that the agent adds it itself or, where
  *  it cannot, says where it goes. No list of agents and their menus here, to go out of date. */
 const agentMessage = (b) =>
-  `Connect to my CoreCAD tab (a CAD program open in my browser), so that you can build and change 3D parts in it while I watch. It is a remote MCP server: Streamable HTTP, no sign-in, at\n\n${b.address}\n\nIf you can add an MCP server yourself (a command such as "mcp add", or your MCP settings), add it under the name "corecad" and use its tools. If you cannot, tell me in a few words where to add it as a custom connector in the app I am using you in. It works while that tab is open and connected.`;
+  `Connect to my CoreCAD tab (a CAD program open in my browser), so that you can build and change 3D parts in it while I watch. It is a remote MCP server: Streamable HTTP, no sign-in, at\n\n${b.address}\n\nIf you can add an MCP server yourself (a command such as "mcp add", or your MCP settings), add it under the name "corecad" and use its tools. If you cannot, tell me in a few words where to add it as a custom connector in the app I am using you in. It works while that tab is connected${
+    b.offered && b.cloud ? ', and goes on in the cloud when the tab is away' : ''
+  }.`;
 /** Copies this tab's address, or with `forAgent` the message for an agent's chat that holds it. */
 function copyAddress(forAgent = false) {
   const b = bridge.state,

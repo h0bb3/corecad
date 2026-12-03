@@ -1555,6 +1555,43 @@ The last of the four operations, and with it sketches above the ground.
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
 
+## The work goes on in the cloud when the tab is away (2026-12-03)
+
+The owner: when the tab is closed or loses contact (out of focus, the
+computer asleep, a phone running another app), the agent's modelling should
+go on on the server; perhaps with the kernel rewritten in Rust. Not
+rewritten: the kernel is OpenCascade compiled to WebAssembly already, and
+the owner chose a Node service with CoreCAD's own code over a headless
+browser and over a rewrite; open to anyone with an address, as CoreCAD is;
+the project kept at most 24 hours after the tab.
+
+- The cloud tab (`bridge/cloud/`): `src/store.js`, `src/api/commands.js` and
+  the kernel worker run unchanged in Node (a Worker on worker_threads, the
+  CDN's packages from `node_modules` at the same pinned versions, an
+  in-memory localStorage). The kernel loads in 0.3 s; a plate made with four
+  commands came out at 28,800 mm3, as in the page.
+- Relay 0.4.0: `took`, `doc` (and `doc` with an answer), `hidden`, `back`,
+  `forget` from the tab; `away` and `cloud` to it; `ready` says whether the
+  relay has a cloud. Handover and giving back as in `bridge/README.md`, "The
+  cloud".
+- The page: on unless turned off, in the Connect dialog (which says what the
+  server then keeps); Disconnect and New address delete the copy. The
+  work from the cloud comes as one undo step with a note.
+- Tests: `bridge/test/cloud.test.js` (five: a closed tab, a tab that does not
+  take a call, a hidden tab that took one and froze, forget, the copy
+  expiring), `bridge/test/cloud-tab.test.js` (the real cloud tab), and
+  `tools/e2e_bridge.py` with the local relay's cloud: the tab closed, an
+  agent adds a part, the tab reopened has it as one undo step; the tab
+  frozen by Chrome (`Page.setWebLifecycleState`), the cloud takes the
+  command and the woken tab gets it; turned off, the agent waits for the tab.
+- Not done: the cloud tab draws nothing, so a headset or phone watching the
+  tab sees nothing of the cloud's work until the tab is back; and a change by
+  hand in the second before a tab freezes may not have been sent (it is in
+  the tab's undo history after the cloud's work comes back).
+- Live only when vibedit.app runs relay 0.4.0 with a cloud: until then the
+  page sends nothing (the relay does not offer it) and the dialog does not
+  show the choice.
+
 ## The start screen goes when the agent comes (2026-12-03)
 
 The owner: the connection steps should go away once an agent has actually

@@ -22,8 +22,9 @@ and directing. An empty project opens on the connection:
 1. **Copy for your agent**: the address of this tab, shown there, with a
    note that says what it is (a remote MCP server, no sign-in) and asks the
    agent to add it. Copying connects the tab too (**Connect only** connects
-   without copying, for an agent that has the address already). Keep the
-   tab open.
+   without copying, for an agent that has the address already). If the
+   tab goes away (closed, asleep, in the background on a phone), the agent
+   works on in the cloud, and the tab gets the work when it is back.
 2. Paste it into your agent's chat. An agent that can add an MCP server
    itself (Claude Code, Codex, Cursor and the like) does; in a chat app
    (Claude, ChatGPT) it tells you where the address goes (**copy the

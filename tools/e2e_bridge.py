@@ -265,6 +265,56 @@ def run(p, relay_port=None):
     assert abs(ok(Mcp(fresh).call('get_state'))['bodies'][0]['volume'] - 23360) < 0.01
     step('disconnect cuts the client off; a new address kills the old one')
 
+    if local:
+        # ---- the cloud (the local relay has one): the tab goes away, the agent goes on, the tab gets the work back
+        assert p.js('corecad.bridge.offered && corecad.bridge.cloud'), 'the relay offers the cloud, and it is on unless turned off'
+        assert p.js('!!document.querySelector(".bridge-cloud input:checked")'), 'the Connect dialog says so'
+        p.click('[data-modal="close"]')
+        agent = Mcp(fresh)
+        parts = len(ok(agent.call('get_state'))['parts'])
+        p.call('Page.navigate', url='about:blank')  # the tab is closed
+        time.sleep(0.5)
+        r = agent.call('add_part')
+        assert not r.get('isError') and r['content'][0]['text'].startswith('Note: the CoreCAD tab is away'), r
+        assert len(ok(agent.call('get_state'))['parts']) == parts + 1
+        assert 'The CoreCAD tab is away' in agent.call('corecad_status')['content'][0]['text']
+        shot = agent.call('screenshot')
+        assert shot['isError'] and 'cloud tab' in shot['content'][-1]['text'], shot
+        p.goto(page)
+        p.wait(f'window.corecad && corecad.bridge.status === "on" && !corecad.bridge.away && !corecad.busy && corecad.run("get_state").then(s => s.result.parts.length === {parts + 1})', timeout=120)
+        assert 'your agent worked on in the cloud: 3 commands' in p.js('document.getElementById("toast").textContent'), p.js('document.getElementById("toast").textContent')
+        r = agent.call('get_state')
+        assert not r['content'][0]['text'].startswith('Note'), 'the tab answers again'
+        ok(agent.call('undo'))
+        assert len(ok(agent.call('get_state'))['parts']) == parts, 'the work from the cloud is one step'
+        step('the tab closed: the agent works on in the cloud; opened again, the tab gets the work as one undo step')
+
+        p.call('Page.setWebLifecycleState', state='frozen')  # as a phone freezes a tab in the background
+        r = agent.call('add_part')
+        assert r['content'][0]['text'].startswith('Note: the CoreCAD tab is away'), r
+        p.call('Page.setWebLifecycleState', state='active')
+        p.wait(f'!corecad.bridge.away && !corecad.busy && corecad.run("get_state").then(s => s.result.parts.length === {parts + 1})', timeout=30)
+        assert not agent.call('get_state')['content'][0]['text'].startswith('Note')
+        ok(agent.call('undo'))
+        assert len(ok(agent.call('get_state'))['parts']) == parts
+        step('a frozen tab: the cloud takes the command; awake again, the tab takes the work back')
+
+        # turned off: the copy is forgotten, and a closed tab is a closed tab again
+        p.click('#connect-button')
+        p.wait('!!document.querySelector(".bridge-cloud input")')
+        p.click('.bridge-cloud input')
+        p.wait('!corecad.bridge.cloud && corecad.bridge.status === "on"', timeout=20)
+        p.call('Page.navigate', url='about:blank')
+        time.sleep(0.5)
+        assert 'No CoreCAD tab is connected' in agent.call('get_state')['content'][0]['text']
+        p.goto(page)
+        p.wait('window.corecad && corecad.bridge.status === "on" && !corecad.busy', timeout=120)
+        p.click('#connect-button')
+        p.wait('!!document.querySelector(".bridge-cloud input")')
+        p.click('.bridge-cloud input')
+        p.wait('corecad.bridge.cloud && corecad.bridge.status === "on"', timeout=20)
+        step('turned off: the server forgets the copy at once, and the agent waits for the tab')
+
     # ---- it stays connected over a reload, because the person left it on
     p.click('[data-modal="close"]')
     p.goto(page)
@@ -311,7 +361,7 @@ def main():
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         port = s.getsockname()[1]
-    relay = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')], env={**os.environ, 'PORT': str(port), 'ALLOW_LOCAL': '1'},
+    relay = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')], env={**os.environ, 'PORT': str(port), 'ALLOW_LOCAL': '1', 'CLOUD': '1', 'TOOK_MS': '2500'},
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = relay.stdout.readline()
