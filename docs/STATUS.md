@@ -1555,6 +1555,17 @@ The last of the four operations, and with it sketches above the ground.
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
 
+## The start screen goes when the agent comes (2026-12-03)
+
+The owner: the connection steps should go away once an agent has actually
+connected, and be closable by hand. The start screen is now put away when
+an MCP client comes to the tab (the relay's `seen` after tools/list, or a
+first command), with a note "Your agent is connected: ask it for a part.";
+and by its × (Connect in the bar keeps the connection, the toolbar the
+tools). A new project brings it back, unless an agent is at work.
+`tools/e2e_bridge.py`: the × puts it away, a new project brings it back,
+and it goes once the client has listed the tools.
+
 ## On a phone (2026-12-03)
 
 The owner, from a phone: not a target, but it should not look wonky. The

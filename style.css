@@ -578,9 +578,30 @@ main {
 .welcome.no-agent .hand-only {
   display: block;
 }
+.agent-start {
+  position: relative;
+}
+.start-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #7d948f;
+  font-size: 19px;
+  line-height: 1;
+}
+.start-close:hover {
+  background: #e6efec;
+  color: var(--ink);
+}
 .agent-start ol {
   margin: 0;
-  padding: 14px 18px 14px 40px;
+  padding: 14px 34px 14px 40px;
   border: 1px solid #cfdeda;
   border-radius: 8px;
   background: #f8fbfae8;

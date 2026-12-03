@@ -1778,13 +1778,26 @@ function renderSaveState(state) {
 }
 // the page's own title (for search engines and bookmarks) until the project has a name of its own
 const PAGE_TITLE = document.title;
+let startAway = false, // the start screen is put away: by its ×, or because an agent came
+  startDoc = null;
+/** An MCP client has come to this tab: it listed the tools, or called one. */
+const agentHere = (b) => b.status === 'on' && !!(b.seenAt || b.last);
+/** The start screen shows on an empty project, while nothing is being drawn, until it is put away. A new
+ *  project brings it back, unless an agent is at work (renderStart puts it away again then). */
+function renderWelcome(state = store.state) {
+  if (state.doc.meta.id !== startDoc) {
+    startDoc = state.doc.meta.id;
+    startAway = false;
+  }
+  id('welcome').hidden = !!(startAway || editor || draft || mover || state.doc.features.length || state.doc.parts.length);
+}
 store.subscribe((state) => {
   id('project-name').textContent = state.doc.meta.name;
   id('project-name').title = (state.doc.meta.description ? state.doc.meta.description + '\n\n' : '') + 'Click to rename this project and say what it is';
   document.title = state.doc.meta.name === 'Untitled' ? PAGE_TITLE : state.doc.meta.name + ' — CoreCAD';
   renderSaveState(state);
   if (selectedPart && !partById(viewDoc(), selectedPart)) selectedPart = null;
-  id('welcome').hidden = !!(editor || draft || mover || state.doc.features.length || state.doc.parts.length);
+  renderWelcome(state);
   id('status-dot').className = 'status-dot' + (state.busy ? ' busy' : state.error ? ' error' : '');
   id('stop').hidden = !state.busy || !state.kernelReady;
   id('retry').hidden = state.kernelReady && !state.error;
@@ -3085,6 +3098,11 @@ const actions = {
   'start-copy': () => {
     if (bridge.state.status === 'off') bridge.connect();
     copyAddress(true);
+  },
+  // the start screen put away by hand (its ×); Connect in the bar still has the connection
+  'close-start': () => {
+    startAway = true;
+    renderWelcome();
   },
   'start-copy-address': () => {
     if (bridge.state.status === 'off') bridge.connect();
@@ -4942,13 +4960,20 @@ function renderStart(b) {
     offered = BRIDGE_LIVE || bridgeAsked || b.wanted;
   id('welcome').classList.toggle('no-agent', !offered);
   if (!box || !offered) return;
+  // an agent has come: the steps to bring one are done, and the model is what matters now
+  if (!startAway && agentHere(b)) {
+    startAway = true;
+    const shown = !id('welcome').hidden;
+    renderWelcome();
+    if (shown) toast('Your agent is connected: ask it for a part.');
+  }
   const off = b.status === 'off',
     on = b.status === 'on',
     said = off ? b.note || 'Not connected yet: copying connects it.' : bridgeStatus(b),
     key = [b.status, b.address, said].join('|');
   if (key === startShown) return; // drawn again only when it changes: an address being selected stays selected
   startShown = key;
-  box.innerHTML = `<ol>
+  box.innerHTML = `<button class="start-close" data-action="close-start" aria-label="Close" title="Put the start screen away. Connect in the bar has the connection; the toolbar has everything to start by hand.">×</button><ol>
     <li class="${on ? 'done' : 'now'}"><b>Copy the address of this tab</b>, and keep the tab open while you work.
       <span class="start-address"><input id="start-address" readonly value="${esc(b.address)}" title="The address of this tab for an agent. Treat it like a password: whoever has it can change the model in this tab while it is connected." /><button class="primary" data-action="start-copy" title="Copies the address with a note that tells the agent what it is${
         off ? ', and connects this tab so that the address works' : ''

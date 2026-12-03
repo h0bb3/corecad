@@ -122,7 +122,12 @@ def run(p, relay_port=None):
     p.click('[data-modal="toggle"]')
     p.wait('corecad.bridge.status === "off" && !!document.querySelector("[data-action=start-connect]")')
     p.click('[data-modal="close"]')
-    step('start screen: an empty project offers the connection first, with the address of the tab; Copy for your agent gives the address with a note that says what it is, and connects')
+    # its × puts it away; a new project brings it back
+    p.click('[data-action="close-start"]')
+    p.wait('document.getElementById("welcome").hidden')
+    p.js('corecad.run("new_document", {})')
+    p.wait('!document.getElementById("welcome").hidden')
+    step('start screen: an empty project offers the connection first, with the address of the tab; Copy for your agent gives the address with a note that says what it is, and connects; its × puts it away, a new project brings it back')
 
     # ---- the person connects through the dialog
     p.click('#connect-button')
@@ -144,7 +149,8 @@ def run(p, relay_port=None):
     names = [t['name'] for t in tools]
     assert names[0] == 'corecad_status' and {'get_state', 'add_sketch', 'extrude', 'fillet', 'screenshot', 'add_part', 'combine', 'move_part'} <= set(names) and not {'add_box', 'hole'} & set(names) and len(names) == 1 + p.js('corecad.tools.length'), names
     assert all(t['inputSchema']['type'] == 'object' and len(t['description']) > 20 for t in tools)
-    step('initialize and tools/list: %d tools' % len(names))
+    p.wait('document.getElementById("welcome").hidden', timeout=10)
+    step('initialize and tools/list: %d tools; the start screen goes when the agent comes' % len(names))
 
     assert ok(mcp.call('add_part'))['part']['kind'] == 'empty'
     assert p.js('document.getElementById("welcome").hidden'), 'the start screen gives way to what the agent makes'
