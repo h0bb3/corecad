@@ -147,11 +147,24 @@
         <div id="sectionbar" class="sectionbar" hidden></div>
         <button id="agent" class="agent" data-action="connect" title="An agent is at work in this model. Click for the connection." hidden><i></i><span></span></button>
         <div id="welcome" class="welcome">
-          <div class="eyebrow">FROM AN IDEA TO A PART</div>
-          <h1>Make something<br />that fits.</h1>
-          <p>Start with a sketch. Add dimensions.<br />Give it depth.</p>
+          <div class="agent-only">
+            <div class="eyebrow">CAD FOR YOU AND AN AGENT</div>
+            <h1>Say what you need.<br />Watch it take shape.</h1>
+            <p>
+              CoreCAD works best with an AI agent at the controls. Connect Claude to this tab and
+              describe the part: it sketches, sizes and cuts, and every step appears here, where
+              you check it, point at things and undo.
+            </p>
+            <div id="agent-start" class="agent-start"></div>
+          </div>
+          <div class="hand-only">
+            <div class="eyebrow">FROM AN IDEA TO A PART</div>
+            <h1>Make something<br />that fits.</h1>
+            <p>Start with a sketch. Add dimensions.<br />Give it depth.</p>
+          </div>
           <div class="plane-choices">
-            <button data-plane="XY" title="Start a sketch on the horizontal XY plane">
+            <span class="agent-only">Or start by hand, on a plane:</span
+            ><button data-plane="XY" title="Start a sketch on the horizontal XY plane">
               <b>XY</b><span>Top plane</span></button
             ><button data-plane="XZ" title="Start a sketch on the vertical XZ plane">
               <b>XZ</b><span>Front plane</span></button

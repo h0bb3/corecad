@@ -23,10 +23,12 @@ hands them on, plus one of its own, `corecad_status`.
 
 ## For a person
 
-1. Open CoreCAD, choose **Connect**, then **Connect** in the dialog, and keep
-   the tab open.
-2. Copy the address from the dialog. In Claude: Settings, Connectors, *Add
-   custom connector*; paste it; no sign-in.
+1. Open CoreCAD. An empty project opens on the connection: choose
+   **Connect** there (or **Connect** in the bar above, then **Connect** in
+   the dialog), and keep the tab open.
+2. Copy the address it shows. In Claude: Settings, Connectors, *Add custom
+   connector*; paste it; no sign-in. In Claude Code:
+   `claude mcp add --transport http corecad <address>`.
 3. Ask Claude to build something. Every change appears in the tab and is an
    undo step there.
 

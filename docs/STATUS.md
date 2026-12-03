@@ -66,7 +66,8 @@ What it does:
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
-  with what it does, the Connect button.
+  with what it does, the Connect button. An empty project opens on the
+  connection (since 2026-12-03): CoreCAD works best with an agent.
 - **In a headset, and on another device**: the Headset button shows the
   model in the room at its real size (WebXR); a headset or a phone that scans
   the QR code of the Connect dialog watches the tab's model live and points
@@ -1551,6 +1552,34 @@ The last of the four operations, and with it sketches above the ground.
 
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
+
+## The agent first (2026-12-03)
+
+The owner: the agent connection should be the first thing met on opening
+CoreCAD, and say that CoreCAD works best with one.
+
+- **The start screen** of an empty project (`#welcome`) leads with it:
+  "Say what you need. Watch it take shape.", a line saying CoreCAD works
+  best with an AI agent at the controls, and the three steps in a box:
+  **Connect** this tab (the button connects at once; the status under it
+  says what the relay answered), add it to Claude (the address of the tab
+  with **Copy** once connected, and **Copy the command** for Claude Code:
+  `claude mcp add --transport http corecad <address>`), ask for a part. The
+  planes are still there, smaller, under "Or start by hand". Nothing
+  connects by itself: as before, only the person's click does.
+  (`renderStart` in `src/app.js`, drawn again only when the status or the
+  address changes.)
+- Where no relay is offered (`BRIDGE_LIVE` false and no `?connect`), the
+  start screen is the old one, with the planes only.
+- **The Connect button** in the bar stands out while the tab is not
+  connected (the accent colour); connected, it is as before.
+- The Connect dialog and the help (?) name Claude Code, and the help begins
+  with "CoreCAD works best with an agent".
+- A short window (under 820 px high) gets a tighter start screen.
+- Tests: `tools/e2e_bridge.py`, a new first step: an empty project offers the
+  connection, no address before the click, the address after it is the
+  tab's, every control has a title; the start screen gives way when the
+  agent makes a part.
 
 ## Views lined up, sizes moved, the sheet zoomed (2026-11-28)
 

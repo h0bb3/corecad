@@ -3072,6 +3072,10 @@ function duplicatePart(linked) {
 }
 const actions = {
   connect: openConnect,
+  // the start screen of an empty project offers the connection first (renderStart)
+  'start-connect': () => bridge.connect(),
+  'start-copy': () => copyAddress(),
+  'start-copy-code': () => copyAddress(true),
   colour: () => {
     colouring = true;
     renderColourPanel();
@@ -3436,7 +3440,8 @@ const actions = {
   help: () =>
     showModal(
       'Your parametric workshop',
-      '<p>Sketch on a plane, add constraints and dimensions, finish the sketch, then extrude a closed area. Select a flat face for another sketch or a quick hole. Select edges for fillets and chamfers.</p><table>' +
+      '<p><b>CoreCAD works best with an agent.</b> <b>Connect</b> (in the bar above) lets Claude work in this tab: you describe the part, it builds it here, and you watch, point at things (&ldquo;this&rdquo;), measure and undo. Everything can also be done by hand:</p>' +
+        '<p>Sketch on a plane, add constraints and dimensions, finish the sketch, then extrude a closed area. Select a flat face for another sketch or a quick hole. Select edges for fillets and chamfers.</p><table>' +
         [
           ['S / E / H', 'Sketch / Extrude / Hole'],
           ['F / Shift+F', 'Fillet / Chamfer'],
@@ -4832,7 +4837,7 @@ function connectBody(b) {
       <input id="bridge-address" readonly value="${esc(b.address)}" title="Give this address to Claude as a custom connector. Treat it like a password." /></label>
     <ol>
       <li>Choose <b>${b.status === 'off' ? 'Connect' : 'Copy address'}</b> below and keep this tab open.</li>
-      <li>In Claude: Settings, Connectors, <b>Add custom connector</b>. Paste the address; no sign-in is needed.</li>
+      <li>In Claude: Settings, Connectors, <b>Add custom connector</b>. Paste the address; no sign-in is needed. In Claude Code, run <code>claude mcp add --transport http corecad</code> and the address.</li>
       <li>Ask Claude to build or change something in CoreCAD. You see every change here, and Undo takes it back.</li>
       <li>Say <b>this</b> or <b>here</b>: Claude can see what you have clicked, and what your mouse last rested on (it is marked with a ring).</li>
     </ol>
@@ -4859,11 +4864,7 @@ function openConnect() {
     (action) => {
       if (action === 'toggle') bridge.state.status === 'off' ? bridge.connect() : bridge.disconnect();
       else if (action === 'renew') bridge.renew();
-      else if (action === 'copy')
-        navigator.clipboard?.writeText(bridge.state.address).then(
-          () => toast('Address copied. Paste it into Claude as a custom connector.'),
-          () => toast('Could not copy: select the address and copy it yourself.')
-        );
+      else if (action === 'copy') copyAddress();
       else closeModal();
     },
     true
@@ -4894,6 +4895,46 @@ function openConnect() {
   }
 }
 const qrMade = new Map();
+/** The command that adds this tab to Claude Code. */
+const claudeCodeLine = (b) => `claude mcp add --transport http corecad ${b.address}`;
+/** Copies this tab's address for Claude (or, with `code`, the line that adds it to Claude Code). */
+function copyAddress(code = false) {
+  const b = bridge.state;
+  if (!navigator.clipboard) return toast('Could not copy: select the address and copy it yourself.');
+  navigator.clipboard.writeText(code ? claudeCodeLine(b) : b.address).then(
+    () => toast(code ? 'Copied. Run it in a terminal; Claude Code then has CoreCAD among its tools.' : 'Address copied. Paste it into Claude as a custom connector.'),
+    () => toast('Could not copy: select the address and copy it yourself.')
+  );
+}
+let startShown = '';
+/** The start screen of an empty project. CoreCAD works best with an agent at the controls, so connecting
+ *  one comes first there: three steps, with this tab's own address once it is connected. A person who
+ *  draws by hand has the planes under them. Where no relay is offered, only the planes are shown. */
+function renderStart(b) {
+  const box = id('agent-start'),
+    offered = BRIDGE_LIVE || bridgeAsked || b.wanted;
+  id('welcome').classList.toggle('no-agent', !offered);
+  if (!box || !offered) return;
+  const off = b.status === 'off',
+    on = b.status === 'on',
+    said = off ? b.note || 'Not connected yet.' : bridgeStatus(b),
+    key = [b.status, b.address, said].join('|');
+  if (key === startShown) return; // drawn again only when it changes: an address being selected stays selected
+  startShown = key;
+  box.innerHTML = `<ol>
+    <li class="${on ? 'done' : 'now'}"><b>Connect this tab</b>, and keep it open while you work.
+      <span class="bridge-status ${b.status}"><i></i>${esc(said)}</span>
+      ${off ? '<button class="primary" data-action="start-connect" title="Connect this tab to the bridge, so Claude, given its address, can work in it">Connect</button>' : ''}</li>
+    <li class="${on ? 'now' : ''}"><b>Add it to Claude</b>: Settings, Connectors, <b>Add custom connector</b>; paste the address of this tab, no sign-in.
+      ${
+        off
+          ? ''
+          : `<span class="start-address"><input id="start-address" readonly value="${esc(b.address)}" title="The address of this tab for Claude. Treat it like a password: whoever has it can change the model in this tab while it is connected." /><button data-action="start-copy" title="Copy the address to the clipboard">Copy</button></span>
+      <span class="start-code">In Claude Code: <button data-action="start-copy-code" title="${esc(claudeCodeLine(b))}">Copy the command</button> and run it.</span>`
+      }</li>
+    <li><b>Ask for a part</b>: “a wall hook for a 12 mm rod, with two screw holes”. Click a face and say <b>this</b>. Undo takes back any step.</li>
+  </ol>`;
+}
 let agentTimer = null;
 /** Says when an agent is at work in the model: a frame round the view, a line that says what it does
  *  (and, held over, what it did last), and the Connect button. It stays for a while after a command:
@@ -4920,6 +4961,7 @@ function renderBridge(b) {
     button.className = 'connect-button ' + b.status + (working ? ' working' : '');
     button.lastChild.textContent = working ? 'Agent working' : b.status === 'on' ? 'Connected' : 'Connect';
   }
+  renderStart(b);
   if (modal?.kind === 'connect') openConnect();
   view.dirty(); // the ring on what is pointed at is drawn while connected
 }

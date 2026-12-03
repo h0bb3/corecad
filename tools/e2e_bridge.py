@@ -100,6 +100,22 @@ def run(p, relay_port=None):
     p.js('corecad.run("new_document", {})')
     assert p.js('corecad.bridge.status') == 'off', 'nothing connects until the person says so'
 
+    # ---- an empty project offers the connection first, on its start screen
+    assert p.js('!document.getElementById("welcome").hidden && !document.getElementById("welcome").classList.contains("no-agent")')
+    assert 'works best with an AI agent' in p.js('document.getElementById("welcome").textContent')
+    assert not p.js('document.getElementById("start-address")'), 'no address before the person connects'
+    p.click('[data-action="start-connect"]')
+    p.wait('corecad.bridge.status === "on" && !!document.getElementById("start-address")', timeout=20)
+    assert p.js('document.getElementById("start-address").value') == p.js('corecad.bridge.address')
+    assert 'Connected' in p.js('document.querySelector("#agent-start .bridge-status").textContent')
+    assert all(p.js('[...document.querySelectorAll("#agent-start button, #agent-start input")].map(e => !!e.title)')), 'every control explains itself'
+    p.click('#connect-button')
+    p.wait('!!document.querySelector("[data-modal=toggle]")')
+    p.click('[data-modal="toggle"]')
+    p.wait('corecad.bridge.status === "off" && !!document.querySelector("[data-action=start-connect]")')
+    p.click('[data-modal="close"]')
+    step('start screen: an empty project offers the connection first, and shows its address')
+
     # ---- the person connects through the dialog
     p.click('#connect-button')
     p.wait('!!document.getElementById("bridge-address")')
@@ -123,6 +139,7 @@ def run(p, relay_port=None):
     step('initialize and tools/list: %d tools' % len(names))
 
     assert ok(mcp.call('add_part'))['part']['kind'] == 'empty'
+    assert p.js('document.getElementById("welcome").hidden'), 'the start screen gives way to what the agent makes'
     assert ok(mcp.call('add_sketch', plane='XY'))['sketch']['entities'] == []
     s = ok(mcp.call('add_to_sketch', shapes=[{'type': 'rectangle', 'corner': [0, 0], 'width': 60, 'height': 40}]))
     assert s['sketch']['degrees_of_freedom'] == 0

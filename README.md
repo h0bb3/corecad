@@ -13,7 +13,23 @@ Fusion 360 works.
 **[Open CoreCAD](https://h0bb3.github.io/corecad/)**. No account or installation. Projects stay in your browser or in files you download.
 The geometry libraries load from a CDN, so the first visit needs internet access.
 
-## Make a first part
+## Works best with an agent
+
+CoreCAD is made to be driven by an AI agent, with you watching and
+directing. An empty project opens on the connection:
+
+1. **Connect** this tab, and keep it open.
+2. In Claude: Settings, Connectors, **Add custom connector**, and paste the
+   address the tab shows; no sign-in. In Claude Code:
+   `claude mcp add --transport http corecad <address>`.
+3. Ask for a part. Every step appears in the tab, where you check it, click
+   a face and say "this", and undo what you do not want.
+
+More on how it works, and what the address protects, under
+[Scripts and agents](#scripts-and-agents) and in
+[bridge/README.md](bridge/README.md).
+
+## Make a first part by hand
 
 1. Choose the **XY** plane and press **R** for a rectangle. Click the origin,
    then the opposite corner. You can type width and height before placing it.
