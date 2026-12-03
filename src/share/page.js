@@ -123,6 +123,8 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
       const { places: _, ...space } = kept ?? {};
       return { name: s.name || 'signed in', expires: s.expires, ...space };
     },
+    /** The person's sign-in, for the bridge's cloud (src/api/bridge.js): null when nobody is signed in. */
+    cloudToken: () => live()?.token ?? null,
     /** Why the person is no longer signed in, once. */
     note: () => note,
     /** Whether the store keeps places for a signed-in person (0.2.0 and later): null until known. */

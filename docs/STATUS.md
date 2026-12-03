@@ -1577,11 +1577,21 @@ the project kept at most 24 hours after the tab.
 - The page: on unless turned off, in the Connect dialog (which says what the
   server then keeps); Disconnect and New address delete the copy. The
   work from the cloud comes as one undo step with a note.
-- Tests: `bridge/test/cloud.test.js` (five: a closed tab, a tab that does not
-  take a call, a hidden tab that took one and froze, forget, the copy
-  expiring), `bridge/test/cloud-tab.test.js` (the real cloud tab), and
+- The same day, before it went live, the owner: for signed-in people only
+  ("a premium feature"), with the model kept on the server so that a
+  process can stop sooner and start again from it. So: the tab sends its
+  sign-in in the hello and the host says who it is (`options.identify`);
+  the relay writes each kept project to a file named by the SHA-256 of the
+  code (`options.keepDir`) and reads them back at the start; 10 projects
+  and 32 MB a person; a process idle 2 minutes stops. Not signed in, the
+  Connect dialog offers the sign-in instead of the choice.
+- Tests: `bridge/test/cloud.test.js` (eight: a closed tab, a tab that does
+  not take a call, a hidden tab that took one and froze, forget, the copy
+  expiring, no sign-in or a forged one, a restart from disk with no code in
+  the file, the oldest of a person's projects going), `bridge/test/cloud-tab.test.js` (the real cloud tab), and
   `tools/e2e_bridge.py` with the local relay's cloud: the tab closed, an
-  agent adds a part, the tab reopened has it as one undo step; the tab
+  agent adds a part, the tab reopened has it as one undo step (signed in
+  with a dev sign-in; before that, the dialog offers the sign-in); the tab
   frozen by Chrome (`Page.setWebLifecycleState`), the cloud takes the
   command and the woken tab gets it; turned off, the agent waits for the tab.
 - Not done: the cloud tab draws nothing, so a headset or phone watching the

@@ -4798,6 +4798,7 @@ const bridge = createBridge({
   doc: () => store.state.doc,
   pack: (d) => gzipText(serializeDoc(d)),
   onCloud: cloudWork,
+  auth: () => share?.cloudToken() ?? null,
   onViewer: (viewer, on) => {
     if (!on) return mirror.leave(viewer);
     // everything as it is now, through the view: that is where the mirror hears of it
@@ -4812,6 +4813,14 @@ const bridge = createBridge({
   onInput: seatInput,
 });
 store.subscribe(() => bridge.docChanged());
+// the cloud stands in for a signed-in person only: a sign-in or a sign-out is told to the relay
+let cloudToken = share?.cloudToken() ?? null;
+share?.on(() => {
+  const t = share.cloudToken();
+  if (t === cloudToken) return;
+  cloudToken = t;
+  bridge.relink();
+});
 /** The agent worked on in the cloud while this tab was away: its project, as one step that Undo takes back. */
 async function cloudWork({ doc, calls }) {
   try {
@@ -4886,8 +4895,12 @@ function secondSeat(b) {
 /** In the Connect dialog, where the relay has a cloud: whether it stands in for this tab when the tab is away. */
 function cloudChoice(b) {
   if (!b.offered) return '';
+  if (!share?.signedIn())
+    return `<p class="bridge-cloud-offer"><b>Keep working when this tab is away</b>: signed in, your agent works on in the cloud when this tab is closed, asleep or in the background on a phone, and this tab gets the work when it is back. <button class="start-link" data-modal="signin" title="Sign in through vibedit.app: the same sign-in as your folders">Sign in</button></p>`;
   return `<label class="bridge-cloud" title="Your agent works on when this tab is closed, asleep or in the background: on the server, on a copy of this project"><input type="checkbox" data-modal="cloud" ${b.cloud ? 'checked' : ''} title="Let the cloud stand in for this tab" />
-    <span><b>Keep working when this tab is away</b>: closed, asleep, or in the background on a phone. Your agent's commands are then done on the server by CoreCAD itself, on a copy of this project, and this tab gets the work when it is back (one step, which Undo takes back). Screenshots and what you click need the tab. For this the server keeps the latest copy of the project, which it can read, while this tab is connected and for up to 24 hours after, in memory and never on its disk. Turned off, or on Disconnect, the copy is deleted at once.</span></label>`;
+    <span><b>Keep working when this tab is away</b>: closed, asleep, or in the background on a phone. Your agent's commands are then done on the server by CoreCAD itself, on a copy of this project, and this tab gets the work when it is back (one step, which Undo takes back). Screenshots and what you click need the tab. For this the server keeps the latest copy of the project with your account, where it can read it, while this tab is connected and for up to 24 hours after. Turned off, or on Disconnect, the copy is deleted at once.</span></label>${
+    b.status === 'on' && b.cloud && !b.standIn ? '<p class="bridge-note">The server did not take your sign-in for this: sign out and in again under Folders.</p>' : ''
+  }`;
 }
 function connectBody(b) {
   return `<p id="bridge-status" class="bridge-status ${b.status}"><i></i>${esc(bridgeStatus(b))}</p>
@@ -4926,6 +4939,7 @@ function openConnect() {
       else if (action === 'copy') copyAddress();
       else if (action === 'agent-copy') copyAddress(true);
       else if (action === 'cloud') bridge.setCloud(!bridge.state.cloud);
+      else if (action === 'signin') share?.signIn();
       else closeModal();
     },
     true
@@ -4960,7 +4974,7 @@ const qrMade = new Map();
  *  it cannot, says where it goes. No list of agents and their menus here, to go out of date. */
 const agentMessage = (b) =>
   `Connect to my CoreCAD tab (a CAD program open in my browser), so that you can build and change 3D parts in it while I watch. It is a remote MCP server: Streamable HTTP, no sign-in, at\n\n${b.address}\n\nIf you can add an MCP server yourself (a command such as "mcp add", or your MCP settings), add it under the name "corecad" and use its tools. If you cannot, tell me in a few words where to add it as a custom connector in the app I am using you in. It works while that tab is connected${
-    b.offered && b.cloud ? ', and goes on in the cloud when the tab is away' : ''
+    b.standIn ? ', and goes on in the cloud when the tab is away' : ''
   }.`;
 /** Copies this tab's address, or with `forAgent` the message for an agent's chat that holds it. */
 function copyAddress(forAgent = false) {

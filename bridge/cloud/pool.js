@@ -24,9 +24,9 @@ function permissionFlags(root) {
  * @param {number} [options.maxRssMb]       a cloud tab that grows bigger stops after its answer
  */
 function createCloud(options = {}) {
-  const opt = { entry: path.join(__dirname, 'child.mjs'), root: path.resolve(__dirname, '..', '..'), max: 3, idleMs: 5 * 60_000, callTimeoutMs: 85_000, maxRssMb: 1536, ...options };
+  const opt = { entry: path.join(__dirname, 'child.mjs'), root: path.resolve(__dirname, '..', '..'), max: 3, idleMs: 2 * 60_000, callTimeoutMs: 85_000, maxRssMb: 1536, ...options };
   const flags = permissionFlags(opt.root);
-  /** code -> { child, calls: Map id -> { resolve, reject, timer }, seq, idle, last } */
+  /** key (the relay's, for a project) -> { child, calls: Map id -> { resolve, reject, timer }, seq, idle, last } */
   const tabs = new Map();
 
   function spawn(code) {

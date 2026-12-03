@@ -79,11 +79,13 @@ client, so it cannot announce a changed list (`notifications/tools/list_changed`
   other tabs, or touch anything else in the browser.
 - The model passes through the relay and on to the MCP client. "Nothing
   leaves your computer" is true of CoreCAD only while this is not connected.
-- With the cloud (below, on unless the person turns it off in the Connect
-  dialog), the relay keeps the latest copy of the project, which it can
-  read, in memory: while the tab is connected and for 24 hours after, never
-  on disk and never logged. Turning it off, Disconnect and New address delete
-  it at once. Without the cloud the relay keeps nothing.
+- With the cloud (below: for a person signed in, on unless they turn it off
+  in the Connect dialog), the relay keeps the latest copy of the project,
+  which it can read, with their identity: while the tab is connected and for
+  24 hours after, in memory and (with `keepDir`) in a file named by the
+  SHA-256 of the code, never logged. Turning it off, Disconnect and New
+  address delete it at once. Without the cloud, or not signed in, the relay
+  keeps nothing.
 - The relay accepts tabs only from the pages listed in `origins`, refuses
   codes shorter than 20 characters, and bounds everything: tabs at once,
   message size, calls waiting, time per call.
@@ -102,9 +104,19 @@ freezes it in the background. With a cloud (`options.cloud`; `CLOUD=1` for
 store, commands and kernel (`src/`, the same files the page loads) run in
 Node, on the project as the tab last sent it.
 
-- A tab that takes part says `cloud` in its hello, sends its project
-  (gzip, base64) with each answer and a moment after each change by hand,
-  and says `took` as soon as a call comes.
+- Only for a person signed in: the tab sends its sign-in (the one its
+  folders use) as `auth` in its hello, and the host's `options.identify`
+  says who that is (vibedit.app: a `corecad-store` token; `server.js`:
+  `dev` with `STORE_DEV=1`). `ready` says `cloud` (the relay has one) and
+  `standIn` (for this tab). A sign-in or sign-out in the page sends a new
+  hello. A person keeps 10 projects and 32 MB at most (the oldest go), all
+  together 500 and 128 MB.
+- Such a tab sends its project (gzip, base64) with each answer and a moment
+  after each change by hand, and says `took` as soon as a call comes.
+- With `keepDir` (`CLOUD_DIR` for `server.js`) each kept project is also a
+  file, `<sha256 of the code>.json` ({ v, doc, identity, epoch, fresh,
+  calls, at, tools, instructions }), written a second after it changes and
+  read back when the relay starts, so a restart loses nothing.
 - The relay hands over when the tab is gone, or does not say `took` within
   8 s, or (hidden) does not answer within 30 s. It tells the tab `away`,
   and the calls not answered go to the cloud tab, in order. The first answer
@@ -116,7 +128,8 @@ Node, on the project as the tab last sent it.
   takes back, and the calls are its own again. A count of handovers
   (`epoch`) keeps a copy sent before that from counting.
 - `cloud/pool.js` runs a process for each project being worked on (three at
-  once; one idle for 5 minutes stops; one that takes over 85 s over a
+  once; one idle for 2 minutes stops, as starting one from the kept project
+  takes a second; one that takes over 85 s over a
   command, or grows past 1.5 GB, stops, and the next command starts a new
   one from the kept project). A process is started with none of the host's
   environment and, under Node's permission model, may read this checkout

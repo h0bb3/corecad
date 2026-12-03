@@ -10,6 +10,9 @@ allow pages on localhost). With --live it uses the public page and the public re
 the deployed chain, through whatever stands in front of it.
 """
 import base64
+import hashlib
+import pathlib
+import tempfile
 import json
 import os
 import shutil
@@ -32,6 +35,14 @@ def node_path():
         if c and Path(c).exists():
             return c
     return None
+
+
+cloud_dir = None  # where the local relay keeps projects for the cloud (main sets it)
+
+
+def code_key(address):
+    """The name the relay keeps a project under: the SHA-256 of the code in the address."""
+    return hashlib.sha256(address.rsplit('/', 1)[1].encode()).hexdigest()
 
 
 class Mcp:
@@ -266,9 +277,17 @@ def run(p, relay_port=None):
     step('disconnect cuts the client off; a new address kills the old one')
 
     if local:
-        # ---- the cloud (the local relay has one): the tab goes away, the agent goes on, the tab gets the work back
-        assert p.js('corecad.bridge.offered && corecad.bridge.cloud'), 'the relay offers the cloud, and it is on unless turned off'
-        assert p.js('!!document.querySelector(".bridge-cloud input:checked")'), 'the Connect dialog says so'
+        # ---- the cloud (the local relay has one), for those signed in: the tab goes away, the agent goes on, the tab gets the work back
+        assert p.js('corecad.bridge.offered && !corecad.bridge.standIn'), 'the relay has a cloud, but only for those signed in'
+        assert p.js('!!document.querySelector("[data-modal=signin]")'), 'the Connect dialog offers to sign in for it'
+        p.click('[data-modal="close"]')
+        # signed in, with a sign-in the local store takes (STORE_DEV), on a page that uses that store
+        page_in = page + f'&store=http://127.0.0.1:{relay_port}/CoreCAD/store'
+        p.js("localStorage.setItem('corecad.signin.v1.test.dev', JSON.stringify({ token: 'dev.cloud-e2e', expires: '2099-01-01T00:00:00Z', name: 'Tester' }))")
+        p.goto(page_in)
+        p.wait('window.corecad && corecad.bridge.status === "on" && corecad.bridge.standIn && !corecad.busy', timeout=120)
+        p.click('#connect-button')
+        p.wait('!!document.querySelector(".bridge-cloud input:checked")')
         p.click('[data-modal="close"]')
         agent = Mcp(fresh)
         parts = len(ok(agent.call('get_state'))['parts'])
@@ -280,7 +299,7 @@ def run(p, relay_port=None):
         assert 'The CoreCAD tab is away' in agent.call('corecad_status')['content'][0]['text']
         shot = agent.call('screenshot')
         assert shot['isError'] and 'cloud tab' in shot['content'][-1]['text'], shot
-        p.goto(page)
+        p.goto(page_in)
         p.wait(f'window.corecad && corecad.bridge.status === "on" && !corecad.bridge.away && !corecad.busy && corecad.run("get_state").then(s => s.result.parts.length === {parts + 1})', timeout=120)
         assert 'your agent worked on in the cloud: 3 commands' in p.js('document.getElementById("toast").textContent'), p.js('document.getElementById("toast").textContent')
         r = agent.call('get_state')
@@ -307,12 +326,16 @@ def run(p, relay_port=None):
         p.call('Page.navigate', url='about:blank')
         time.sleep(0.5)
         assert 'No CoreCAD tab is connected' in agent.call('get_state')['content'][0]['text']
-        p.goto(page)
+        p.goto(page_in)
         p.wait('window.corecad && corecad.bridge.status === "on" && !corecad.busy', timeout=120)
         p.click('#connect-button')
         p.wait('!!document.querySelector(".bridge-cloud input")')
         p.click('.bridge-cloud input')
-        p.wait('corecad.bridge.cloud && corecad.bridge.status === "on"', timeout=20)
+        p.wait('corecad.bridge.cloud && corecad.bridge.standIn && corecad.bridge.status === "on"', timeout=20)
+        end = time.time() + 10  # written a moment after it is sent
+        while [f.stem for f in pathlib.Path(cloud_dir).glob('*.json')] != [code_key(fresh)] and time.time() < end:
+            time.sleep(0.2)
+        assert [f.stem for f in pathlib.Path(cloud_dir).glob('*.json')] == [code_key(fresh)], 'kept on disk, under the SHA-256 of the code'
         step('turned off: the server forgets the copy at once, and the agent waits for the tab')
 
     # ---- it stays connected over a reload, because the person left it on
@@ -361,7 +384,10 @@ def main():
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         port = s.getsockname()[1]
-    relay = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')], env={**os.environ, 'PORT': str(port), 'ALLOW_LOCAL': '1', 'CLOUD': '1', 'TOOK_MS': '2500'},
+    store_dir, cloud_dir = tempfile.mkdtemp(prefix='corecad-store-'), tempfile.mkdtemp(prefix='corecad-cloud-')
+    globals()['cloud_dir'] = cloud_dir
+    relay = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')],
+                             env={**os.environ, 'PORT': str(port), 'ALLOW_LOCAL': '1', 'CLOUD': '1', 'TOOK_MS': '2500', 'STORE_DIR': store_dir, 'STORE_DEV': '1', 'CLOUD_DIR': cloud_dir},
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = relay.stdout.readline()
@@ -378,6 +404,8 @@ def main():
         return 0
     finally:
         relay.terminate()
+        shutil.rmtree(store_dir, ignore_errors=True)
+        shutil.rmtree(cloud_dir, ignore_errors=True)
 
 
 if __name__ == '__main__':

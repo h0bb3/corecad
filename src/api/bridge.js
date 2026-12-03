@@ -8,9 +8,9 @@
 //
 // Nothing is sent anywhere until the person chooses Connect.
 //
-// The cloud (bridge/relay.js, "THE CLOUD"): where the relay offers it and the person has not turned it
-// off, the tab sends its project (packed) with each answer and after changes by hand, and says `took` as
-// soon as a call comes. A tab that is away (closed, asleep, frozen in the background) is then stood in
+// The cloud (bridge/relay.js, "THE CLOUD"): where the relay offers it, the person is signed in (their
+// sign-in goes in the hello) and has not turned it off, the tab sends its project (packed) with each
+// answer and after changes by hand, and says `took` as soon as a call comes. A tab that is away (closed, asleep, frozen in the background) is then stood in
 // for by a cloud tab on that project, and gets its work back (`cloud`) when it is there again.
 
 const DEFAULT_URL = 'wss://vibedit.app/CoreCAD/ws';
@@ -103,9 +103,10 @@ const MAX_ANSWER = 6e6; // the relay takes 8 MB; leave room
  * @param {() => object} [o.doc]   the project as it is now
  * @param {(doc: object) => Promise<string>} [o.pack]   the project packed (gzip, base64), for the cloud
  * @param {(work: { doc?: string, calls: number }) => void} [o.onCloud]   the cloud's work, while this tab was away
+ * @param {() => string | null} [o.auth]   the person's sign-in, when they are signed in: the cloud stands in only then
  */
 /** onViewer(id, on): a page has begun or stopped watching this tab; onInput(id, data): what it sent (api/mirror.js). */
-export function createBridge({ run, tools, onChange = () => {}, onViewer = () => {}, onInput = () => {}, url = relayUrl(), keySuffix = '', doc = () => null, pack = async () => '', onCloud = () => {} }) {
+export function createBridge({ run, tools, onChange = () => {}, onViewer = () => {}, onInput = () => {}, url = relayUrl(), keySuffix = '', doc = () => null, pack = async () => '', onCloud = () => {}, auth = () => null }) {
   const KEY_CODE = 'corecad.bridge.code' + keySuffix,
     KEY_ON = 'corecad.bridge.on' + keySuffix,
     KEY_CLOUD = 'corecad.bridge.cloud' + keySuffix;
@@ -135,8 +136,9 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
   // busy: commands that were asked and are not answered yet; running: the one that is being done;
   // recent: the last dozen, oldest first: { name, ok, at, ms }.
   // viewing: the relay passes what this tab shows on to pages that watch it; viewers: how many do.
-  // cloud: the person lets the cloud stand in (on unless turned off); offered: the relay has a cloud; away: it has this project now.
-  const state = { status: 'off', note: '', calls: 0, last: null, seenAt: null, busy: 0, running: null, recent: [], viewing: false, viewers: 0, cloud: true, offered: false, away: false },
+  // cloud: the person lets the cloud stand in (on unless turned off); offered: the relay has a cloud, for those signed in;
+  // standIn: it stands in for this tab (signed in, and on); away: it has this project now.
+  const state = { status: 'off', note: '', calls: 0, last: null, seenAt: null, busy: 0, running: null, recent: [], viewing: false, viewers: 0, cloud: true, offered: false, standIn: false, away: false },
     asked = [],
     watching = new Set();
   const changed = () => onChange(view());
@@ -152,7 +154,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
   let epoch = 0, // handovers to the cloud, as the relay counts them: a project sent is of the latest one
     sentDoc = null, // the project as last sent
     docTimer = null;
-  const sending = () => state.cloud && state.offered && !state.away && ws?.readyState === WebSocket.OPEN;
+  const sending = () => state.standIn && !state.away && ws?.readyState === WebSocket.OPEN;
   const say = (m) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
   /** The project packed, when it is not the one last sent (else null); '' when it is too big to send. */
   async function packed() {
@@ -171,7 +173,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
   // a tab in the background may be frozen at any moment: what it has goes now, and the relay is told
   if (typeof document !== 'undefined')
     document.addEventListener('visibilitychange', () => {
-      if (!state.offered) return;
+      if (!state.standIn) return;
       say({ type: 'hidden', on: document.hidden });
       if (document.hidden) upload();
       else if (state.away) say({ type: 'back' });
@@ -196,7 +198,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
           app: 'corecad',
           instructions: INSTRUCTIONS,
           tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.input })),
-          cloud: state.cloud,
+          ...(state.cloud && auth() ? { cloud: true, auth: auth() } : {}),
         })
       );
     socket.onmessage = (e) => {
@@ -213,11 +215,12 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         state.viewing = Array.isArray(m.viewers); // an older relay does not say, and does not pass anything on
         for (const id of m.viewers ?? []) watched(id, true);
         state.offered = !!m.cloud;
+        state.standIn = !!m.standIn;
         state.away = !!m.away; // the cloud worked while this tab was away: its work comes first
         epoch = Number(m.epoch) || 0;
         sentDoc = null;
         changed();
-        if (state.offered && typeof document !== 'undefined' && document.hidden) say({ type: 'hidden', on: true });
+        if (state.standIn && typeof document !== 'undefined' && document.hidden) say({ type: 'hidden', on: true });
         upload();
       } else if (m.type === 'viewer') {
         watched(m.id, !!m.on);
@@ -246,7 +249,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         else upload();
         changed();
       } else if (m.type === 'call') {
-        if (state.offered) say({ type: 'took', id: m.id });
+        if (state.standIn) say({ type: 'took', id: m.id });
         answer(socket, m);
       }
     };
@@ -306,6 +309,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     for (const id of [...watching]) watched(id, false);
     state.viewing = false;
     state.away = false;
+    state.standIn = false;
     // 44xx: the relay refused this tab (the page is not allowed, the bridge is full): trying again will not help now.
     const refused = e?.code >= 4400 && e.code < 4500 && e.code !== 4408;
     if (refused && e.code !== 4409) state.note = 'The bridge refused the connection: ' + (e.reason || 'no reason given') + '.';
@@ -378,6 +382,11 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       write(KEY_CLOUD, on ? null : '0');
       if (!on) say({ type: 'forget' });
       if (wanted) this.connect(); // the hello says it
+      else changed();
+    },
+    /** The person signed in or out: the relay hears of it in a new hello. */
+    relink() {
+      if (wanted) this.connect();
       else changed();
     },
     /** Connects again if the person had it connected when the page was last open. */
