@@ -103,9 +103,20 @@ def run(p, relay_port=None):
     # ---- an empty project offers the connection first, on its start screen
     assert p.js('!document.getElementById("welcome").hidden && !document.getElementById("welcome").classList.contains("no-agent")')
     assert 'works best with an AI agent' in p.js('document.getElementById("welcome").textContent')
-    assert not p.js('document.getElementById("start-address")'), 'no address before the person connects'
-    p.click('[data-action="start-connect"]')
-    p.wait('corecad.bridge.status === "on" && !!document.getElementById("start-address")', timeout=20)
+    assert p.js('document.getElementById("start-address").value') == p.js('corecad.bridge.address'), 'the address of this tab is shown'
+    # the agents: each says how it is given the address; a command or a setting holds it
+    for agent, piece in [('codex', 'codex mcp add corecad --url '), ('claude-code', 'claude mcp add --transport http corecad '), ('cursor', '"mcpServers"'), ('gemini', 'gemini mcp add')]:
+        p.click(f'[data-agent="{agent}"]')
+        p.wait(f'document.querySelector("#agent-start .agent-pick .on")?.dataset.agent === {json.dumps(agent)}')
+        code = p.js('document.querySelector("#agent-start .agent-code code")?.textContent')
+        assert piece in code and p.js('corecad.bridge.address') in code, (agent, code)
+    for agent, words in [('chatgpt', 'Developer mode'), ('vscode', 'MCP: Add Server'), ('claude', 'Add custom connector')]:
+        p.click(f'[data-agent="{agent}"]')
+        p.wait(f'document.querySelector("#agent-start .agent-how")?.textContent.includes({json.dumps(words)})')
+        assert not p.js('document.querySelector("#agent-start .agent-code")'), agent
+    # Copy address connects the tab as well
+    p.click('[data-action="start-copy"]')
+    p.wait('corecad.bridge.status === "on" && !document.querySelector("[data-action=start-connect]")', timeout=20)
     assert p.js('document.getElementById("start-address").value') == p.js('corecad.bridge.address')
     assert 'Connected' in p.js('document.querySelector("#agent-start .bridge-status").textContent')
     assert all(p.js('[...document.querySelectorAll("#agent-start button, #agent-start input")].map(e => !!e.title)')), 'every control explains itself'
@@ -114,7 +125,7 @@ def run(p, relay_port=None):
     p.click('[data-modal="toggle"]')
     p.wait('corecad.bridge.status === "off" && !!document.querySelector("[data-action=start-connect]")')
     p.click('[data-modal="close"]')
-    step('start screen: an empty project offers the connection first, and shows its address')
+    step('start screen: an empty project offers the connection first, with the address of the tab and Copy (which connects), and how each agent takes it')
 
     # ---- the person connects through the dialog
     p.click('#connect-button')

@@ -1555,6 +1555,22 @@ The last of the four operations, and with it sketches above the ground.
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
 
+## Any agent, and the address with Copy (2026-12-03)
+
+The owner: the start screen should take in other agents, and it was not
+clear what the address of the tab is: a Copy button. So the start screen
+now shows the address from the first moment (it is made in the browser
+before any connection), with **Copy address**, which also connects the tab
+(**Connect only** for an agent that has the address already). Step 2 is a
+row of agents (Claude, Claude Code, ChatGPT, Cursor, VS Code, Codex, Gemini
+CLI, Other), remembered in this browser (`corecad.agent`), each saying how
+it takes the address and, where there is one, the command or setting with
+its own Copy. The Connect dialog shows the same row. The wording says "the
+agent" where it said Claude. The ways for ChatGPT, Cursor, VS Code, Codex
+and Gemini CLI are as their documentation gave them on this day; not tried
+here (`tools/e2e_bridge.py` checks what each shows, and that Copy address
+connects).
+
 ## Folders: a file explorer, and signing in (2026-12-03)
 
 The owner: shared folders need a proper interface, a file explorer, there

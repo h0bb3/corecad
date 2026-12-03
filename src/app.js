@@ -3075,8 +3075,11 @@ const actions = {
   connect: openConnect,
   // the start screen of an empty project offers the connection first (renderStart)
   'start-connect': () => bridge.connect(),
-  'start-copy': () => copyAddress(),
-  'start-copy-code': () => copyAddress(true),
+  'start-copy': () => {
+    if (bridge.state.status === 'off') bridge.connect(); // the address works once the tab is connected
+    copyAddress();
+  },
+  'agent-copy': () => copyAddress(true),
   colour: () => {
     colouring = true;
     renderColourPanel();
@@ -3441,7 +3444,7 @@ const actions = {
   help: () =>
     showModal(
       'Your parametric workshop',
-      '<p><b>CoreCAD works best with an agent.</b> <b>Connect</b> (in the bar above) lets Claude work in this tab: you describe the part, it builds it here, and you watch, point at things (&ldquo;this&rdquo;), measure and undo. Everything can also be done by hand:</p>' +
+      '<p><b>CoreCAD works best with an agent.</b> <b>Connect</b> (in the bar above) lets an AI agent (Claude, ChatGPT, Cursor, Codex and others that speak MCP) work in this tab: you describe the part, it builds it here, and you watch, point at things (&ldquo;this&rdquo;), measure and undo. Everything can also be done by hand:</p>' +
         '<p>Sketch on a plane, add constraints and dimensions, finish the sketch, then extrude a closed area. Select a flat face for another sketch or a quick hole. Select edges for fillets and chamfers.</p><table>' +
         [
           ['S / E / H', 'Sketch / Extrude / Hole'],
@@ -3473,7 +3476,7 @@ const actions = {
 let showPlanes = true;
 document.addEventListener('click', (e) => {
   const target = e.target.closest(
-    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-turn],[data-part],[data-drawing],[data-number]'
+    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-turn],[data-part],[data-drawing],[data-number],[data-agent]'
   );
   if (!target || target.disabled) return;
   const d = target.dataset;
@@ -3482,6 +3485,10 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (modal) return;
+  if (d.agent) {
+    pickAgent(d.agent);
+    return;
+  }
   if (d.turn !== undefined) {
     if (mover) {
       const angle = parseNumber(id('move-angle').value);
@@ -4834,13 +4841,13 @@ function secondSeat(b) {
 }
 function connectBody(b) {
   return `<p id="bridge-status" class="bridge-status ${b.status}"><i></i>${esc(bridgeStatus(b))}</p>
-    <label class="bridge-address" title="The address of this tab for an MCP client. It works while this tab is connected.">Address for Claude
-      <input id="bridge-address" readonly value="${esc(b.address)}" title="Give this address to Claude as a custom connector. Treat it like a password." /></label>
+    <label class="bridge-address" title="The address of this tab for an MCP client. It works while this tab is connected.">The address of this tab
+      <input id="bridge-address" readonly value="${esc(b.address)}" title="The address of this tab for an agent. Treat it like a password." /></label>
     <ol>
       <li>Choose <b>${b.status === 'off' ? 'Connect' : 'Copy address'}</b> below and keep this tab open.</li>
-      <li>In Claude: Settings, Connectors, <b>Add custom connector</b>. Paste the address; no sign-in is needed. In Claude Code, run <code>claude mcp add --transport http corecad</code> and the address.</li>
-      <li>Ask Claude to build or change something in CoreCAD. You see every change here, and Undo takes it back.</li>
-      <li>Say <b>this</b> or <b>here</b>: Claude can see what you have clicked, and what your mouse last rested on (it is marked with a ring).</li>
+      <li>Give the address to your agent. ${agentHelp(b, true)}</li>
+      <li>Ask the agent to build or change something in CoreCAD. You see every change here, and Undo takes it back.</li>
+      <li>Say <b>this</b> or <b>here</b>: the agent can see what you have clicked, and what your mouse last rested on (it is marked with a ring).</li>
     </ol>
     ${
       b.recent.length
@@ -4851,13 +4858,13 @@ function connectBody(b) {
     }
     ${secondSeat(b)}
     <p class="bridge-note">To watch a tab that is open on another computer from this device, open <a href="view.html" title="The page that watches a CoreCAD tab: it reads the code of that tab's Connect dialog through a camera, or takes its address">the watching page</a>.</p>
-    <p class="bridge-note">While connected, whoever has this address can read and change the model in this tab, and nothing else in your browser. Commands pass through vibedit.app, and Claude sees the model. <b>New address</b> makes the old one useless.</p>`;
+    <p class="bridge-note">While connected, whoever has this address can read and change the model in this tab, and nothing else in your browser. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model. <b>New address</b> makes the old one useless.</p>`;
 }
 function openConnect() {
   const b = bridge.state,
     on = b.status !== 'off';
   showModal(
-    'Connect to Claude',
+    'Connect an agent',
     connectBody(b),
     `<button data-modal="renew" title="Make a new address; the old one stops working at once">New address</button><button data-modal="copy" title="Copy the address to the clipboard">Copy address</button><button data-modal="toggle" class="${on ? '' : 'primary'}" title="${
       on ? 'Stop letting an MCP client use this tab' : 'Connect this tab to the bridge, so an MCP client with the address can use it'
@@ -4866,6 +4873,8 @@ function openConnect() {
       if (action === 'toggle') bridge.state.status === 'off' ? bridge.connect() : bridge.disconnect();
       else if (action === 'renew') bridge.renew();
       else if (action === 'copy') copyAddress();
+      else if (action === 'agent-copy') copyAddress(true);
+      else if (action.startsWith('agent:')) pickAgent(action.slice(6));
       else closeModal();
     },
     true
@@ -4896,14 +4905,57 @@ function openConnect() {
   }
 }
 const qrMade = new Map();
-/** The command that adds this tab to Claude Code. */
-const claudeCodeLine = (b) => `claude mcp add --transport http corecad ${b.address}`;
-/** Copies this tab's address for Claude (or, with `code`, the line that adds it to Claude Code). */
-function copyAddress(code = false) {
-  const b = bridge.state;
+/** How each agent is given this tab's address: what to do there, and what to copy for it (a command or a
+ *  setting; the address itself where there is none). Any MCP client that reaches a server over HTTP
+ *  (Streamable HTTP) will do: the relay asks for no sign-in. */
+const AGENTS = [
+  ['claude', 'Claude', () => ({ say: 'In Claude (on the web or the desktop app): Settings, Connectors, <b>Add custom connector</b>; paste the address. No sign-in.' })],
+  ['claude-code', 'Claude Code', (a) => ({ say: 'Run this in a terminal:', code: `claude mcp add --transport http corecad ${a}` })],
+  ['chatgpt', 'ChatGPT', () => ({ say: 'In ChatGPT: Settings, Apps (or Connectors), Advanced settings: turn on <b>Developer mode</b>. Then <b>Create</b> one with the address and no authentication, and turn it on in a chat (the + menu). On some plans such an app may only read.' })],
+  ['cursor', 'Cursor', (a) => ({ say: 'Add this server to <code>~/.cursor/mcp.json</code> (Settings, MCP, Add new server):', code: JSON.stringify({ mcpServers: { corecad: { url: a } } }) })],
+  ['vscode', 'VS Code', () => ({ say: 'For Copilot in agent mode: the Command Palette, <b>MCP: Add Server…</b>, HTTP; paste the address and name it corecad.' })],
+  ['codex', 'Codex', (a) => ({ say: 'Run this in a terminal:', code: `codex mcp add corecad --url ${a}` })],
+  ['gemini', 'Gemini CLI', (a) => ({ say: 'Run this in a terminal:', code: `gemini mcp add --transport http corecad ${a}` })],
+  ['other', 'Other', () => ({ say: 'Any agent that takes a remote MCP server over HTTP (Streamable HTTP): give it the address. It needs no sign-in.' })],
+];
+let agentChoice = (() => {
+  try {
+    return localStorage.getItem('corecad.agent') || 'claude';
+  } catch {
+    return 'claude';
+  }
+})();
+const agentOf = (key) => AGENTS.find((x) => x[0] === key) ?? AGENTS[0];
+function pickAgent(key) {
+  agentChoice = agentOf(key)[0];
+  try {
+    localStorage.setItem('corecad.agent', agentChoice);
+  } catch {
+    /* remembered for this visit */
+  }
+  renderBridge(bridge.state);
+}
+/** What the chosen agent is told, under a row of agents to choose from. In the Connect dialog its buttons speak to the dialog. */
+function agentHelp(b, inDialog) {
+  const [chosen, label, how] = agentOf(agentChoice),
+    h = how(b.address),
+    pick = (k) => (inDialog ? `data-modal="agent:${k}"` : `data-agent="${k}"`);
+  return `<span class="agent-pick" role="group" aria-label="Your agent">${AGENTS.map(
+    ([k, name]) => `<button ${pick(k)} class="${k === chosen ? 'on' : ''}" title="How to give the address to ${esc(name)}">${esc(name)}</button>`
+  ).join('')}</span><span class="agent-how">${h.say}</span>${
+    h.code
+      ? `<span class="agent-code"><code>${esc(h.code)}</code><button ${inDialog ? 'data-modal' : 'data-action'}="agent-copy" title="Copy this for ${esc(label)}">Copy</button></span>`
+      : ''
+  }`;
+}
+/** Copies this tab's address (or, with `forAgent`, what the chosen agent takes: its command or setting). */
+function copyAddress(forAgent = false) {
+  const b = bridge.state,
+    [, label, how] = agentOf(agentChoice),
+    text = (forAgent && how(b.address).code) || b.address;
   if (!navigator.clipboard) return toast('Could not copy: select the address and copy it yourself.');
-  navigator.clipboard.writeText(code ? claudeCodeLine(b) : b.address).then(
-    () => toast(code ? 'Copied. Run it in a terminal; Claude Code then has CoreCAD among its tools.' : 'Address copied. Paste it into Claude as a custom connector.'),
+  navigator.clipboard.writeText(text).then(
+    () => toast(text === b.address ? `The address of this tab is copied: give it to ${label}.` : `Copied: ${label} then has CoreCAD among its tools.`),
     () => toast('Could not copy: select the address and copy it yourself.')
   );
 }
@@ -4918,21 +4970,19 @@ function renderStart(b) {
   if (!box || !offered) return;
   const off = b.status === 'off',
     on = b.status === 'on',
-    said = off ? b.note || 'Not connected yet.' : bridgeStatus(b),
-    key = [b.status, b.address, said].join('|');
+    said = off ? b.note || 'Not connected yet: Copy address connects it.' : bridgeStatus(b),
+    key = [b.status, b.address, said, agentChoice].join('|');
   if (key === startShown) return; // drawn again only when it changes: an address being selected stays selected
   startShown = key;
   box.innerHTML = `<ol>
-    <li class="${on ? 'done' : 'now'}"><b>Connect this tab</b>, and keep it open while you work.
-      <span class="bridge-status ${b.status}"><i></i>${esc(said)}</span>
-      ${off ? '<button class="primary" data-action="start-connect" title="Connect this tab to the bridge, so Claude, given its address, can work in it">Connect</button>' : ''}</li>
-    <li class="${on ? 'now' : ''}"><b>Add it to Claude</b>: Settings, Connectors, <b>Add custom connector</b>; paste the address of this tab, no sign-in.
-      ${
-        off
-          ? ''
-          : `<span class="start-address"><input id="start-address" readonly value="${esc(b.address)}" title="The address of this tab for Claude. Treat it like a password: whoever has it can change the model in this tab while it is connected." /><button data-action="start-copy" title="Copy the address to the clipboard">Copy</button></span>
-      <span class="start-code">In Claude Code: <button data-action="start-copy-code" title="${esc(claudeCodeLine(b))}">Copy the command</button> and run it.</span>`
-      }</li>
+    <li class="${on ? 'done' : 'now'}"><b>Copy the address of this tab</b>, and keep the tab open while you work.
+      <span class="start-address"><input id="start-address" readonly value="${esc(b.address)}" title="The address of this tab for an agent. Treat it like a password: whoever has it can change the model in this tab while it is connected." /><button class="primary" data-action="start-copy" title="${
+        off ? 'Copy the address, and connect this tab so that the address works' : 'Copy the address to the clipboard'
+      }">Copy address</button></span>
+      <span class="bridge-status ${b.status}"><i></i>${esc(said)}${
+        off ? ' <button class="start-link" data-action="start-connect" title="Your agent has this address already: connect without copying">Connect only</button>' : ''
+      }</span></li>
+    <li class="${on ? 'now' : ''}"><b>Give it to your agent</b>:${agentHelp(b, false)}</li>
     <li><b>Ask for a part</b>: “a wall hook for a 12 mm rod, with two screw holes”. Click a face and say <b>this</b>. Undo takes back any step.</li>
   </ol>`;
 }
