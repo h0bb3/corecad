@@ -1555,6 +1555,18 @@ The last of the four operations, and with it sketches above the ground.
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
 
+## Found and shared (2026-12-03)
+
+The owner: make the pages friendly to search engines and to links shared.
+`index.html` says what CoreCAD is now (CAD an agent drives over MCP) in its
+title and description, has a canonical address, Open Graph and Twitter
+cards with a picture (`assets/og.jpg`, 1200 by 630, made from a screenshot)
+and a schema.org WebApplication. The tab's title stays the page's own while
+the project is Untitled (a crawler sees that), and is the project's name
+after. `view.html` (it needs a tab's code) is noindex, as `signed-in.html`
+was. The robots.txt and the sitemap of the project pages are at the root
+site (`h0bb3.github.io`), with the log's own sitemap.
+
 ## Any agent, and the address with Copy (2026-12-03)
 
 The owner: the start screen should take in other agents, and it was not

@@ -1774,10 +1774,12 @@ function renderSaveState(state) {
   id('save-state').title =
     state.saveError || (from ? `The project came from the shared file ${from.name}, version ${from.version}. Shared saves it there as a new version.` : 'Use Save to keep a portable copy of your project.');
 }
+// the page's own title (for search engines and bookmarks) until the project has a name of its own
+const PAGE_TITLE = document.title;
 store.subscribe((state) => {
   id('project-name').textContent = state.doc.meta.name;
   id('project-name').title = (state.doc.meta.description ? state.doc.meta.description + '\n\n' : '') + 'Click to rename this project and say what it is';
-  document.title = state.doc.meta.name + ' — CoreCAD';
+  document.title = state.doc.meta.name === 'Untitled' ? PAGE_TITLE : state.doc.meta.name + ' — CoreCAD';
   renderSaveState(state);
   if (selectedPart && !partById(viewDoc(), selectedPart)) selectedPart = null;
   id('welcome').hidden = !!(editor || draft || mover || state.doc.features.length || state.doc.parts.length);
