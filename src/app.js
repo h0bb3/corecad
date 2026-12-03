@@ -199,6 +199,8 @@ function toast(message) {
   toastTimer = setTimeout(() => (id('toast').hidden = true), 7000);
 }
 const view = createViewport(id('viewport'), {
+  // a finger is the mouse in a sketch, while moving a part, and on a handle; elsewhere it turns the model
+  touchDraws: (p) => !!(editor || mover || overJoint(p) || overSectionArrow(p)),
   down: (p, e) => {
     if (editor) editor.down(p, e);
     else if (mover) moveDown(p, e);
@@ -3075,6 +3077,8 @@ function duplicatePart(linked) {
 }
 const actions = {
   connect: openConnect,
+  // on a phone the tree of parts is a drawer (style.css, under 760 px)
+  'toggle-tree': () => setTree(!document.body.classList.contains('tree-open')),
   // the start screen of an empty project offers the connection first (renderStart)
   'start-connect': () => bridge.connect(),
   // copying connects the tab too: the address works while it is connected
@@ -4920,6 +4924,15 @@ function copyAddress(forAgent = false) {
     () => toast('Could not copy: select the address and copy it yourself.')
   );
 }
+/** Opens or closes the tree of parts where it is a drawer (a phone). */
+function setTree(open) {
+  document.body.classList.toggle('tree-open', open);
+  id('tree-toggle')?.setAttribute('aria-expanded', String(open));
+}
+// a finger or a click on the model closes the drawer
+document.addEventListener('pointerdown', (e) => {
+  if (document.body.classList.contains('tree-open') && e.target.closest?.('#viewport')) setTree(false);
+});
 let startShown = '';
 /** The start screen of an empty project. CoreCAD works best with an agent at the controls, so connecting
  *  one comes first there: three steps, with this tab's own address once it is connected. A person who

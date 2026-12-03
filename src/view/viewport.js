@@ -530,11 +530,79 @@ export function createViewport(host, callbacks = {}) {
   let navigation = null,
     pressed = null, // on a page that only shows (callbacks.viewer): where the button went down; dragging from there turns the model
     last = [0, 0];
+  // Fingers (a phone, a tablet): one finger turns the model, two pinch to zoom and move it, a tap is a click.
+  // Where the page draws or holds a handle under the finger (callbacks.touchDraws), one finger is the mouse.
+  const fingers = new Map(); // pointerId -> where it is
+  let tap = null, // the one finger down that has not moved yet: { id, p, e }
+    pinch = null, // two fingers: { d, mid } as they were
+    drawing = null; // the finger that is the mouse
+  const two = () => {
+    const [a, b] = [...fingers.values()];
+    return { d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+  };
+  const moved = () => {
+    dirty();
+    callbacks.camera?.();
+  };
+  function fingerDown(e, p) {
+    canvas.setPointerCapture(e.pointerId);
+    if (drawing !== null) return; // a second finger while drawing is not a gesture
+    if (!fingers.size && callbacks.touchDraws?.(p)) {
+      drawing = e.pointerId;
+      callbacks.move?.(p, e);
+      callbacks.down?.(p, e);
+      return;
+    }
+    fingers.set(e.pointerId, p);
+    if (fingers.size === 1) tap = { id: e.pointerId, p, e };
+    else {
+      tap = null;
+      pinch = two();
+    }
+  }
+  function fingerMove(e, p) {
+    if (e.pointerId === drawing) return callbacks.move?.(p, e);
+    const before = fingers.get(e.pointerId);
+    if (!before) return;
+    fingers.set(e.pointerId, p);
+    if (fingers.size >= 2) {
+      const now = two();
+      if (pinch) {
+        const v = M.zoomAt(M.pan(view, vp, now.mid[0] - pinch.mid[0], now.mid[1] - pinch.mid[1]), vp, ...now.mid, pinch.d / now.d);
+        if (v.dist > 0.01 && v.dist < 1e6) view = v;
+        moved();
+      }
+      pinch = now;
+      return;
+    }
+    if (tap && Math.hypot(p[0] - tap.p[0], p[1] - tap.p[1]) <= 8) return;
+    tap = null;
+    view = M.orbit(view, p[0] - before[0], p[1] - before[1]);
+    moved();
+  }
+  function fingerUp(e, p, cancelled) {
+    if (e.pointerId === drawing) {
+      drawing = null;
+      if (cancelled) callbacks.cancel?.();
+      else callbacks.up?.(p, e);
+      return;
+    }
+    if (!fingers.delete(e.pointerId)) return;
+    if (!cancelled && tap?.id === e.pointerId) {
+      // a tap: what a click is, where the finger was put down
+      callbacks.move?.(tap.p, tap.e);
+      callbacks.down?.(tap.p, tap.e);
+      callbacks.up?.(tap.p, e);
+    }
+    tap = null;
+    pinch = fingers.size >= 2 ? two() : null;
+  }
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('pointerdown', (e) => {
     canvas.focus();
     const p = local(e);
     last = p;
+    if (e.pointerType === 'touch') return fingerDown(e, p);
     if (e.button === 1 || e.button === 2 || e.altKey) {
       navigation = { pan: e.button === 1 || e.shiftKey || !!frame };
       canvas.setPointerCapture(e.pointerId);
@@ -548,6 +616,7 @@ export function createViewport(host, callbacks = {}) {
   });
   canvas.addEventListener('pointermove', (e) => {
     const p = local(e);
+    if (e.pointerType === 'touch') return fingerMove(e, p);
     if (!navigation && pressed && Math.hypot(p[0] - pressed[0], p[1] - pressed[1]) > 5) navigation = { pan: e.shiftKey };
     if (navigation) {
       view = navigation.pan
@@ -559,17 +628,23 @@ export function createViewport(host, callbacks = {}) {
     last = p;
   });
   canvas.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'touch') {
+      fingerUp(e, local(e), false);
+      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      return;
+    }
     pressed = null;
     if (navigation) navigation = null;
     else callbacks.up?.(local(e), e);
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
   });
-  canvas.addEventListener('pointercancel', () => {
+  canvas.addEventListener('pointercancel', (e) => {
+    if (e.pointerType === 'touch') return fingerUp(e, local(e), true);
     navigation = null;
     pressed = null;
     callbacks.cancel?.();
   });
-  canvas.addEventListener('pointerleave', () => callbacks.leave?.());
+  canvas.addEventListener('pointerleave', (e) => e.pointerType !== 'touch' && callbacks.leave?.());
   canvas.addEventListener('dblclick', (e) => callbacks.double?.(local(e), e));
   canvas.addEventListener(
     'wheel',

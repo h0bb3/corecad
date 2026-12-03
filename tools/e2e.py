@@ -145,10 +145,54 @@ def run(p, url='index.html?test=1'):
     assert not p.errors(), p.errors()
 
 
+def phone(p, url='index.html?test=1'):
+    """The project the run left, on a phone: the page as wide as the screen, the tree a drawer, and fingers
+    that turn the model (one), zoom it (two) and choose (a tap)."""
+    p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=2, mobile=True)
+    p.call('Emulation.setTouchEmulationEnabled', enabled=True, maxTouchPoints=5)
+    p.goto(url)
+    p.wait('window.corecadReady && !corecad.busy && corecad.build?.bodies?.length > 0', timeout=40)
+    assert p.js('document.documentElement.scrollWidth') == 390, p.js('document.documentElement.scrollWidth')
+    tree = 'document.querySelector(".browser").getBoundingClientRect()'
+    assert p.js(tree + '.right') <= 0, 'the tree is put away on a phone'
+    p.click('#tree-toggle')
+    p.wait(tree + '.left >= 0')
+    touch = lambda kind, pts: p.call('Input.dispatchTouchEvent', type=kind, touchPoints=[{'x': x, 'y': y, 'id': i} for i, (x, y) in enumerate(pts)])
+    r = p.js('(() => { const r = document.getElementById("viewport").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()')
+    touch('touchStart', [(375, r[1] + 150)])  # on the model, beside the drawer
+    touch('touchEnd', [])
+    p.wait(tree + '.right <= 0')
+    print('PASS phone: as wide as the screen; the tree is a drawer that a tap on the model closes')
+    towards = lambda: p.js('corecad.run("get_selection").then(s => s.result.looking.camera.towards)')
+    before = towards()
+    touch('touchStart', [(r[0] - 60, r[1] + 120)])
+    for i in range(1, 9):
+        touch('touchMove', [(r[0] - 60 + i * 15, r[1] + 120)])
+    touch('touchEnd', [])
+    after = towards()
+    assert sum(abs(a - b) for a, b in zip(before, after)) > 0.2, (before, after)
+    span = lambda: p.js('(() => { const a = corecad.screen([0, 0, 0]), b = corecad.screen([10, 0, 0]); return Math.hypot(a[0] - b[0], a[1] - b[1]); })()')
+    s0 = span()
+    touch('touchStart', [(r[0] - 30, r[1]), (r[0] + 30, r[1])])
+    for i in range(1, 9):
+        touch('touchMove', [(r[0] - 30 - i * 10, r[1]), (r[0] + 30 + i * 10, r[1])])
+    touch('touchEnd', [])
+    assert span() > s0 * 1.5, (s0, span())
+    print('PASS phone: one finger turns the model, two fingers zoom it')
+    p.click('[data-action="fit"]')
+    p.wait('!corecad.busy')
+    touch('touchStart', [(r[0], r[1])])
+    touch('touchEnd', [])
+    p.wait('corecad.run("get_selection").then(s => s.result.selected.length > 0)', timeout=10)
+    print('PASS phone: a tap on the model chooses what is there')
+    assert not p.errors(), p.errors()
+
+
 if __name__ == '__main__':
     with Browser(size=(1440, 960)) as browser:
         try:
             run(browser.page, sys.argv[1] if len(sys.argv) > 1 else 'index.html?test=1')
+            phone(browser.page, sys.argv[1] if len(sys.argv) > 1 else 'index.html?test=1')
         except Exception:
             p = browser.page
             print('State:', p.js('({doc:window.corecad?.doc,sketch:window.corecad?.sketch,draft:window.corecad?.draft,build:window.corecad?.build?.features})'))

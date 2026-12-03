@@ -185,6 +185,11 @@ The **?** button lists shortcuts. Every control has hover help.
 | Pan | Middle drag or Shift+right drag |
 | Zoom / Fit / Isometric | Scroll / F6 / Home |
 
+On a phone or a tablet: one finger turns the model, two fingers pinch to zoom
+and move it, and a tap chooses what is under it. In a sketch, while moving a
+part, and on a joint's handle, one finger is the mouse. On a phone the parts
+and their history are behind the ☰ button at the left of the bar.
+
 The first version includes the required sketch constraints, dimensions, profiles
 with holes, all four extrusion operations, quick holes, edge treatments, editable
 history, undo/redo and exports; 0.2 adds parts with their own histories, placement,

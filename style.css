@@ -639,6 +639,23 @@ main {
 .nowrap {
   white-space: nowrap;
 }
+.tree-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin-right: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+}
+.tree-open .tree-toggle {
+  background: #e4efec;
+}
 .start-link {
   padding: 0;
   border: 0;
@@ -1125,9 +1142,30 @@ main {
   .viewbar > * {
     flex: none;
   }
-  /* an empty project on a phone: the start screen has the width; the tree comes back with the first part */
-  main:has(.welcome:not([hidden])) .browser {
-    display: none;
+  /* on a phone the connection to an agent matters most: first in the bar */
+  #connect-button {
+    order: -1;
+  }
+  /* a phone: the tree of parts is a drawer over the view, opened by the button at the left of the bar */
+  .tree-toggle {
+    display: flex;
+  }
+  main {
+    position: relative;
+  }
+  .browser {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    width: min(300px, 86vw);
+    transform: translateX(-102%);
+    transition: transform 0.18s ease;
+    box-shadow: 4px 0 24px #1f3a3a24;
+  }
+  .tree-open .browser {
+    transform: none;
   }
   .welcome {
     left: 16px;
@@ -1137,9 +1175,6 @@ main {
   .brand small,
   .project-name {
     display: none;
-  }
-  .browser {
-    width: 175px;
   }
   .toolbar {
     overflow: auto;

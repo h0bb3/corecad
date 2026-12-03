@@ -1565,7 +1565,25 @@ actions and the view bar now scroll sideways (every button is still
 there), the address and its button wrap, and an empty project leaves the
 tree out (it comes back with the first part), so the start screen has the
 width. Checked in a 400-pixel window: the page is as wide as the window.
-Not checked on a phone itself.
+
+The same evening, from the phone again: an agent can do the CAD from a
+phone, but the tree took nearly the whole screen and the model could not be
+turned. So:
+- **Fingers** (`src/view/viewport.js`): one finger turns the model, two
+  pinch to zoom and move it, a tap is a click where the finger went down
+  (it chooses, and points). In a sketch, while moving a part and on a
+  joint's handle or a cut's arrow (`touchDraws`), one finger is the mouse,
+  as before.
+- **The tree is a drawer** under 760 pixels: put away, opened by the ☰
+  button at the left of the bar, over the view; a touch on the model closes
+  it. The view has the whole width.
+- **Connect first** in the bar on a phone, where an agent matters most.
+- `tools/e2e.py` ends on a phone (390 by 844, touch): the page as wide as
+  the screen, the drawer opened and closed, one finger turning the model,
+  two zooming it, a tap choosing a face.
+
+Not checked on a phone itself: whether a phone's browser keeps the tab
+connected while the agent's app is in front.
 
 ## Found and shared (2026-12-03)
 
