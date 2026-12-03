@@ -216,56 +216,153 @@ def run(p, port, store_dir):
     fails('edit_shared', 'give a new', link=filelink)
     step('into the bin and out of it, renamed')
 
-    # ---- by hand: the Shared dialog
+    # ---- by hand: Folders, the explorer
     call('new_document', name='By hand')
     plate(20, 20, 20, 'Cube')
+    fx = lambda js: p.js(js)  # noqa: E731
+    row_of = lambda name: fx(f'[...document.querySelectorAll("#fx-list [data-fx^=row]")].findIndex((r) => r.textContent.includes({json.dumps(name)}))')  # noqa: E731
+    assert p.js('document.getElementById("shared-button").textContent.trim()') == 'Folders'
     p.click('#shared-button')
-    p.wait('!!document.querySelector("[data-modal^=place]")')
-    assert 'Library' in p.js('document.getElementById("modal-root").textContent'), 'the owner link is remembered'
-    assert all(p.js('[...document.querySelectorAll("#modal-root button, #modal-root input")].map((e) => !!e.title)')), 'every control explains itself'
-    p.js('[...document.querySelectorAll("[data-modal^=place]")].find((b) => b.textContent === "Library").click()')
-    p.wait('document.querySelector(".share-path")?.textContent.includes("Library")')
-    p.click('[data-modal="child:0"]')
-    p.wait('document.querySelector(".share-path")?.textContent.includes("Fasteners")')
-    p.js('document.getElementById("share-name").value = "Cube"')
-    p.click('[data-modal="save-here"]')
-    p.wait('[...document.querySelectorAll(".share-name")].some((b) => b.textContent === "Cube")')
+    p.wait('!!document.querySelector("#fx .fx-side [data-fx^=place]")')
+    side = fx('document.querySelector("#fx .fx-side").textContent')
+    assert 'Library' in side and 'Sign in' in side, side
+    assert all(fx('[...document.querySelectorAll("#fx button, #fx input, #fx select")].map((e) => !!e.title)')), 'every control explains itself'
+    fx('[...document.querySelectorAll(".fx-side [data-fx^=place]")].find((b) => b.textContent.includes("Library")).click()')
+    p.wait('document.querySelector(".fx-crumbs")?.textContent.includes("Library")')
+    # into Fasteners with the keys: down to it, Enter
+    p.click('#fx-list .fx-head')
+    for _ in range(row_of('Fasteners') + 1):
+        p.key('ArrowDown')
+    p.key('Enter')
+    p.wait('document.querySelector(".fx-crumbs")?.textContent.includes("Fasteners")')
+    # the open project saved here, by the form over the list
+    p.click('[data-fx="form:save-here"]')
+    p.wait('document.getElementById("fx-form-name")?.value === "By hand"')
+    fx('document.getElementById("fx-form-name").value = "Cube"')
+    p.click('[data-fx="form-ok"]')
+    p.wait(f'{json.dumps("Cube")} && [...document.querySelectorAll("#fx-list .fx-name")].some((n) => n.textContent === "Cube")')
+    assert p.js('document.getElementById("save-state").textContent').startswith('Shared file Cube · v1')
+    assert 'open here' in fx('document.getElementById("fx-list").textContent')
+    # chosen: its versions and links on the right; then a double click on the folder row goes nowhere here, Import does
+    p.click(f'#fx-list [data-fx="row:{row_of("Cube")}"]')
+    p.wait('document.querySelector(".fx-detail")?.textContent.includes("Versions")')
     (ROOT / '.scratch').mkdir(exist_ok=True)
     p.screenshot(ROOT / '.scratch' / 'share_folder.png')
-    assert p.js('document.getElementById("save-state").textContent').startswith('Shared file Cube · v1')
-    row = p.js('[...document.querySelectorAll("[data-modal^=import]")].map((b) => b.dataset.modal)')
-    p.click(f'[data-modal="{row[0]}"]')
+    p.click('[data-fx="import"]')
     p.wait('!document.querySelector("#modal-root .modal")')
     assert sum(1 for x in call('get_state')['parts'] if x['kind'] == 'linked import') == 1
+    # opened again, it is where it was; up a folder with Backspace; a view link of Library from the right
     p.click('#shared-button')
-    p.wait('!!document.querySelector("[data-modal^=place]")')
-    p.js('[...document.querySelectorAll("[data-modal^=place]")].find((b) => b.textContent === "Library").click()')
-    p.wait('!!document.querySelector("[data-modal=link-view]")')
-    p.click('[data-modal="link-view"]')
-    made = p.wait('document.getElementById("share-made")?.value')
-    p.screenshot(ROOT / '.scratch' / 'share_links.png')
+    p.wait('document.querySelector(".fx-crumbs")?.textContent.includes("Fasteners")')
+    p.click('#fx-list .fx-head')
+    p.key('Backspace')
+    p.wait('document.querySelector(".fx-crumbs b")?.textContent === "Library"')
+    fx('document.getElementById("fx-note").value = "for a friend"')
+    p.click('[data-fx="make-link"]')
+    made = p.wait('document.getElementById("fx-made")?.value')
     assert '#shared=' in made, made
-    p.click('[data-modal="close"]')
-    step('by hand: the dialog lists the places, goes into a folder, saves the project there, imports it linked, makes a view link')
+    assert 'for a friend' in fx('document.querySelector(".fx-links").textContent')
+    p.screenshot(ROOT / '.scratch' / 'share_links.png')
+    # renamed with F2, into the bin with Delete, seen in the bin, restored from the menu of a right click
+    p.click(f'#fx-list [data-fx="row:{row_of("Fasteners")}"]')
+    p.key('F2')
+    p.wait('document.activeElement?.id === "fx-form-name"')
+    fx('document.getElementById("fx-form-name").value = "Hardware"')
+    p.key('Enter')
+    p.wait('[...document.querySelectorAll("#fx-list .fx-name")].some((n) => n.textContent === "Hardware")')
+    p.click(f'#fx-list [data-fx="row:{row_of("Hardware")}"]')
+    p.key('Delete')
+    p.wait('!document.getElementById("fx-list").textContent.includes("Hardware")')
+    p.click('[data-fx="bin-toggle"]')
+    p.wait('document.getElementById("fx-list").textContent.includes("in the bin")')
+    p.click(f'#fx-list [data-fx="row:{row_of("Hardware")}"]', button='right')
+    p.wait('!!document.querySelector(".fx-menu [data-fx=restore]")')
+    p.click('.fx-menu [data-fx="restore"]')
+    p.wait('!document.getElementById("fx-list").textContent.includes("in the bin")')
+    assert call('list_shared', link=fasteners)['name'] == 'Hardware'
+    call('edit_shared', link=fasteners, name='Fasteners')
+    # a file opened over a project that has something in it asks twice
+    p.click('[data-fx="home"]')
+    p.wait('document.querySelector(".fx-crumbs b") === null')
+    fx('[...document.querySelectorAll(".fx-side [data-fx^=place]")].find((b) => b.textContent.includes("Library")).click()')
+    p.wait('document.querySelector(".fx-crumbs b")?.textContent === "Library"')
+    p.click(f'#fx-list [data-fx="row:{row_of("Fasteners")}"]', count=2)
+    p.wait('document.querySelector(".fx-crumbs b")?.textContent === "Fasteners"')
+    p.click(f'#fx-list [data-fx="row:{row_of("Plate")}"]')
+    p.click('.fx-actions [data-fx="open"]')
+    p.wait('document.querySelector(".fx-actions [data-fx=open]")?.textContent.includes("Replace")')
+    assert call('get_document')['meta']['name'] == 'By hand', 'nothing is replaced on the first click'
+    p.click('.fx-actions [data-fx="open"]')
+    p.wait('!document.querySelector("#modal-root .modal")')
+    assert p.js('document.getElementById("save-state").textContent').startswith('Shared file Plate')
+    step('by hand, in Folders: the places, a folder by the keys, the project saved there, imported linked, a view link, renamed, the bin, a menu, a file opened (asked twice)')
 
     # ---- the page opened with a link
     # a link names the page without this test's ?store=: here it is put back in front of the #shared=
     p.goto(f'index.html?test=1&store={base}#shared=' + made.split('#shared=')[1])
     p.wait('window.corecadReady && window.corecad')
-    p.wait('document.querySelector(".share-path")?.textContent.includes("Library")', timeout=20)
+    p.wait('document.querySelector(".fx-crumbs")?.textContent.includes("Library")', timeout=20)
     assert '#shared' not in p.js('location.href'), 'the link is not left in the address bar'
-    assert 'look only' in p.js('document.getElementById("modal-root").textContent')
+    assert 'You can look at it' in p.js('document.querySelector(".fx-detail").textContent')
     p.screenshot(ROOT / '.scratch' / 'share_arrived.png')
-    p.click('[data-modal="close"]')
+    p.click('[data-fx="close"]')
     step('the page opened with a link shows what it opens, and takes it out of the address bar')
 
-    # ---- nothing readable in the store
+    # ---- nothing readable in the store (while nobody keeps places there)
     blob = b''.join(f.read_bytes() for f in Path(store_dir).rglob('*') if f.is_file())
     for word in ['Library', 'Fasteners', 'Plate library', 'Machine', 'the workshop', 'Extrude', 'corecad']:
         assert word.encode() not in blob, f'"{word}" is in the store'
     secret = owner.split('#shared=')[1].split('.')[1]
     assert secret.encode() not in blob, 'a link secret is in the store'
     step('the store holds no name, no model, no note and no link')
+
+    # ---- signed in: the person's places are kept on the store, for every device they sign in on
+    assert call('list_shared')['signed_in'] is None
+    fails('add_shared_folder', 'nobody is signed in', name='Nope')
+    token = 'dev.signed-in-for-this-test-0123456789'
+    p.js("localStorage.setItem('corecad.signin.state', JSON.stringify({ state: 'not-this-one', key: 'corecad.signin.v1.test.dev', made: Date.now() }))")
+    p.goto(f'signed-in.html#state=abc123&token={token}&expires=2099-01-01T00:00:00Z&name=Tester')
+    p.wait('document.getElementById("head").textContent === "Not signed in"')
+    assert not p.js("localStorage.getItem('corecad.signin.v1.test.dev')"), 'a sign-in nobody here asked for is not taken'
+    p.js("localStorage.setItem('corecad.signin.state', JSON.stringify({ state: 'abc123', key: 'corecad.signin.v1.test.dev', made: Date.now() }))")
+    p.goto(f'signed-in.html?again#state=abc123&token={token}&expires=2099-01-01T00:00:00Z&name=Tester')
+    p.wait('document.getElementById("head").textContent === "Signed in"')
+    assert '#' not in p.js('location.href') and not p.js("localStorage.getItem('corecad.signin.state')")
+    p.goto(f'index.html?test=1&store={base}')
+    p.wait('window.corecadReady && window.corecad && !corecad.busy', timeout=120)
+    home = call('list_shared')
+    assert home['signed_in']['name'] == 'Tester' and home['signed_in']['quota_mb'] > 0, home
+    assert home['places'] and all(x['kept'] == 'for the person' for x in home['places']), home['places']
+    kept = json.loads((Path(store_dir) / 'places' / 'dev.json').read_text())
+    assert any(owner.split('#shared=')[1] == x['address'] for x in kept), 'the owner link is kept for the person (readable, as chosen)'
+    top = call('add_shared_folder', name='Projects')
+    assert top['access'] == 'owner', top
+    assert any(x['name'] == 'Projects' for x in call('list_shared')['places'])
+    # another device: nothing in this browser, the same sign-in
+    p.js("localStorage.removeItem('corecad.shared.places.v1.test.dev')")
+    p.goto(f'index.html?test=1&store={base}')
+    p.wait('window.corecadReady && window.corecad && !corecad.busy', timeout=120)
+    names_now = [x['name'] for x in call('list_shared')['places']]
+    assert 'Library' in names_now and 'Projects' in names_now, names_now
+    step('signed in (signed-in.html takes only a sign-in it asked for): the places kept for the person, a top folder without a ticket, the same places on another device')
+
+    # by hand: who is signed in, their folders, a top folder from the bar over the list; signed out
+    p.click('#shared-button')
+    p.wait('!!document.querySelector(".fx-account.on")')
+    assert 'Tester' in fx('document.querySelector(".fx-account").textContent')
+    assert 'My folders' in fx('document.querySelector(".fx-side").textContent')
+    p.click('[data-fx="home"]')
+    p.wait('!!document.querySelector("[data-fx=\\"form:new-top\\"]")')
+    p.click('[data-fx="form:new-top"]')
+    fx('document.getElementById("fx-form-name").value = "Drawings"')
+    p.click('[data-fx="form-ok"]')
+    p.wait('[...document.querySelectorAll("#fx-list .fx-name")].some((n) => n.textContent === "Drawings")')
+    p.screenshot(ROOT / '.scratch' / 'share_signed_in.png')
+    p.click('[data-fx="sign-out"]')
+    p.wait('!document.querySelector(".fx-account.on") && document.querySelector(".fx-account").textContent.includes("Sign in")')
+    p.click('[data-fx="close"]')
+    assert call('list_shared')['signed_in'] is None
+    step('by hand: signed in, My folders, a top folder made from the explorer; signed out')
 
     errors = [e for e in p.errors() if 'status of 4' not in e]   # the store's refusals arrive as 403/404/409
     assert not errors, errors

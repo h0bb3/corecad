@@ -324,7 +324,7 @@ class Page:
         """One key: a character ('a', '5'), or a name (Enter, Escape, Delete, Backspace, Tab, ArrowLeft …).
         Modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift (add them up)."""
         names = {'Enter': 13, 'Escape': 27, 'Delete': 46, 'Backspace': 8, 'Tab': 9, ' ': 32,
-                 'ArrowLeft': 37, 'ArrowUp': 38, 'ArrowRight': 39, 'ArrowDown': 40, 'Shift': 16, 'Control': 17}
+                 'ArrowLeft': 37, 'ArrowUp': 38, 'ArrowRight': 39, 'ArrowDown': 40, 'Shift': 16, 'Control': 17, 'F2': 113}
         code = names.get(key, ord(key.upper()) if len(key) == 1 else 0)
         text = {'Enter': '\r', ' ': ' '}.get(key, key if len(key) == 1 else None)
         more = {'key': key, 'windowsVirtualKeyCode': code, 'nativeVirtualKeyCode': code, 'modifiers': modifiers,

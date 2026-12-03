@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>CoreCAD — signed in</title>
+    <link rel="icon" href="./assets/corecad.svg" type="image/svg+xml" />
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 14px/1.6 'DM Sans', system-ui, sans-serif; color: #293d44; background: #edf2f2; }
+      main { max-width: 380px; padding: 28px 30px; background: #fbfefc; border: 1px solid #cddfd2; border-radius: 10px; box-shadow: 0 15px 65px #253e3a25; }
+      h1 { font-size: 18px; margin: 0 0 8px; color: #264d4a; }
+      p { margin: 0 0 10px; color: #5d7378; }
+      a { color: #147d70; }
+    </style>
+  </head>
+  <body>
+    <main><h1 id="head">Signing in…</h1><p id="say"></p></main>
+    <script>
+      // vibedit.app sends a sign-in here (#state=…&token=…&expires=…&name=…), in the window CoreCAD opened
+      // for it. It is kept in this browser for the CoreCAD tab, which hears of it (a storage event), and
+      // only when the state is the one that tab made: a sign-in nobody here asked for is not taken.
+      // The token reaches the CoreCAD store and nothing else of the account (vibedit.app, /CoreCAD/signin).
+      (function () {
+        var q = new URLSearchParams(location.hash.slice(1)),
+          head = document.getElementById('head'),
+          say = document.getElementById('say');
+        history.replaceState(null, '', location.pathname);
+        var asked = null;
+        try { asked = JSON.parse(localStorage.getItem('corecad.signin.state')); } catch (e) {}
+        var token = q.get('token') || '', expires = q.get('expires') || '', state = q.get('state') || '';
+        var fresh = asked && asked.state && asked.made > Date.now() - 30 * 60000;
+        var keyOk = asked && /^corecad\.signin\.v1(\.test|\.dev)*$/.test(asked.key || '');
+        if (!fresh || !keyOk || state !== asked.state || !/^[A-Za-z0-9_.-]{20,2048}$/.test(token) || !(Date.parse(expires) > Date.now())) {
+          head.textContent = 'Not signed in';
+          say.innerHTML = 'This sign-in was not asked for here, or it is too old. Choose <b>Sign in</b> under Folders in CoreCAD again. <a href="./">Open CoreCAD</a>';
+          return;
+        }
+        localStorage.setItem(asked.key, JSON.stringify({ token: token, expires: expires, name: (q.get('name') || '').slice(0, 120) }));
+        localStorage.removeItem('corecad.signin.state');
+        head.textContent = 'Signed in';
+        say.innerHTML = 'CoreCAD has your folders now. This window closes by itself; if it does not, close it. <a href="./">Open CoreCAD</a>';
+        setTimeout(function () { window.close(); }, 600);
+      })();
+    </script>
+  </body>
+</html>

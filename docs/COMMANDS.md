@@ -693,12 +693,20 @@ folders, reached by link. Eight commands, and `import` with a link.
   links (`share_link`), and those go when the link that made them is taken
   off (`remove_link`). Revoking is taking a link off; replacing one is
   `share_link` and then `remove_link`.
-- **A top folder** needs a ticket: a person signs in at
-  https://vibedit.app/CoreCAD/folders and makes one there (an agent cannot:
-  ask the person). `add_shared_folder { in: ticket, name }` answers with the
-  owner link, which the page keeps; it is not to be given out. What is in a
-  top folder counts against its owner's space (200 MB). In a folder,
+- **A top folder** is a signed-in person's. When the person has signed in
+  on the page (Folders, Sign in: `list_shared` without a link says so in
+  `signed_in`), `add_shared_folder { name }` makes one. Else it needs a
+  ticket that a person makes at https://vibedit.app/CoreCAD/folders (an
+  agent cannot sign in: ask the person), `add_shared_folder { in: ticket,
+  name }`. The answer is the owner link, which the page keeps (for the
+  person, when signed in); it is not to be given out. What is in a top
+  folder counts against its owner's space (200 MB). In a folder,
   `add_shared_folder { in: link, name }`.
+- **The places**: `list_shared` without a link lists the folders and files
+  the page knows (`places`): the person's own and what was shared with them,
+  each with its link and its access, and whether it is kept for the person
+  (signed in: on every device they sign in on) or in this browser only.
+  Several links to one thing are one place, with the link that may do most.
 - **Saving**: `save_shared { to: folder, name }` saves the open project as a
   new file; `save_shared { to: file }` as a new version of the file the
   project was opened from (`open_shared`) or last saved to. Every version is
@@ -722,12 +730,25 @@ folders, reached by link. Eight commands, and `import` with a link.
   so a project passed on gives no more than that: and it stops when the link
   it was made through is taken off.
 
-The person has the same in the **Shared** button: the places this browser
-was given links to, a folder's contents with Open and Import for each file,
-New folder, Save project here, Save version, the versions of a file, links
-(View link, Edit link, Owner link, Take off), Rename and the bin. A page
-opened with a `#shared=` address shows what it opens, and takes the link out
-of the address bar.
+The person has the same in **Folders**, a file explorer: on the left their
+account (**Sign in** at vibedit.app, who is signed in, the space used) and
+their places, under My folders and Shared with me, and a field for a link
+someone gave; in the middle the folder that is open, with its path, back,
+forward and up, a filter, and the bin shown or not; on the right what is
+chosen: its versions, its links (made with a note, taken off) and what can
+be done with it. New top folder (signed in), New folder, Save project here,
+Open, Import, Save version, Rename (F2), Into the bin (Delete) and Restore,
+Forget; a double click or Enter opens, Backspace goes up, a right click
+gives the same buttons. Opening a file over a project that has something in
+it asks a second click. A page opened with a `#shared=` address shows what
+it opens there, and takes the link out of the address bar.
+
+**Signing in** is the person's alone: vibedit.app gives the page a key that
+reaches the store and nothing else of the account, for 30 days
+(`signed-in.html` takes it, only when the page asked for it). With it the
+links the person keeps are kept on the store, where the store can read them
+(the owner chose that, for having everything on every device, over a
+passphrase); links nobody keeps there stay out of its reach.
 
 ## Looking inside
 
@@ -1052,8 +1073,8 @@ Where the page has a store ([Shared folders and files](#shared-folders-and-files
 
 | Command | Arguments | What it does |
 |---|---|---|
-| `add_shared_folder` | in, name | A folder in a folder (its link), or a top folder (a ticket from vibedit.app/CoreCAD/folders): then its owner link. |
-| `list_shared` | link | What a link opens: a folder's contents with their links, or a file's versions; its access, the bin, the links it may see. |
+| `add_shared_folder` | in?, name | A folder in a folder (its link), or a top folder (no `in` when the person is signed in, else a ticket from vibedit.app/CoreCAD/folders): then its owner link. |
+| `list_shared` | link? | What a link opens: a folder's contents with their links, or a file's versions; its access, the bin, the links it may see. Without a link: the places the page knows, and who is signed in. |
 | `open_shared` | link, [version] | Opens a shared file as the project (replacing the open one). |
 | `save_shared` | to, [name] | Saves the project as a new file in a folder, or as a new version of the file it came from. |
 | `edit_shared` | link, [name], [deleted] | Renames, or puts in the bin and takes out. |
@@ -1088,7 +1109,8 @@ page stays half to each side until it is given a `distance2`.
   `tools/e2e_numbers.py` the whole way, by command and by hand.
 - `src/api/shared.js`: the commands for shared folders; `src/share/`: the
   seals (`crypto.js`), the client of the store (`client.js`), what the page
-  remembers and the Shared dialog (`page.js`); `bridge/store.js`: the store.
+  remembers and the person signed in (`page.js`), Folders (`explorer.js`);
+  `signed-in.html` takes a sign-in from vibedit.app; `bridge/store.js`: the store.
 - `test/share.test.html` and `bridge/test/store.test.js`; `tools/e2e_share.py`
   goes the whole way with a store on this computer.
 - `src/api/measure3d.js`: sizes of faces and edges, and what lies between two (pure).

@@ -1,11 +1,25 @@
 // The page's side of shared folders: what this browser remembers (the places it was given links to,
-// and the shared file the open project came from), what it knows of newer versions of linked
-// imports, and the Shared dialog in which a person browses, opens, saves, imports and shares.
-// Everything the dialog does, it does through the commands (src/api/shared.js), as an agent would.
-import { createShareClient, parseAddress, isTicket } from './client.js';
-import { escapeHTML as esc } from '../ui.js';
+// and the shared file the open project came from), the person signed in through vibedit.app and
+// the places kept for them there, and what it knows of newer versions of linked imports. The file
+// explorer that shows all this is src/share/explorer.js.
+import { createShareClient, parseAddress } from './client.js';
 
 const FOLDERS_PAGE = 'https://vibedit.app/CoreCAD/folders';
+/** Where vibedit.app sends a sign-in back to: a page of this site (signed-in.html) that keeps it for the tab. */
+export const SIGNIN_STATE = 'corecad.signin.state';
+
+/** The link part of an address or of a page address with #shared= ("<id>.<secret>[/<id>]"), or null. */
+export function addressOf(text) {
+  try {
+    const a = parseAddress(text),
+      s = String(text).trim(),
+      hash = s.indexOf('#'),
+      bare = hash >= 0 ? new URLSearchParams(s.slice(hash + 1)).get('shared') : s;
+    return a.node === a.link ? a.text : bare;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * @param {object} o
@@ -17,7 +31,8 @@ const FOLDERS_PAGE = 'https://vibedit.app/CoreCAD/folders';
 export function createSharePage({ base, page, keySuffix = '', doc }) {
   const client = createShareClient({ base });
   const KEY_PLACES = 'corecad.shared.places.v1' + keySuffix,
-    KEY_OPENED = 'corecad.shared.opened.v1' + keySuffix;
+    KEY_OPENED = 'corecad.shared.opened.v1' + keySuffix,
+    KEY_SIGNIN = 'corecad.signin.v1' + keySuffix;
   const read = (key, fallback) => {
     try {
       return JSON.parse(localStorage.getItem(key)) ?? fallback;
@@ -34,12 +49,18 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
     }
   };
   let places = read(KEY_PLACES, []),
-    openedNow = read(KEY_OPENED, null);
+    openedNow = read(KEY_OPENED, null),
+    signin = read(KEY_SIGNIN, null), // { token, expires, name }: the person signed in, through vibedit.app
+    kept = null, // what the store keeps for them: { places, used, quota, topFolders, maxTopFolders }
+    note = '',
+    storeVersion = null;
   const newest = new Map();
   const listeners = new Set();
   const changed = () => listeners.forEach((fn) => fn());
+  const live = () => (signin?.token && Date.parse(signin.expires) > Date.now() ? signin : null);
+  const entry = (p) => ({ address: p.address, name: p.name ?? '', kind: p.kind, access: p.access });
 
-  return {
+  const self = {
     client,
     page,
     base,
@@ -52,21 +73,119 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
       write(KEY_OPENED, x);
       changed();
     },
-    /** A place this browser was given a link to: a folder or file at a link's own node. */
+    /** A place this browser was given a link to (a folder or file at a link's own node); kept for the person too, when signed in. */
     remember(at) {
-      const entry = { address: at.address, name: at.name, kind: at.kind, access: at.access };
+      const e = entry(at);
       const i = places.findIndex((p) => p.address === at.address);
-      if (i >= 0 && JSON.stringify(places[i]) === JSON.stringify(entry)) return;
-      places = i >= 0 ? places.map((p, j) => (j === i ? entry : p)) : [...places, entry];
+      const same = i >= 0 && JSON.stringify(places[i]) === JSON.stringify(e);
+      if (!same) {
+        places = i >= 0 ? places.map((p, j) => (j === i ? e : p)) : [...places, e];
+        write(KEY_PLACES, places);
+      }
+      const theirs = kept?.places.find((p) => p.address === e.address);
+      if (live() && !(theirs && theirs.name === e.name && theirs.access === e.access && theirs.kind === e.kind))
+        self.account().addPlaces([e]).then((r) => ((kept = { ...kept, ...r }), changed()), self.lost);
+      else if (!same) changed();
+    },
+    /** A place forgotten, here and among the person's, with every link of theirs to the same folder or file:
+     *  the links still work wherever else they are kept. */
+    async forget(address) {
+      const node = nodeOf(address);
+      places = places.filter((p) => nodeOf(p.address) !== node);
       write(KEY_PLACES, places);
+      for (const p of live() ? kept?.places.filter((x) => nodeOf(x.address) === node) ?? [] : []) {
+        try {
+          kept = { ...kept, ...(await self.account().removePlace(p.address)) };
+        } catch (e) {
+          self.lost(e);
+        }
+      }
       changed();
     },
-    forget(address) {
-      places = places.filter((p) => p.address !== address);
-      write(KEY_PLACES, places);
+    /** Every place known: the person's (when signed in) and this browser's, each saying where it is kept. Several
+     *  links to one folder or file (an owner link, and a view link someone gave too) are one place, with the
+     *  link that may do the most. */
+    places() {
+      const all = (live() && kept ? kept.places : []).map((p) => ({ ...p, kept: places.some((q) => q.address === p.address) ? 'both' : 'account' }));
+      for (const p of places) if (!all.some((q) => q.address === p.address)) all.push({ ...p, kept: 'browser' });
+      const out = [];
+      for (const p of all) {
+        const i = out.findIndex((q) => nodeOf(q.address) === nodeOf(p.address));
+        if (i < 0) out.push(p);
+        else if (RANK[p.access] > RANK[out[i].access]) out[i] = p;
+      }
+      return out;
+    },
+    /** The person signed in: { name, expires, used, quota, topFolders, maxTopFolders } (the space once known), or null. */
+    signedIn() {
+      const s = live();
+      if (!s) return null;
+      const { places: _, ...space } = kept ?? {};
+      return { name: s.name || 'signed in', expires: s.expires, ...space };
+    },
+    /** Why the person is no longer signed in, once. */
+    note: () => note,
+    /** Whether the store keeps places for a signed-in person (0.2.0 and later): null until known. */
+    signInReady() {
+      if (storeVersion === null && !self.signInReady.asked) {
+        self.signInReady.asked = true;
+        client.info().then(
+          (i) => ((storeVersion = String(i.version ?? '0')), changed()),
+          () => (self.signInReady.asked = false)
+        );
+      }
+      if (storeVersion === null) return null;
+      const [a, b] = storeVersion.split('.').map(Number);
+      return a > 0 || b >= 2;
+    },
+    account: () => (live() ? client.account(live().token) : null),
+    /** Whether what the store keeps for the person has been read since they signed in. */
+    synced: () => !!kept,
+    /** Reads what the store keeps for the person, and gives it this browser's places it lacks. */
+    async sync() {
+      const acc = self.account();
+      if (!acc) return null;
+      try {
+        let got = await acc.places();
+        const missing = places.filter((p) => !got.places.some((x) => x.address === p.address)).map(entry);
+        for (let i = 0; i < missing.length; i += 100) got = { ...got, ...(await acc.addPlaces(missing.slice(i, i + 100))) };
+        kept = got;
+        changed();
+        return got;
+      } catch (e) {
+        self.lost(e);
+        throw e;
+      }
+    },
+    /** A sign-in that the store no longer takes (it ran out, or was made on another server) is let go. */
+    lost(e) {
+      if (e?.status !== 401) return;
+      self.signOut('Your sign-in has run out: sign in again.');
+    },
+    /** Opens vibedit.app to sign in; signed-in.html brings the answer back to this tab (see watch()). */
+    signIn() {
+      const state = crypto.getRandomValues(new Uint8Array(16)).reduce((s, b) => s + b.toString(16).padStart(2, '0'), '');
+      write(SIGNIN_STATE, { state, key: KEY_SIGNIN, made: Date.now() });
+      return window.open(`${FOLDERS_PAGE}?signin=${state}`, 'corecad-signin', 'width=520,height=700');
+    },
+    signOut(why = '') {
+      signin = null;
+      kept = null;
+      note = why;
+      write(KEY_SIGNIN, null);
       changed();
     },
-    places: () => places,
+    /** A sign-in that arrived in this browser (from signed-in.html, in another window). */
+    arrived() {
+      const s = read(KEY_SIGNIN, null);
+      if (JSON.stringify(s) === JSON.stringify(signin)) return;
+      signin = s;
+      kept = null;
+      note = '';
+      changed();
+      if (live()) self.sync().catch(() => {});
+    },
+    storageKey: KEY_SIGNIN,
     /** The newest version of a file a linked import shows, when it is known. */
     newestOf: (link) => newest.get(link),
     heard(link, n) {
@@ -83,7 +202,7 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
         checked.set(link, now);
         try {
           const at = await client.look(link);
-          this.heard(link, at.versions?.at(-1)?.version ?? 0);
+          self.heard(link, at.versions?.at(-1)?.version ?? 0);
         } catch {
           /* the store is not there, or the link was taken off: update_import will say so */
         }
@@ -91,304 +210,12 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
     },
     folders: FOLDERS_PAGE,
   };
+  // a sign-in made in another window of this browser, or a sign-out there
+  window.addEventListener('storage', (e) => e.key === KEY_SIGNIN && self.arrived());
+  if (live()) self.sync().catch(() => {});
+  return self;
 }
 const checked = new Map();
-
-const when = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
-const ACCESS_TEXT = { view: 'look only', edit: 'can change', owner: 'owner' };
-
-/**
- * The Shared dialog. `ui`: { showModal, closeModal, toast, run (a command, as window.corecad.run), setKind }.
- * It shows the places this browser knows, or one folder or file; `go(address)` opens it at one.
- */
-export function createShareDialog(share, ui) {
-  let at = null, // the place shown (list_shared's answer), or null for the list of places
-    showBin = false,
-    made = null, // a link just made, shown once to copy
-    ticketWait = false;
-
-  async function run(name, args) {
-    const r = await ui.run(name, args);
-    if (!r.ok) {
-      ui.toast(r.error);
-      return null;
-    }
-    return r.result;
-  }
-  async function go(link) {
-    if (!link) {
-      at = null;
-      made = null;
-      return draw();
-    }
-    const r = await run('list_shared', { link });
-    if (!r) return false;
-    at = r;
-    made = null;
-    draw();
-    return true;
-  }
-  const opened = () => share.opened();
-  const linkOf = (address) => `${share.page}#shared=${address}`;
-
-  function placesBody() {
-    const list = share.places();
-    const o = opened();
-    return `${
-      o
-        ? `<p class="share-note">The open project came from <b>${esc(o.name)}</b>, version ${o.base}. <button data-modal="go-opened" title="Show that file">Show it</button></p>`
-        : ''
-    }<p class="share-note">Folders and files shared through vibedit.app. Each is reached by its link, never by its name; everything is sealed in this browser before it is sent, so the store cannot read names or models. Whoever has a link has what it gives: keep links like keys.</p>
-    <div class="share-list">${
-      list.length
-        ? list
-            .map(
-              (p, i) =>
-                `<div class="share-row"><span class="share-kind">${p.kind === 'folder' ? '▤' : '⬢'}</span><button class="share-name" data-modal="place:${i}" title="Open ${esc(p.name)}">${esc(p.name)}</button><span class="share-meta">${ACCESS_TEXT[p.access] ?? p.access}</span><button data-modal="forget:${i}" title="Forget this link in this browser (it still works where it was given)">Forget</button></div>`
-            )
-            .join('')
-        : '<p class="share-empty">No shared folders yet in this browser. Paste a link someone gave you, or make a top folder.</p>'
-    }</div>
-    <label class="field"><span>A link</span><input id="share-link" placeholder="…/corecad/#shared=…" title="A link to a shared folder or file"></label>
-    ${
-      ticketWait
-        ? `<p class="share-note">Sign in at vibedit.app in the window that opened and make a ticket there; it comes here by itself, or paste it.</p>
-    <label class="field"><span>Ticket</span><input id="share-ticket" title="The ticket from vibedit.app/CoreCAD/folders"></label>
-    <label class="field"><span>Name</span><input id="share-name" title="The name of the new top folder" value="Library"></label>`
-        : ''
-    }`;
-  }
-  function placesButtons() {
-    return `<button data-modal="go-link" title="Open what the link above opens">Open link</button>${
-      ticketWait
-        ? '<button data-modal="make-root" class="primary" title="Make the top folder with the ticket">Make the top folder</button>'
-        : '<button data-modal="new-root" title="A top folder of your own: it needs a ticket from vibedit.app, for which you sign in there">New top folder…</button>'
-    }<button data-modal="close" title="Close · Esc">Close</button>`;
-  }
-
-  function placeBody() {
-    const r = at,
-      edit = r.access !== 'view',
-      crumbs = r.path
-        .map((p, i) => (i === r.path.length - 1 ? `<b>${esc(p.name)}</b>` : `<button class="share-crumb" data-modal="crumb:${i}" title="Go to ${esc(p.name)}">${esc(p.name)}</button>`))
-        .join(' / ');
-    const o = opened();
-    let body = `<p class="share-path"><button class="share-crumb" data-modal="places" title="The places this browser knows">Places</button> / ${crumbs}</p>
-      <p class="share-note">${r.kind === 'folder' ? 'A folder' : 'A file'}; this link: ${ACCESS_TEXT[r.access]}.${r.deleted ? ' <b>It is in the bin.</b>' : r.in_bin ? ' <b>A folder above it is in the bin.</b>' : ''}</p>`;
-    if (r.kind === 'folder') {
-      const items = r.contains.filter((x) => showBin || !x.deleted),
-        binned = r.contains.length - r.contains.filter((x) => !x.deleted).length;
-      body += `<div class="share-list">${
-        items.length
-          ? items
-              .map((x) => {
-                const i = r.contains.indexOf(x);
-                return `<div class="share-row ${x.deleted ? 'share-binned' : ''}"><span class="share-kind">${x.kind === 'folder' ? '▤' : '⬢'}</span><button class="share-name" data-modal="child:${i}" title="${x.kind === 'folder' ? 'Go into' : 'Look at'} ${esc(x.name)}">${esc(x.name)}</button><span class="share-meta">${
-                  x.kind === 'file' ? `v${x.version} · ` : ''
-                }${when(x.modified)}${x.deleted ? ' · in the bin' : ''}</span>${
-                  x.kind === 'file' && x.version
-                    ? `<button data-modal="open:${i}" title="Open it as the project (the open one is replaced)">Open</button><button data-modal="import:${i}" title="Bring its parts into the open project as a linked import: kept as the file has them, updated when you say">Import</button>`
-                    : ''
-                }</div>`;
-              })
-              .join('')
-          : '<p class="share-empty">Nothing in it yet.</p>'
-      }</div>${binned ? `<label class="check"><input type="checkbox" id="share-bin" ${showBin ? 'checked' : ''} data-modal="bin-toggle"> Show the ${binned} in the bin</label>` : ''}`;
-      if (edit && !r.deleted)
-        body += `<label class="field"><span>Name</span><input id="share-name" title="The name of a new folder, or of the open project as a new file here" value="${esc(share.doc?.()?.meta.name ?? '')}"></label>`;
-    } else {
-      const last = r.versions.at(-1)?.version ?? 0;
-      body += `<div class="share-list">${r.versions
-        .slice()
-        .reverse()
-        .map((v) => `<div class="share-row"><span class="share-kind">v${v.version}</span><span class="share-name">${when(v.saved)}</span><span class="share-meta">${(v.size / 1024).toFixed(0)} kB</span><button data-modal="open-version:${v.version}" title="Open version ${v.version} as the project">Open</button></div>`)
-        .join('')}</div>`;
-      if (o && r.open_project) body += `<p class="share-note">The open project came from version ${o.version}${o.base !== o.version ? ` (version ${o.base} was the newest then)` : ''}: Save makes version ${o.base + 1}${last > o.base ? `, <b>but version ${last} is newer: saving is refused</b>` : ''}.</p>`;
-    }
-    if (r.links) {
-      body += `<p class="share-sub">Links${r.access === 'owner' ? '' : ' made with yours'}</p><div class="share-list">${r.links
-        .map(
-          (l) =>
-            `<div class="share-row"><span class="share-kind">${ACCESS_TEXT[l.access]}</span><span class="share-name">${esc(l.note ?? (l.yours ? 'yours' : 'no note'))}</span><span class="share-meta">${when(l.made)}${l.yours ? ' · this one' : ''}</span>${
-              l.yours && r.access !== 'owner' ? '' : `<button data-modal="unlink:${l.id}" title="Take this link off: it opens nothing any more">Take off</button>`
-            }</div>`
-        )
-        .join('')}</div><label class="field"><span>Note</span><input id="share-note" placeholder="for whom" title="A note for a new link: who it is for"></label>`;
-    }
-    if (made) body += `<label class="field"><span>New link</span><input id="share-made" readonly value="${esc(made)}" title="The new link: copy it and give it on"></label>`;
-    return body;
-  }
-  function placeButtons() {
-    const r = at,
-      edit = r.access !== 'view',
-      owner = r.access === 'owner',
-      o = opened();
-    const b = [];
-    if (r.kind === 'folder' && edit && !r.deleted) {
-      b.push('<button data-modal="new-folder" title="A new folder in this one, with the name above">New folder</button>');
-      b.push('<button data-modal="save-here" title="Save the open project as a new file in this folder, with the name above">Save project here</button>');
-    }
-    if (r.kind === 'file') {
-      b.push('<button data-modal="open-newest" title="Open the newest version as the project (the open one is replaced)">Open</button>');
-      b.push('<button data-modal="import-this" title="Bring its parts into the open project as a linked import">Import</button>');
-      if (edit && o && r.open_project) b.push('<button data-modal="save-version" class="primary" title="Save the open project as a new version of this file">Save version</button>');
-    }
-    b.push('<button data-modal="link-view" title="A link that can only look, to give on (with the note above)">View link</button>');
-    if (owner) {
-      b.push('<button data-modal="link-edit" title="A link that can change things, to give on">Edit link</button>');
-      b.push('<button data-modal="link-owner" title="A second owner link (for yourself, or to hand it over)">Owner link</button>');
-    }
-    if (edit) {
-      b.push('<button data-modal="rename" title="Rename it to the name above">Rename</button>');
-      b.push(`<button data-modal="${r.deleted ? 'unbin' : 'bin'}" title="${r.deleted ? 'Take it out of the bin' : 'Put it in the bin: it is gone for good after 30 days'}">${r.deleted ? 'Out of the bin' : 'Into the bin'}</button>`);
-    }
-    if (made) b.push('<button data-modal="copy-made" title="Copy the new link">Copy link</button>');
-    b.push('<button data-modal="close" title="Close · Esc">Close</button>');
-    return b.join('');
-  }
-
-  function draw() {
-    ui.showModal('Shared', at ? placeBody() : placesBody(), at ? placeButtons() : placesButtons(), handle, true);
-    ui.setKind('shared');
-  }
-  const value = (key) => document.getElementById(key)?.value?.trim() ?? '';
-  const childAt = (i) => at.contains[Number(i)];
-
-  async function handle(action) {
-    const [verb, arg] = action.split(/:(.*)/s);
-    switch (verb) {
-      case 'cancel':
-      case 'close':
-        ticketWait = false;
-        return ui.closeModal();
-      case 'places':
-        return go(null);
-      case 'place':
-        return go(share.places()[Number(arg)]?.address);
-      case 'forget':
-        share.forget(share.places()[Number(arg)]?.address);
-        return draw();
-      case 'go-link': {
-        const text = value('share-link');
-        if (!text) return ui.toast('Paste a link first.');
-        try {
-          parseAddress(text);
-        } catch (e) {
-          return ui.toast(e.message);
-        }
-        return go(text);
-      }
-      case 'go-opened':
-        return go(linkOf(share.opened().address));
-      case 'new-root':
-        ticketWait = true;
-        window.open(share.folders, 'corecad-folders', 'width=520,height=640');
-        return draw();
-      case 'make-root': {
-        const ticket = value('share-ticket'),
-          name = value('share-name');
-        if (!isTicket(ticket)) return ui.toast('Paste the ticket from vibedit.app/CoreCAD/folders: 22 letters, digits, - and _.');
-        const r = await run('add_shared_folder', { in: ticket, name: name || 'Library' });
-        if (!r) return;
-        ticketWait = false;
-        ui.toast('The top folder is made. Its owner link is kept in this browser: copy it somewhere safe as well (View link and the others are to give out).');
-        await go(r.link);
-        made = r.link;
-        return draw();
-      }
-      case 'crumb':
-        return go(at.path[Number(arg)].link);
-      case 'child': {
-        const x = childAt(arg);
-        return go(x.link);
-      }
-      case 'bin-toggle':
-        showBin = !showBin;
-        return draw();
-      case 'open':
-      case 'open-newest':
-      case 'open-version': {
-        const link = verb === 'open' ? childAt(arg).link : at.link,
-          r = await run('open_shared', { link, ...(verb === 'open-version' ? { version: Number(arg) } : {}) });
-        if (!r) return;
-        ui.toast(`Opened ${r.opened.name}, version ${r.opened.version}${r.opened.version < r.opened.newest ? ` (the newest is ${r.opened.newest})` : ''}.`);
-        return ui.closeModal();
-      }
-      case 'import':
-      case 'import-this': {
-        const link = verb === 'import' ? childAt(arg).link : at.link,
-          r = await run('import', { format: 'corecad', link });
-        if (!r) return;
-        ui.toast(`${r.part?.name ?? 'The import'} came in as a linked import of version ${r.linked.version}: it is kept as the file has it. Unlink makes it the project's own.`);
-        return ui.closeModal();
-      }
-      case 'new-folder': {
-        const r = await run('add_shared_folder', { in: at.link, name: value('share-name') });
-        if (r) return go(at.link);
-        return;
-      }
-      case 'save-here': {
-        const r = await run('save_shared', { to: at.link, name: value('share-name') });
-        if (!r) return;
-        ui.toast(`Saved as ${r.saved.name}, version 1.`);
-        return go(at.link);
-      }
-      case 'save-version': {
-        const r = await run('save_shared', { to: at.link });
-        if (!r) return;
-        ui.toast(`Saved as version ${r.saved.version} of ${r.saved.name}.`);
-        return go(at.link);
-      }
-      case 'link-view':
-      case 'link-edit':
-      case 'link-owner': {
-        const note = value('share-note'),
-          r = await run('share_link', { link: at.link, access: verb.slice(5), ...(note ? { note } : {}) });
-        if (!r) return;
-        const keep = at.link;
-        await go(keep);
-        made = r.link;
-        return draw();
-      }
-      case 'copy-made':
-        return navigator.clipboard?.writeText(made).then(
-          () => ui.toast('Link copied.'),
-          () => ui.toast('Could not copy: select the link and copy it yourself.')
-        );
-      case 'unlink': {
-        const r = await run('remove_link', { link: at.link, id: arg });
-        if (!r) return;
-        ui.toast('The link is taken off: it opens nothing any more.');
-        if (!(await go(at.link))) return go(null);
-        return;
-      }
-      case 'rename': {
-        const name = value('share-name');
-        if (!name) return ui.toast('Write the new name in the Name field.');
-        const r = await run('edit_shared', { link: at.link, name });
-        if (r) ((at = r), draw());
-        return;
-      }
-      case 'bin':
-      case 'unbin': {
-        const r = await run('edit_shared', { link: at.link, deleted: verb === 'bin' });
-        if (r) ((at = r), draw());
-        return;
-      }
-    }
-  }
-  /** A ticket from the vibedit window (it posts it to the page that opened it). */
-  window.addEventListener('message', (e) => {
-    if (e.origin !== new URL(share.folders).origin || e.data?.type !== 'corecad-ticket' || !isTicket(e.data.ticket)) return;
-    const field = document.getElementById('share-ticket');
-    if (field) {
-      field.value = e.data.ticket;
-      ui.toast('The ticket came from vibedit.app. Name the folder and make it.');
-    }
-  });
-
-  return {
-    open: (link) => go(link ?? null),
-    redraw: () => draw(),
-  };
-}
+const RANK = { view: 0, edit: 1, owner: 2 };
+/** The folder or file an address opens: its id ("<id>.<secret>" opens <id>, "<id>.<secret>/<id2>" opens <id2>). */
+const nodeOf = (address) => String(address).split('/')[1] ?? String(address).split('.')[0];

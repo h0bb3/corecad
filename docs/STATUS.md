@@ -48,7 +48,9 @@ What it does:
 - **Shared folders** (live at vibedit.app since 2026-11-29): projects kept by link in folders that are sealed in the
   browser; view, edit and owner links that can be taken off; every version
   kept, a save over a newer one refused; the bin; linked imports from a
-  library that stay as their file has them until updated.
+  library that stay as their file has them until updated. **Folders**, a
+  file explorer for them, with signing in so that a person's folders are
+  on every device (2026-12-03; the sign-in waits for vibedit pull request #4).
 - **Colours** for parts and for single faces. **Export** as 3MF (an object
   for each part), STL and STEP, of everything or of one part. Project files,
   and an autosave in the browser.
@@ -1552,6 +1554,65 @@ The last of the four operations, and with it sketches above the ground.
 
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
+
+## Folders: a file explorer, and signing in (2026-12-03)
+
+The owner: shared folders need a proper interface, a file explorer, there
+when signed in. Asked before it was made, and decided by the owner:
+signing in gives the page a key for the store only (a pull request in
+vibedit), and the links a person keeps are kept on the store **where the
+server can read them** (chosen over a passphrase, a QR pairing of devices,
+or this browser only), so that signing in anywhere has everything.
+
+- **Folders** (the bar's Shared button, renamed; `src/share/explorer.js`,
+  replacing the Shared dialog): a file explorer in a large window. Left:
+  the account (Sign in, who, the space used, Sign out), Home, My folders
+  (owner links), Shared with me, a field for a link. Middle: back, forward,
+  up, the path, a filter; the buttons for here and for what is chosen; the
+  list (name, version, changed; at Home access and where kept); the bin
+  shown or not. Right: what is chosen, with its versions, its links (made
+  with a note, taken off after a second click) and where it is kept. Double
+  click and Enter open, Backspace goes up, F2 renames (in the row), Delete
+  puts into the bin, a right click gives the same buttons as a menu. Forms
+  in place for New folder, Save project here, New top folder. Opening a file
+  over a project that has something in it asks a second click. Several
+  links to one folder are one place, with the link that does most; Forget
+  forgets them all. Everything still goes through the commands.
+- **Signing in** (`src/share/page.js`): Sign in opens
+  vibedit.app/CoreCAD/folders?signin=<state>; after the person's click
+  there, vibedit sends a token for the store only (aud `corecad-store`, 30
+  days) to `signed-in.html`, which keeps it only when the state is the one
+  this browser made, and the tab hears of it (a storage event). Signed in,
+  the page reads the person's places from the store, gives it the ones of
+  this browser it lacks, and keeps new ones there as they come.
+- **The store** 0.2.0 (`bridge/store.js`): `places`, `places-add`,
+  `places-remove` for a signed-in person; a top folder deleted for good
+  takes its places along. The relay's host (vibedit, pull request #4):
+  `POST /CoreCAD/signin`, the sign-in question on the folders page, and
+  `tokens.verify` refusing a token with an `aud`, so the CoreCAD key reaches
+  nothing else of the account. **Not live until that is merged and
+  deployed**: until then Sign in gets no answer back, and top folders are
+  made with tickets by an agent.
+- **Commands**: `list_shared` without a link lists the places and who is
+  signed in; `add_shared_folder` without `in` makes a top folder for the
+  person signed in. No new commands; signing in is the person's alone.
+- Tests: `bridge/test/store.test.js` (22: places kept, brought up to date,
+  forgotten, theirs alone, refused unsigned, taken along with a deleted top
+  folder). `tools/e2e_share.py`: Folders by hand (a folder by the keys, the
+  project saved there by the form, imported, a view link with a note, F2,
+  Delete, the bin, the menu of a right click, Restore, a double click, a
+  file opened over a project asking twice, a page opened with a link), and
+  signed in (`signed-in.html` refusing a state it did not make, places kept
+  for the person and readable in the store, a top folder without a ticket,
+  the same places in a browser that had none, a top folder made in Folders,
+  signed out). vibedit: `test/corecad-store.test.js` (the key works on the
+  store, not on `/api/me` nor for another sign-in).
+
+Not verified: the sign-in through the real vibedit.app (it waits for the
+deploy); a window that went through the Google sign-in closing by itself.
+The key and the links sit in this page's storage, where the page's other
+scripts (its CDNs, the page counter) could read them, as the links in this
+browser could before.
 
 ## The agent first (2026-12-03)
 

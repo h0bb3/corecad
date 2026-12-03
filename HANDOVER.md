@@ -51,6 +51,12 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   together, a ball joint, cams, a button that springs back, an animation
   through a joint's range, joints in the headset.
 
+- **Folders, signing in** (2026-12-03, STATUS.md "Folders: a file
+  explorer, and signing in"): done and tested here. Waits for vibedit pull
+  request #4 (the key for the store only, the person's places) to be merged
+  and deployed; then try Sign in on the public page, and run
+  `tools/e2e_share.py`. The links a signed-in person keeps are readable by
+  the store, by the owner's choice.
 - **Shared folders** (2026-11-28, STATUS.md "Shared folders and linked
   imports"): live since 2026-11-29 (the store, `/CoreCAD/folders` and relay
   0.3.0 at vibedit.app; `SHARE_LIVE = true` in `src/app.js`). Not checked: a

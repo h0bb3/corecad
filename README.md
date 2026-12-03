@@ -105,6 +105,20 @@ and its own place.
   keeps what they share. The others become its tools: hidden, listed under
   it, and still there to move or edit, with the result following.
 
+## Folders: keep and share projects
+
+**Folders** in the bar is a file explorer for projects kept online, at
+vibedit.app, sealed in your browser before they are sent. **Sign in** there
+to make top folders and to have your folders on every device you sign in
+on; open a link someone gave you without signing in. Folders hold projects
+with every version kept; **Save project here**, **Open**, **Import** (a
+linked import: the parts of another project, kept as its file has them),
+links to give (look only, can change, owner) and to take off, renaming and
+a bin. Double-click or Enter opens, Backspace goes up, F2 renames, Delete
+puts into the bin, a right click shows what can be done. The links you keep
+while signed in are kept on vibedit.app, where that server can read them;
+see [bridge/README.md](bridge/README.md), "The store".
+
 ## Colours, and printing several parts
 
 - **Colour** gives the selected part a colour, or the faces you clicked a

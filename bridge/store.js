@@ -17,6 +17,10 @@
 //   - A top folder is made only with a ticket, which a signed-in person of the host gets (the host
 //     says who is signed in: `identify`). Everything under it counts for that person, up to a
 //     quota. Inside, everything goes by link.
+//   - A signed-in person's places: the links they keep, so that every browser they sign in from
+//     has their folders. These the store CAN read (the owner chose that over a passphrase, for
+//     signing in anywhere and having everything there): whoever holds the store's files can open
+//     what those links open. Links nobody put in a keyring stay as above, out of its reach.
 //
 // This file has no server of its own. A host gives it:
 //   handle(req, res, op)   an HTTP request for {base}/store/<op> (req.body: parsed JSON, or absent)
@@ -27,13 +31,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const MB = 1024 * 1024;
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const SEALED_RE = /^[A-Za-z0-9_-]{24,}$/;
 const OWNER_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const RANK = { view: 0, edit: 1, owner: 2 };
+const ADDRESS_RE = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}(\/[A-Za-z0-9_-]{22})?$/;
 /** What a folder or a file counts for, besides the bytes of its versions. */
 const NODE_BYTES = 4096;
 
@@ -70,6 +75,7 @@ function createStore(options = {}) {
     maxChildren: 2000,
     maxDepth: 32,
     maxTickets: 5,
+    maxPlaces: 1000,
     ticketMs: 10 * 60_000,
     binMs: 30 * 86_400_000,
     sweepMs: 6 * 3_600_000,
@@ -77,7 +83,7 @@ function createStore(options = {}) {
     ...options,
   };
   if (!opt.dir) throw Error('The store needs a directory.');
-  const dirs = { nodes: path.join(opt.dir, 'nodes'), blobs: path.join(opt.dir, 'blobs'), owners: path.join(opt.dir, 'owners') };
+  const dirs = { nodes: path.join(opt.dir, 'nodes'), blobs: path.join(opt.dir, 'blobs'), owners: path.join(opt.dir, 'owners'), places: path.join(opt.dir, 'places') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
 
   /** ticket -> { owner, until } */
@@ -112,6 +118,25 @@ function createStore(options = {}) {
     }
   }
   const keepAccount = (owner, a) => writeAtomic(ownerFile(owner), JSON.stringify(a));
+  const placesFile = (owner) => path.join(dirs.places, owner + '.json');
+  function placesOf(owner) {
+    try {
+      return JSON.parse(fs.readFileSync(placesFile(owner), 'utf8'));
+    } catch (e) {
+      if (e.code === 'ENOENT') return [];
+      throw e;
+    }
+  }
+  const keepPlaces = (owner, list) => writeAtomic(placesFile(owner), JSON.stringify(list));
+  /** A place as a page sends it: the link, and what the page last read of it (its name, kind and access). */
+  function placeEntry(x) {
+    if (!x || typeof x !== 'object' || !ADDRESS_RE.test(x.address ?? '')) refuse(400, 'A place is { address, name, kind, access }, its address a link as CoreCAD writes it.');
+    if (!['folder', 'file'].includes(x.kind)) refuse(400, '"kind" is "folder" or "file".');
+    if (!(x.access in RANK)) refuse(400, '"access" is "view", "edit" or "owner".');
+    const name = String(x.name ?? '');
+    if (name.length > 200) refuse(400, 'A name has 200 characters at most.');
+    return { address: x.address, name, kind: x.kind, access: x.access };
+  }
   const ownerOf = (n) => (n.parent === null ? n.owner : load(n.root)?.owner);
   function room(owner, bytes, nodes = 0) {
     const a = account(owner);
@@ -244,7 +269,40 @@ function createStore(options = {}) {
       const owner = signedIn(req),
         r = load(b.id);
       if (!r || r.parent !== null || r.owner !== owner) refuse(404, 'You have no top folder with that id.');
+      const kept = placesOf(owner),
+        left = kept.filter((x) => !x.address.startsWith(r.id + '.'));
+      if (left.length !== kept.length) keepPlaces(owner, left);
       return { deleted: purge(r) };
+    },
+    /** The signed-in person's places (the links they keep), and how much they use. */
+    places(b, req) {
+      const owner = signedIn(req);
+      return { places: placesOf(owner), ...usage(owner) };
+    },
+    /** Places added to the signed-in person's, or brought up to date (by address). */
+    'places-add'(b, req) {
+      const owner = signedIn(req);
+      if (!Array.isArray(b.places) || !b.places.length || b.places.length > 100) refuse(400, 'Give "places": 1 to 100 of { address, name, kind, access }.');
+      const add = b.places.map(placeEntry),
+        list = placesOf(owner),
+        now = time();
+      for (const x of add) {
+        const i = list.findIndex((y) => y.address === x.address);
+        if (i >= 0) list[i] = { ...list[i], ...x };
+        else list.push({ ...x, added: now });
+      }
+      if (list.length > opt.maxPlaces) refuse(507, `A person keeps ${opt.maxPlaces} places at most: forget some first.`);
+      keepPlaces(owner, list);
+      return { places: list };
+    },
+    /** A place forgotten: the link still opens what it opens, wherever else it is kept. */
+    'places-remove'(b, req) {
+      const owner = signedIn(req),
+        list = placesOf(owner),
+        left = list.filter((x) => x.address !== b.address);
+      if (left.length === list.length) refuse(404, 'There is no such place among yours.');
+      keepPlaces(owner, left);
+      return { places: left };
     },
     root(b) {
       const t = typeof b.ticket === 'string' ? tickets.get(b.ticket) : null;

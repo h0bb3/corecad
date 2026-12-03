@@ -44,10 +44,10 @@ export function createShareClient({ base, fetch: send = (...a) => globalThis.fet
     }
     return json;
   }
-  async function post(op, body) {
+  async function post(op, body, headers = {}) {
     let r;
     try {
-      r = await send(`${root}/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      r = await send(`${root}/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
     } catch {
       throw Error(`The store at ${root} cannot be reached.`);
     }
@@ -167,6 +167,28 @@ export function createShareClient({ base, fetch: send = (...a) => globalThis.fet
     base: root,
     parse: parseAddress,
     look,
+    /** What the store says of itself: { store, version, quota, maxFile, folders }. */
+    async info() {
+      let r;
+      try {
+        r = await send(root, { method: 'GET' });
+      } catch {
+        throw Error(`The store at ${root} cannot be reached.`);
+      }
+      return answer(r);
+    },
+    /** What a signed-in person does, with the token vibedit.app gave this page (it reaches the store and nothing
+     *  else of the account): their top folders and space, tickets, and their places, the links they keep. */
+    account(token) {
+      const call = (op, body = {}) => post(op, body, { Authorization: `Bearer ${token}` });
+      return {
+        mine: () => call('mine'),
+        ticket: () => call('ticket'),
+        places: () => call('places'),
+        addPlaces: (places) => call('places-add', { places }),
+        removePlace: (address) => call('places-remove', { address }),
+      };
+    },
     /** A top folder, with the ticket a signed-in person got at vibedit.app/CoreCAD/folders. Gives its owner link. */
     async addRoot(ticket, name) {
       const id = newId(),

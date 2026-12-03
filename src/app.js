@@ -65,7 +65,8 @@ import { MARGIN } from './drawing/layout.js';
 import { clickables, thingAt } from './drawing/pick.js';
 import { sheetToSVG } from './drawing/svg.js';
 import { sheetToPDF } from './drawing/pdf.js';
-import { createSharePage, createShareDialog } from './share/page.js';
+import { createSharePage } from './share/page.js';
+import { createExplorer } from './share/explorer.js';
 import { importOf, copyBeside } from './doc/library.js';
 import { driveJoint, clampValue, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followersOf } from './doc/joints.js';
 import { moveJoint, closeLoops, pinGap, pinHolds, loopsThrough, loopOf } from './doc/loops.js';
@@ -1976,7 +1977,7 @@ function showModal(title, body, buttons, handler, wide = false) {
     'modal-root'
   ).innerHTML = `<div class="modal-backdrop"><section role="dialog" aria-modal="true" aria-label="${esc(
     title
-  )}" class="modal ${wide ? 'wide' : ''}">${head(
+  )}" class="modal ${wide === true ? 'wide' : wide || ''}">${head(
     title
   )}<div class="panel-body">${body}</div><div class="panel-actions">${buttons}</div></section></div>`;
   setTimeout(() => {
@@ -4995,9 +4996,17 @@ if (!new URLSearchParams(location.search).has('test')) {
 }
 // Inspection and coordinate helpers for browser automation, and the commands. The modelling
 // tests in tools/e2e.py edit with actual pointer/key events; tools/e2e_api.py uses the commands.
-// The Shared dialog, and a link to a shared folder or file that the page was opened with (#shared=...).
+// Folders (the explorer of shared folders and files), and a link to a shared folder or file that the
+// page was opened with (#shared=...).
 const shareDialog = share
-  ? createShareDialog(share, { showModal, closeModal, toast, run: api.run, setKind: (k) => modal && (modal.kind = k) })
+  ? createExplorer(share, {
+      showModal,
+      closeModal,
+      toast,
+      run: api.run,
+      setKind: (k) => modal && (modal.kind = k),
+      projectEmpty: () => !store.state.doc.parts.length && !store.state.doc.features.length,
+    })
   : null;
 if (share) {
   id('shared-button').hidden = false;

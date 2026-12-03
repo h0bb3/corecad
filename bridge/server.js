@@ -11,7 +11,8 @@
 // ORIGINS: comma-separated pages that may connect as a tab (default: the public CoreCAD).
 // ALLOW_LOCAL=1: also pages on localhost (development).
 // STORE_DIR: where the store keeps its files; without it there is no store.
-// STORE_DEV=1: "Authorization: Bearer dev" is a signed-in person (development, tests).
+// STORE_DEV=1: "Authorization: Bearer dev" (or "Bearer dev.<anything>", a sign-in as the page keeps one) is a
+// signed-in person (development, tests).
 // Put it behind TLS (a reverse proxy): the code in the address is the key.
 'use strict';
 
@@ -111,7 +112,7 @@ if (require.main === module) {
           dir: process.env.STORE_DIR,
           ...(origins.length ? { origins } : {}),
           allowLocalOrigins: process.env.ALLOW_LOCAL === '1',
-          identify: (req) => (process.env.STORE_DEV === '1' && req.headers.authorization === 'Bearer dev' ? 'dev' : null),
+          identify: (req) => (process.env.STORE_DEV === '1' && /^Bearer dev(\.[A-Za-z0-9_.-]+)?$/.test(req.headers.authorization ?? '') ? 'dev' : null),
         }
       : null,
   }).then((s) => console.log(`CoreCAD bridge listening on :${s.port}${process.env.BASE || '/CoreCAD'}${s.store ? ' (with a store)' : ''}`));

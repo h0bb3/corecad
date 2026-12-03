@@ -20,15 +20,15 @@ const LINK = str('A link to a shared folder or file: an address that ends in #sh
 export const SHARE_TOOLS = [
   tool(
     'add_shared_folder',
-    'Makes a shared folder. In a folder: "in" is the folder\'s link, and it needs an edit or owner link. A top folder: "in" is a ticket that a person who is signed in at vibedit gets at https://vibedit.app/CoreCAD/folders (an agent cannot sign in: ask the person for one), and the answer is the folder\'s owner link, which can do everything; the page keeps it, and it is the one link not to give out (share_link makes links to give out). Everything in the store is sealed in the browser: the store cannot read names or models.',
-    { in: str('The link of the folder it goes in, or a ticket for a top folder.'), name: str('Its name.') },
-    ['in', 'name']
+    'Makes a shared folder. In a folder: "in" is the folder\'s link, and it needs an edit or owner link. A top folder: leave "in" out when the person is signed in on this page (list_shared without a link says so); else "in" is a ticket that a person signed in at vibedit gets at https://vibedit.app/CoreCAD/folders (an agent cannot sign in: ask the person to sign in under Folders, or for a ticket). The answer for a top folder is its owner link, which can do everything; the page keeps it (for the person, when signed in), and it is the one link not to give out (share_link makes links to give out). Everything in the store is sealed in the browser: the store cannot read names or models.',
+    { in: str('The link of the folder it goes in, or a ticket for a top folder; left out: a top folder of the person signed in.'), name: str('Its name.') },
+    ['name']
   ),
   tool(
     'list_shared',
-    'What a link opens: a folder with what is in it (each with its own link), or a file with its versions; its name, the folders above it up to the link\'s own, what the link may do ("view", "edit", "owner"), whether it is in the bin; and the links on it that this link may see (an owner link sees all, with their ids for remove_link). A link never reaches above the folder or file it was made for.',
+    'What a link opens: a folder with what is in it (each with its own link), or a file with its versions; its name, the folders above it up to the link\'s own, what the link may do ("view", "edit", "owner"), whether it is in the bin; and the links on it that this link may see (an owner link sees all, with their ids for remove_link). A link never reaches above the folder or file it was made for. Without a link: the places this page knows (the person\'s own folders and what was shared with them, kept for them when they are signed in, else in this browser), and whether they are signed in.',
     { link: LINK },
-    ['link']
+    []
   ),
   tool(
     'open_shared',
@@ -115,6 +115,18 @@ export function createSharedCommands(c) {
 
   const impl = {
     async add_shared_folder(a) {
+      if (a.in === undefined) {
+        const acc = share.account?.();
+        if (!acc) throw Error('Nobody is signed in on this page: a top folder needs the person to sign in (Folders, Sign in), or a ticket from https://vibedit.app/CoreCAD/folders as "in".');
+        let t;
+        try {
+          t = await acc.ticket();
+        } catch (e) {
+          share.lost?.(e);
+          throw e;
+        }
+        return impl.add_shared_folder({ ...a, in: t.ticket });
+      }
       if (ticketOrLink(a.in) === 'ticket') {
         const owner = await share.client.addRoot(a.in, a.name);
         await look(owner);
@@ -129,6 +141,16 @@ export function createSharedCommands(c) {
       return row(await look(made));
     },
     async list_shared(a) {
+      if (a.link === undefined) {
+        if (share.account?.() && !share.synced?.()) await share.sync().catch(() => {});
+        const who = share.signedIn?.() ?? null;
+        return {
+          signed_in: who
+            ? { name: who.name, ...(who.quota ? { used_mb: +(who.used / 1048576).toFixed(1), quota_mb: Math.round(who.quota / 1048576), top_folders: who.topFolders, max_top_folders: who.maxTopFolders } : {}) }
+            : null,
+          places: share.places().map((p) => ({ name: p.name, kind: p.kind, access: p.access, link: url(p.address), kept: p.kept === 'browser' ? 'in this browser' : 'for the person' })),
+        };
+      }
       const at = await look(a.link),
         out = row(at),
         o = share.opened();

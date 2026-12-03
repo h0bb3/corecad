@@ -227,3 +227,27 @@ test('only CoreCAD pages call it from a browser', async () => {
   assert.equal(info.store, 'corecad');
   assert.equal((await post('nothing', {})).status, 404);
 });
+
+test('a signed-in person keeps places: theirs alone, brought up to date by address', async () => {
+  const me = share.account('dev');
+  await rejects(share.account('nobody').places(), 401);
+  const owner = await share.addRoot(await ticket(), 'Kept');
+  const at = await share.look(owner);
+  let r = await me.addPlaces([{ address: owner, name: at.name, kind: 'folder', access: 'owner' }]);
+  assert.ok(r.places.some((x) => x.address === owner && x.name === 'Kept' && x.added));
+  r = await me.addPlaces([{ address: owner, name: 'Renamed', kind: 'folder', access: 'owner' }]);
+  assert.equal(r.places.filter((x) => x.address === owner).length, 1);
+  assert.equal(r.places.find((x) => x.address === owner).name, 'Renamed');
+  const got = await me.places();
+  assert.ok(got.places.some((x) => x.address === owner) && got.quota > 0 && got.topFolders >= 1);
+  await rejects(me.addPlaces([{ address: 'nope', kind: 'folder', access: 'owner' }]), 400);
+  await rejects(me.addPlaces([{ address: owner, kind: 'folder', access: 'boss' }]), 400);
+  await rejects(me.addPlaces([]), 400);
+  r = await me.removePlace(owner);
+  assert.ok(!r.places.some((x) => x.address === owner));
+  await rejects(me.removePlace(owner), 404);
+  // a top folder deleted for good takes its places along
+  await me.addPlaces([{ address: owner, name: 'Kept', kind: 'folder', access: 'owner' }]);
+  assert.equal((await post('mine-delete', { id: at.id }, { Authorization: 'Bearer dev' })).status, 200);
+  assert.ok(!(await me.places()).places.some((x) => x.address === owner));
+});

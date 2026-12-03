@@ -139,6 +139,13 @@ decides is who may do what:
   (`identify(req)`); what is under it counts for that person (by default
   200 MB, 5000 folders and files, 20 top folders), who can also delete a top
   folder of theirs for good (`mine`, `mine-delete`).
+- Since 0.2.0 a signed-in person keeps **places**: the links they hold, so
+  that every browser they sign in from has their folders (`places`,
+  `places-add`, `places-remove`; 1000 at most). **The store can read these
+  links**, and so open what they open: the owner chose that over a
+  passphrase. Links nobody keeps there stay out of its reach. The page signs
+  in through the host (at vibedit.app: `/CoreCAD/folders?signin=<state>`,
+  a key for the store only, sent to `signed-in.html`).
 
 | `POST {BASE}/store/…` | Body | Answer |
 |---|---|---|
@@ -151,6 +158,8 @@ decides is who may do what:
 | `rename`, `delete` | `{ link, token, node, name }`, `{ …, deleted }` | |
 | `link-add`, `link-remove` | `{ link, token, node, add: { h, kind, wrap, note? } }`, `{ …, id }` | |
 | `mine`, `mine-delete` | (signed in), `{ id }` | the person's top folders and space |
+| `places` | (signed in) | `{ places: [{ address, name, kind, access, added }], used, quota, … }` |
+| `places-add`, `places-remove` | (signed in) `{ places: [{ address, name, kind, access }] }`, `{ address }` | `{ places }` |
 
 ## The messages between tab and relay
 
