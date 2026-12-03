@@ -50,7 +50,7 @@ What it does:
   kept, a save over a newer one refused; the bin; linked imports from a
   library that stay as their file has them until updated. **Folders**, a
   file explorer for them, with signing in so that a person's folders are
-  on every device (2026-12-03; the sign-in waits for vibedit pull request #4).
+  on every device (2026-12-03).
 - **Colours** for parts and for single faces. **Export** as 3MF (an object
   for each part), STL and STEP, of everything or of one part. Project files,
   and an autosave in the browser.
@@ -1615,9 +1615,9 @@ or this browser only), so that signing in anywhere has everything.
   takes its places along. The relay's host (vibedit, pull request #4):
   `POST /CoreCAD/signin`, the sign-in question on the folders page, and
   `tokens.verify` refusing a token with an `aud`, so the CoreCAD key reaches
-  nothing else of the account. **Not live until that is merged and
-  deployed**: until then Sign in gets no answer back, and top folders are
-  made with tickets by an agent.
+  nothing else of the account. Merged and deployed the same day (store
+  0.2.0 live, its tests 84 of 84 on the server); Folders offers Sign in only
+  when the store says 0.2.0 or later.
 - **Commands**: `list_shared` without a link lists the places and who is
   signed in; `add_shared_folder` without `in` makes a top folder for the
   person signed in. No new commands; signing in is the person's alone.
@@ -1633,8 +1633,9 @@ or this browser only), so that signing in anywhere has everything.
   signed out). vibedit: `test/corecad-store.test.js` (the key works on the
   store, not on `/api/me` nor for another sign-in).
 
-Not verified: the sign-in through the real vibedit.app (it waits for the
-deploy); a window that went through the Google sign-in closing by itself.
+Not verified: a whole sign-in through the real vibedit.app and Google (it
+needs a person's account); a window that went through the Google sign-in
+closing by itself.
 The key and the links sit in this page's storage, where the page's other
 scripts (its CDNs, the page counter) could read them, as the links in this
 browser could before.
