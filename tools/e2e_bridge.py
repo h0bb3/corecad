@@ -104,20 +104,17 @@ def run(p, relay_port=None):
     assert p.js('!document.getElementById("welcome").hidden && !document.getElementById("welcome").classList.contains("no-agent")')
     assert 'works best with an AI agent' in p.js('document.getElementById("welcome").textContent')
     assert p.js('document.getElementById("start-address").value') == p.js('corecad.bridge.address'), 'the address of this tab is shown'
-    # the agents: each says how it is given the address; a command or a setting holds it
-    for agent, piece in [('codex', 'codex mcp add corecad --url '), ('claude-code', 'claude mcp add --transport http corecad '), ('cursor', '"mcpServers"'), ('gemini', 'gemini mcp add')]:
-        p.click(f'[data-agent="{agent}"]')
-        p.wait(f'document.querySelector("#agent-start .agent-pick .on")?.dataset.agent === {json.dumps(agent)}')
-        code = p.js('document.querySelector("#agent-start .agent-code code")?.textContent')
-        assert piece in code and p.js('corecad.bridge.address') in code, (agent, code)
-    for agent, words in [('chatgpt', 'Developer mode'), ('vscode', 'MCP: Add Server'), ('claude', 'Add custom connector')]:
-        p.click(f'[data-agent="{agent}"]')
-        p.wait(f'document.querySelector("#agent-start .agent-how")?.textContent.includes({json.dumps(words)})')
-        assert not p.js('document.querySelector("#agent-start .agent-code")'), agent
-    # Copy address connects the tab as well
+    # Copy for your agent: the address with a note that says what it is; and it connects the tab
+    p.js('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__copied = t; } } })')
     p.click('[data-action="start-copy"]')
     p.wait('corecad.bridge.status === "on" && !document.querySelector("[data-action=start-connect]")', timeout=20)
-    assert p.js('document.getElementById("start-address").value') == p.js('corecad.bridge.address')
+    address = p.js('corecad.bridge.address')
+    assert p.js('document.getElementById("start-address").value') == address
+    p.wait('!!window.__copied')
+    copied = p.js('window.__copied')
+    assert address in copied and 'MCP server' in copied and 'corecad' in copied, copied
+    p.click('[data-action="start-copy-address"]')
+    p.wait(f'window.__copied === {json.dumps(address)}')
     assert 'Connected' in p.js('document.querySelector("#agent-start .bridge-status").textContent')
     assert all(p.js('[...document.querySelectorAll("#agent-start button, #agent-start input")].map(e => !!e.title)')), 'every control explains itself'
     p.click('#connect-button')
@@ -125,7 +122,7 @@ def run(p, relay_port=None):
     p.click('[data-modal="toggle"]')
     p.wait('corecad.bridge.status === "off" && !!document.querySelector("[data-action=start-connect]")')
     p.click('[data-modal="close"]')
-    step('start screen: an empty project offers the connection first, with the address of the tab and Copy (which connects), and how each agent takes it')
+    step('start screen: an empty project offers the connection first, with the address of the tab; Copy for your agent gives the address with a note that says what it is, and connects')
 
     # ---- the person connects through the dialog
     p.click('#connect-button')

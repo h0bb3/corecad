@@ -19,23 +19,15 @@ CoreCAD is made to be driven by an AI agent (Claude, ChatGPT, Cursor,
 VS Code, Codex, Gemini CLI or any other that speaks MCP), with you watching
 and directing. An empty project opens on the connection:
 
-1. **Copy address**: the address of this tab, shown there. Copying it
-   connects the tab too (**Connect only** connects without copying, for an
-   agent that has it already). Keep the tab open.
-2. Give it to your agent. The start screen shows how for the agent you
-   choose, with the command or setting to copy:
-
-   | Agent | How |
-   |---|---|
-   | Claude (web, desktop) | Settings, Connectors, **Add custom connector**; paste the address; no sign-in |
-   | Claude Code | `claude mcp add --transport http corecad <address>` |
-   | ChatGPT | Settings, Apps (or Connectors), Advanced settings: **Developer mode**; then Create, with the address and no authentication, and turn it on in a chat. On some plans such an app may only read |
-   | Cursor | `~/.cursor/mcp.json`: `{"mcpServers":{"corecad":{"url":"<address>"}}}` |
-   | VS Code (Copilot, agent mode) | Command Palette, **MCP: Add Server…**, HTTP; paste the address |
-   | Codex | `codex mcp add corecad --url <address>` |
-   | Gemini CLI | `gemini mcp add --transport http corecad <address>` |
-   | Any other | a remote MCP server over HTTP (Streamable HTTP), no sign-in: the address |
-
+1. **Copy for your agent**: the address of this tab, shown there, with a
+   note that says what it is (a remote MCP server, no sign-in) and asks the
+   agent to add it. Copying connects the tab too (**Connect only** connects
+   without copying, for an agent that has the address already). Keep the
+   tab open.
+2. Paste it into your agent's chat. An agent that can add an MCP server
+   itself (Claude Code, Codex, Cursor and the like) does; in a chat app
+   (Claude, ChatGPT) it tells you where the address goes (**copy the
+   address only**, for a connector's address field).
 3. Ask for a part. Every step appears in the tab, where you check it, click
    a face and say "this", and undo what you do not want.
 

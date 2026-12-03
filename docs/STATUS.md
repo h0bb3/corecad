@@ -1558,18 +1558,27 @@ sketch on a face.
 ## Any agent, and the address with Copy (2026-12-03)
 
 The owner: the start screen should take in other agents, and it was not
-clear what the address of the tab is: a Copy button. So the start screen
-now shows the address from the first moment (it is made in the browser
-before any connection), with **Copy address**, which also connects the tab
-(**Connect only** for an agent that has the address already). Step 2 is a
-row of agents (Claude, Claude Code, ChatGPT, Cursor, VS Code, Codex, Gemini
-CLI, Other), remembered in this browser (`corecad.agent`), each saying how
-it takes the address and, where there is one, the command or setting with
-its own Copy. The Connect dialog shows the same row. The wording says "the
-agent" where it said Claude. The ways for ChatGPT, Cursor, VS Code, Codex
-and Gemini CLI are as their documentation gave them on this day; not tried
-here (`tools/e2e_bridge.py` checks what each shows, and that Copy address
-connects).
+clear what the address of the tab is: a Copy button. A first try listed the
+agents with each one's menus and commands; the owner: those go out of date
+at once, let the agent work it out. So:
+
+- The start screen shows the address from the first moment (it is made in
+  the browser before any connection). **Copy for your agent** copies it
+  with a note: a CoreCAD tab, a remote MCP server (Streamable HTTP, no
+  sign-in) at the address; add it as "corecad" if you can, else say where
+  it goes in the app you run in; it works while the tab is connected.
+  Copying connects the tab (**Connect only** for an agent that has the
+  address already); **copy the address only** for a connector's field.
+- The Connect dialog has the same Copy for your agent; the wording says "the
+  agent" where it said Claude. No agent's menus or commands are named on the
+  page.
+- `tools/e2e_bridge.py`: the address before connecting; what is copied (the
+  address, and that it is an MCP server); copying connects; the address only.
+
+A GET of the address still answers 405 (`relay.js`, as the MCP
+specification has it), so an agent given the bare address and nothing else
+learns nothing from opening it. Not changed: the note copied with it says
+what it is.
 
 ## Folders: a file explorer, and signing in (2026-12-03)
 

@@ -631,8 +631,10 @@ main {
   margin: 0;
   padding: 5px 14px;
 }
-.start-link {
+.bridge-status .start-link {
   margin-left: 4px;
+}
+.start-link {
   padding: 0;
   border: 0;
   background: none;
@@ -640,55 +642,6 @@ main {
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
-}
-/* the agents, and how each is given the address (the start screen and the Connect dialog) */
-.agent-pick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 9px 0 6px;
-}
-.agent-pick button {
-  padding: 3px 9px;
-  font-size: 11.5px;
-  border: 1px solid #d6e2de;
-  border-radius: 12px;
-  background: white;
-  color: #4d6662;
-}
-.agent-pick button.on {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: white;
-}
-.agent-how {
-  display: block;
-  font-size: 12px;
-  line-height: 1.5;
-  color: #5d7672;
-}
-.agent-code {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 5px;
-}
-.agent-code code {
-  flex: 1;
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid #d6e2de;
-  border-radius: 5px;
-  background: #f4f8f7;
-  font: 11px ui-monospace, Consolas, monospace;
-  overflow-x: auto;
-  white-space: nowrap;
-}
-.agent-code button {
-  padding: 5px 10px;
-  border-color: #cfdeda;
-  background: white;
-  font-size: 12px;
 }
 .eyebrow {
   font-size: 9px;

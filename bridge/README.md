@@ -24,24 +24,13 @@ hands them on, plus one of its own, `corecad_status`.
 ## For a person
 
 1. Open CoreCAD. An empty project opens on the connection, with the
-   address of the tab: **Copy address** copies it and connects the tab
-   (**Connect only** connects without copying; or **Connect** in the bar
-   above, then **Connect** in the dialog). Keep the tab open.
-2. Give the address to your agent; the start screen and the Connect dialog
-   say how for each (the relay speaks MCP over HTTP, Streamable HTTP, and
-   asks for no sign-in):
-
-   | Agent | How |
-   |---|---|
-   | Claude (web, desktop) | Settings, Connectors, **Add custom connector**; paste the address; no sign-in |
-   | Claude Code | `claude mcp add --transport http corecad <address>` |
-   | ChatGPT | Settings, Apps (or Connectors), Advanced settings: **Developer mode**; then Create, with the address and no authentication, and turn it on in a chat. On some plans such an app may only read |
-   | Cursor | `~/.cursor/mcp.json`: `{"mcpServers":{"corecad":{"url":"<address>"}}}` |
-   | VS Code (Copilot, agent mode) | Command Palette, **MCP: Add Server…**, HTTP; paste the address |
-   | Codex | `codex mcp add corecad --url <address>` |
-   | Gemini CLI | `gemini mcp add --transport http corecad <address>` |
-   | Any other | a remote MCP server over HTTP (Streamable HTTP), no sign-in: the address |
-
+   address of the tab: **Copy for your agent** copies it with a note that
+   says what it is and connects the tab (**Connect only** connects without
+   copying; or **Connect** in the bar above, then **Connect** in the
+   dialog). Keep the tab open.
+2. Paste it into your agent's chat. The relay is a remote MCP server over
+   HTTP (Streamable HTTP) and asks for no sign-in, so an agent that can add
+   one itself does; in a chat app the agent says where the address goes.
 3. Ask the agent to build something. Every change appears in the tab and is
    an undo step there.
 

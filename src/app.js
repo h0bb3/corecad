@@ -3075,11 +3075,15 @@ const actions = {
   connect: openConnect,
   // the start screen of an empty project offers the connection first (renderStart)
   'start-connect': () => bridge.connect(),
+  // copying connects the tab too: the address works while it is connected
   'start-copy': () => {
-    if (bridge.state.status === 'off') bridge.connect(); // the address works once the tab is connected
+    if (bridge.state.status === 'off') bridge.connect();
+    copyAddress(true);
+  },
+  'start-copy-address': () => {
+    if (bridge.state.status === 'off') bridge.connect();
     copyAddress();
   },
-  'agent-copy': () => copyAddress(true),
   colour: () => {
     colouring = true;
     renderColourPanel();
@@ -3476,7 +3480,7 @@ const actions = {
 let showPlanes = true;
 document.addEventListener('click', (e) => {
   const target = e.target.closest(
-    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-turn],[data-part],[data-drawing],[data-number],[data-agent]'
+    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-turn],[data-part],[data-drawing],[data-number]'
   );
   if (!target || target.disabled) return;
   const d = target.dataset;
@@ -3485,10 +3489,6 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (modal) return;
-  if (d.agent) {
-    pickAgent(d.agent);
-    return;
-  }
   if (d.turn !== undefined) {
     if (mover) {
       const angle = parseNumber(id('move-angle').value);
@@ -4845,7 +4845,7 @@ function connectBody(b) {
       <input id="bridge-address" readonly value="${esc(b.address)}" title="The address of this tab for an agent. Treat it like a password." /></label>
     <ol>
       <li>Choose <b>${b.status === 'off' ? 'Connect' : 'Copy address'}</b> below and keep this tab open.</li>
-      <li>Give the address to your agent. ${agentHelp(b, true)}</li>
+      <li>Give the address to your agent: <button class="start-link" data-modal="agent-copy" title="Copies the address with a note that says what it is: an agent that can add an MCP server adds it, one that cannot says where it goes">Copy for your agent</button> and paste it into its chat. An agent that can add an MCP server itself does; in a chat app it says where to put the address.</li>
       <li>Ask the agent to build or change something in CoreCAD. You see every change here, and Undo takes it back.</li>
       <li>Say <b>this</b> or <b>here</b>: the agent can see what you have clicked, and what your mouse last rested on (it is marked with a ring).</li>
     </ol>
@@ -4874,7 +4874,6 @@ function openConnect() {
       else if (action === 'renew') bridge.renew();
       else if (action === 'copy') copyAddress();
       else if (action === 'agent-copy') copyAddress(true);
-      else if (action.startsWith('agent:')) pickAgent(action.slice(6));
       else closeModal();
     },
     true
@@ -4905,57 +4904,17 @@ function openConnect() {
   }
 }
 const qrMade = new Map();
-/** How each agent is given this tab's address: what to do there, and what to copy for it (a command or a
- *  setting; the address itself where there is none). Any MCP client that reaches a server over HTTP
- *  (Streamable HTTP) will do: the relay asks for no sign-in. */
-const AGENTS = [
-  ['claude', 'Claude', () => ({ say: 'In Claude (on the web or the desktop app): Settings, Connectors, <b>Add custom connector</b>; paste the address. No sign-in.' })],
-  ['claude-code', 'Claude Code', (a) => ({ say: 'Run this in a terminal:', code: `claude mcp add --transport http corecad ${a}` })],
-  ['chatgpt', 'ChatGPT', () => ({ say: 'In ChatGPT: Settings, Apps (or Connectors), Advanced settings: turn on <b>Developer mode</b>. Then <b>Create</b> one with the address and no authentication, and turn it on in a chat (the + menu). On some plans such an app may only read.' })],
-  ['cursor', 'Cursor', (a) => ({ say: 'Add this server to <code>~/.cursor/mcp.json</code> (Settings, MCP, Add new server):', code: JSON.stringify({ mcpServers: { corecad: { url: a } } }) })],
-  ['vscode', 'VS Code', () => ({ say: 'For Copilot in agent mode: the Command Palette, <b>MCP: Add Server…</b>, HTTP; paste the address and name it corecad.' })],
-  ['codex', 'Codex', (a) => ({ say: 'Run this in a terminal:', code: `codex mcp add corecad --url ${a}` })],
-  ['gemini', 'Gemini CLI', (a) => ({ say: 'Run this in a terminal:', code: `gemini mcp add --transport http corecad ${a}` })],
-  ['other', 'Other', () => ({ say: 'Any agent that takes a remote MCP server over HTTP (Streamable HTTP): give it the address. It needs no sign-in.' })],
-];
-let agentChoice = (() => {
-  try {
-    return localStorage.getItem('corecad.agent') || 'claude';
-  } catch {
-    return 'claude';
-  }
-})();
-const agentOf = (key) => AGENTS.find((x) => x[0] === key) ?? AGENTS[0];
-function pickAgent(key) {
-  agentChoice = agentOf(key)[0];
-  try {
-    localStorage.setItem('corecad.agent', agentChoice);
-  } catch {
-    /* remembered for this visit */
-  }
-  renderBridge(bridge.state);
-}
-/** What the chosen agent is told, under a row of agents to choose from. In the Connect dialog its buttons speak to the dialog. */
-function agentHelp(b, inDialog) {
-  const [chosen, label, how] = agentOf(agentChoice),
-    h = how(b.address),
-    pick = (k) => (inDialog ? `data-modal="agent:${k}"` : `data-agent="${k}"`);
-  return `<span class="agent-pick" role="group" aria-label="Your agent">${AGENTS.map(
-    ([k, name]) => `<button ${pick(k)} class="${k === chosen ? 'on' : ''}" title="How to give the address to ${esc(name)}">${esc(name)}</button>`
-  ).join('')}</span><span class="agent-how">${h.say}</span>${
-    h.code
-      ? `<span class="agent-code"><code>${esc(h.code)}</code><button ${inDialog ? 'data-modal' : 'data-action'}="agent-copy" title="Copy this for ${esc(label)}">Copy</button></span>`
-      : ''
-  }`;
-}
-/** Copies this tab's address (or, with `forAgent`, what the chosen agent takes: its command or setting). */
+/** What is pasted into an agent's chat: the address and what it is, so that the agent adds it itself or, where
+ *  it cannot, says where it goes. No list of agents and their menus here, to go out of date. */
+const agentMessage = (b) =>
+  `Connect to my CoreCAD tab (a CAD program open in my browser), so that you can build and change 3D parts in it while I watch. It is a remote MCP server: Streamable HTTP, no sign-in, at\n\n${b.address}\n\nIf you can add an MCP server yourself (a command such as "mcp add", or your MCP settings), add it under the name "corecad" and use its tools. If you cannot, tell me in a few words where to add it as a custom connector in the app I am using you in. It works while that tab is open and connected.`;
+/** Copies this tab's address, or with `forAgent` the message for an agent's chat that holds it. */
 function copyAddress(forAgent = false) {
   const b = bridge.state,
-    [, label, how] = agentOf(agentChoice),
-    text = (forAgent && how(b.address).code) || b.address;
+    text = forAgent ? agentMessage(b) : b.address;
   if (!navigator.clipboard) return toast('Could not copy: select the address and copy it yourself.');
   navigator.clipboard.writeText(text).then(
-    () => toast(text === b.address ? `The address of this tab is copied: give it to ${label}.` : `Copied: ${label} then has CoreCAD among its tools.`),
+    () => toast(forAgent ? 'Copied, with a note that tells the agent what it is: paste it into its chat.' : 'The address of this tab is copied.'),
     () => toast('Could not copy: select the address and copy it yourself.')
   );
 }
@@ -4970,19 +4929,19 @@ function renderStart(b) {
   if (!box || !offered) return;
   const off = b.status === 'off',
     on = b.status === 'on',
-    said = off ? b.note || 'Not connected yet: Copy address connects it.' : bridgeStatus(b),
-    key = [b.status, b.address, said, agentChoice].join('|');
+    said = off ? b.note || 'Not connected yet: copying connects it.' : bridgeStatus(b),
+    key = [b.status, b.address, said].join('|');
   if (key === startShown) return; // drawn again only when it changes: an address being selected stays selected
   startShown = key;
   box.innerHTML = `<ol>
     <li class="${on ? 'done' : 'now'}"><b>Copy the address of this tab</b>, and keep the tab open while you work.
-      <span class="start-address"><input id="start-address" readonly value="${esc(b.address)}" title="The address of this tab for an agent. Treat it like a password: whoever has it can change the model in this tab while it is connected." /><button class="primary" data-action="start-copy" title="${
-        off ? 'Copy the address, and connect this tab so that the address works' : 'Copy the address to the clipboard'
-      }">Copy address</button></span>
+      <span class="start-address"><input id="start-address" readonly value="${esc(b.address)}" title="The address of this tab for an agent. Treat it like a password: whoever has it can change the model in this tab while it is connected." /><button class="primary" data-action="start-copy" title="Copies the address with a note that tells the agent what it is${
+        off ? ', and connects this tab so that the address works' : ''
+      }">Copy for your agent</button></span>
       <span class="bridge-status ${b.status}"><i></i>${esc(said)}${
         off ? ' <button class="start-link" data-action="start-connect" title="Your agent has this address already: connect without copying">Connect only</button>' : ''
       }</span></li>
-    <li class="${on ? 'now' : ''}"><b>Give it to your agent</b>:${agentHelp(b, false)}</li>
+    <li class="${on ? 'now' : ''}"><b>Paste it into your agent's chat</b>: Claude, ChatGPT, Cursor, Codex, or any other that speaks MCP. One that can add an MCP server itself does so; in a chat app it tells you where the address goes (<button class="start-link" data-action="start-copy-address" title="Copy only the address, for a connector's address field">copy the address only</button>).</li>
     <li><b>Ask for a part</b>: “a wall hook for a 12 mm rod, with two screw holes”. Click a face and say <b>this</b>. Undo takes back any step.</li>
   </ol>`;
 }
