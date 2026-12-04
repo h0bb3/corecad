@@ -157,6 +157,34 @@ def run(b, port):
     v.wait('corecadView.view.pickBodies[0].color && corecadView.view.pickBodies[0].color.toLowerCase() !== "#bac8ca"', timeout=10)
     step('the model changes in the tab, by an agent or by hand: the watching page follows, shape and colour')
 
+    # ---- joints: the handles the tab shows are there too, and dragging one moves the part in the tab
+    flap = call('add_part')['part']['id']
+    call('edit_part', part=flap, name='Flap')
+    s = call('add_sketch', part=flap)
+    call('add_to_sketch', sketch=s['id'], shapes=[{'type': 'rectangle', 'corner': [40, -5], 'width': 20, 'height': 10}])
+    call('extrude', sketch=s['id'], distance=3)
+    call('add_joint', part=flap, type='revolute', axis='z', min=-90, max=90)
+    p.js('document.querySelector(`[data-part="%s"]`).click()' % flap)
+    v.wait('corecadView.seen.joints.length === 1 && corecadView.seen.joints[0].shown && corecadView.jointHandles.length === 1', timeout=20)
+    assert not v.js('document.getElementById("joints").hidden'), 'Joints is offered there, as there is a joint'
+    h = v.js('corecadView.jointHandles[0]')
+    assert h['part'] == flap and h['kind'] == 'ring' and h['own'], h
+    v.move(h['x'], h['y'])
+    v.drag(h['x'], h['y'], *h['ahead'], steps=20)
+    p.wait('corecad.doc.parts.find(x => x.id === "%s").joint.value === 40' % flap, timeout=20)
+    assert call('undo')['undone'] == 'Turn Flap to 40°', 'one step in the tab'
+    v.wait('corecadView.seen.joints[0].value === 0')
+    p.js('document.querySelector(`[data-part="%s"]`).click()' % pid)
+    v.wait('corecadView.seen.joints.length === 1 && !corecadView.seen.joints[0].shown && corecadView.jointHandles.length === 0')
+    v.click('#joints')
+    assert v.js('corecadView.jointHandles.length') == 1, 'Joints there: every handle'
+    v.screenshot(ROOT / '.scratch' / 'e2e_view_joints.png')
+    v.click('#joints')
+    assert v.js('corecadView.jointHandles.length') == 0
+    call('delete_part', part=flap)
+    v.wait('corecadView.seen.joints.length === 0 && document.getElementById("joints").hidden')
+    step('joints on the watching page: the handle the tab shows, dragged there, moves the part in the tab (one undo step); Joints there shows every one')
+
     # ---- the watching page comes back after a reload; the tab going away is said, and its coming back seen
     v.goto(address.split('/', 3)[3].replace('view.html?', 'view.html?again=1&'))             # another address: the page is loaded afresh
     v.wait('window.corecadView && corecadView.on && corecadView.bodies === 1 && corecadView.view.pickBodies.length === 1', timeout=40)

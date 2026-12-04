@@ -3,7 +3,8 @@
 Run with: python tools/e2e_joints.py [address]. A cabinet whose door turns on the line of its edge,
 a button that is pressed into it, a pin that slides out of the hole it cuts (a combine that follows
 it), and what each is and why, as get_state gives it. Then the same door by hand: its slider in the
-part's actions, its ring dragged in the view, and the Describe dialog. Last, joints that move
+part's actions, its ring dragged in the view, and the Describe dialog; the frame chosen, the handles
+and sliders of the joints in it, and Joints, which shows every handle. Last, joints that move
 together: a gear, a pinion in it and a rack under it, by command and by hand. Pictures go to .scratch/.
 """
 import json
@@ -156,9 +157,9 @@ def run(p, url='index.html?test=1'):
 
     # ---- by hand: the door's slider, its ring in the view, the Describe dialog
     p.js('document.querySelector(\'[data-part="%s"]\').click()' % door)
-    p.wait('!!document.getElementById("joint-range")')
-    p.js('''(() => { const r = document.getElementById("joint-range"); r.value = 45;
-              r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true })); })()''')
+    p.wait('!!document.querySelector(`.joint-row[data-joint="%s"] .joint-range`)' % door)
+    p.js('''(() => { const r = document.querySelector(".joint-row[data-joint='%s'] .joint-range"); r.value = 45;
+              r.dispatchEvent(new Event("input", { bubbles: true })); r.dispatchEvent(new Event("change", { bubbles: true })); })()''' % door)
     p.wait('corecad.doc.parts.find(x => x.id === "%s").joint.value === 45' % door)
     undone = call('undo')
     assert undone['undone'] == 'Turn Door to 45°', undone['undone']
@@ -203,6 +204,46 @@ def run(p, url='index.html?test=1'):
     assert 'opens outwards' in p.js('document.querySelector("#browser-actions .described").textContent')
     p.screenshot(shots / 'joints_described.png')
     step(f'by hand: the slider in the actions, the ring dragged in the view (to {after}°), each one undo step; the Describe dialog')
+
+    # ---- the frame chosen: the handles of the joints in it, and their sliders in its actions
+    p.js('document.querySelector(\'[data-part="%s"]\').click()' % frame)
+    call('set_view', view='top')
+    hs = p.js('corecad.jointHandles')
+    assert sorted(h['part'] for h in hs) == sorted([door, button]) and not any(h['own'] for h in hs), hs
+    assert p.js('corecad.jointHandle') is None, 'the frame has no joint of its own'
+    rows = p.js('[...document.querySelectorAll("#browser-actions .joints-under .joint-row")].map(r => r.dataset.joint)')
+    assert sorted(rows) == sorted([door, button]), rows
+    h = next(h for h in hs if h['part'] == door)
+    p.move(h['x'], h['y'])
+    p.drag(h['x'], h['y'], *h['ahead'], steps=20)
+    p.wait('!corecad.busy')
+    assert p.js('corecad.doc.parts.find(x => x.id === "%s").joint.value' % door) == 110, 'the door from 85°, 40° more, stops at its limit of 110°'
+    assert p.js('corecad.selectedPart') == frame, 'the frame stays chosen'
+    assert call('undo')['undone'] == 'Turn Door to 110°'
+    p.js('''(() => { const r = document.querySelector(".joints-under .joint-row[data-joint='%s'] .joint-value"); r.value = "60";
+              r.dispatchEvent(new Event("change", { bubbles: true })); })()''' % door)
+    p.wait('corecad.doc.parts.find(x => x.id === "%s").joint.value === 60' % door)
+    assert call('undo')['undone'] == 'Turn Door to 60°'
+    p.screenshot(shots / 'joints_frame.png')
+    # a part with no joint in it chosen: no handles; Joints: every one, and dragged as well
+    lid = block('Lid', [10, 10, 2], position=[200, 0, 0])
+    p.js('document.querySelector(`[data-part="%s"]`).click()' % lid)
+    p.wait('corecad.selectedPart === "%s"' % lid)
+    assert p.js('corecad.jointHandles.length') == 0
+    assert p.js('!document.getElementById("joints").hidden'), 'Joints is there, as there are joints'
+    p.click('#joints')
+    hs = p.js('corecad.jointHandles')
+    assert {door, button} <= {h['part'] for h in hs}, hs
+    h = next(h for h in hs if h['part'] == door)
+    p.move(h['x'], h['y'])
+    p.drag(h['x'], h['y'], *h['ahead'], steps=20)
+    p.wait('!corecad.busy')
+    assert p.js('corecad.doc.parts.find(x => x.id === "%s").joint.value' % door) == 110, 'the door moved, with the lid chosen'
+    assert call('undo')['undone'] == 'Turn Door to 110°'
+    p.click('#joints')
+    assert p.js('corecad.jointHandles.length') == 0 and not p.js('document.getElementById("joints").classList.contains("on")')
+    call('delete_part', part=lid)
+    step('the frame chosen: the handles of the door and the button, dragged; their sliders in its actions; Joints shows every handle')
 
     # ---- joints that move together: a gear of 40 teeth, a pinion of 20 in it, and a rack under the pinion
     def disc(name, diameter, at):
@@ -251,7 +292,7 @@ def run(p, url='index.html?test=1'):
     p.wait('!!document.querySelector("#browser-actions .joint-together")')
     together = p.js('document.querySelector("#browser-actions .joint-together").textContent')
     assert together == 'Moves with Gear, -2 × as far. Rack moves with it.', together
-    near(float(p.js('document.getElementById("joint-range").max')), 30 / mm_per_degree, 1e-3, 'the slider stops where the rack does')
+    near(float(p.js('document.querySelector("#browser-actions .joint-range").max')), 30 / mm_per_degree, 1e-3, 'the slider stops where the rack does')
     call('set_view', view='top')
     h = p.js('corecad.jointHandle')
     assert h and h['part'] == pinion and h['value'] == 90, h

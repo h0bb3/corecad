@@ -531,7 +531,8 @@ export function createViewport(host, callbacks = {}) {
     pressed = null, // on a page that only shows (callbacks.viewer): where the button went down; dragging from there turns the model
     last = [0, 0];
   // Fingers (a phone, a tablet): one finger turns the model, two pinch to zoom and move it, a tap is a click.
-  // Where the page draws or holds a handle under the finger (callbacks.touchDraws), one finger is the mouse.
+  // Where the page draws or holds a handle under the finger (callbacks.touchDraws), one finger is the mouse;
+  // on a page that only shows, so is the mouse on such a handle (it does not turn the model).
   const fingers = new Map(); // pointerId -> where it is
   let tap = null, // the one finger down that has not moved yet: { id, p, e }
     pinch = null, // two fingers: { d, mid } as they were
@@ -610,7 +611,7 @@ export function createViewport(host, callbacks = {}) {
       callbacks.down?.(p, e);
       if (e.button === 0) {
         canvas.setPointerCapture(e.pointerId);
-        if (callbacks.viewer) pressed = p;
+        if (callbacks.viewer && !callbacks.touchDraws?.(p)) pressed = p;
       }
     }
   });

@@ -3,10 +3,13 @@
 // tab and to an agent that works there. It has no model of its own and no kernel: the tab sends the
 // triangles (api/mirror.js) through the relay (bridge/relay.js), and does the picking with the
 // camera this page looks with. In a headset the model stands in the room at its real size (view/xr.js).
+// The joints the tab shows have handles here too (view/joint-handle.js; Joints: all of them): dragging
+// one moves the part on its joint in the tab, as one step there.
 import { createViewport } from './view/viewport.js';
 import { relayUrl } from './api/bridge.js';
 import { unpackMesh, unpackBodies } from './api/mirror.js';
 import { codeFrom, createScanner } from './view/scan.js';
+import { jointHandle, handleAt, takeHold, dragValue, drawJointHandle } from './view/joint-handle.js';
 
 const id = (x) => document.getElementById(x);
 // The code of the tab that is watched: in the address behind the #, or the one this browser watched last.
@@ -26,7 +29,12 @@ let ws = null,
   hostOn = false,
   fitted = false,
   lastPoint = 0,
-  list = [];
+  list = [],
+  joints = [], // every joint, as the tab says it stands, and whether the tab shows its handle
+  jointsAll = false, // Joints: the handle of every one
+  hold = null, // a joint's handle taken hold of: what view/joint-handle.js takeHold gave, and `value`
+  hotJoint = null, // the part whose handle the mouse is on
+  lastJoint = 0;
 const meshes = new Map();
 
 function say(text, kind = '') {
@@ -37,11 +45,47 @@ const send = (data) => {
   if (ws?.readyState === WebSocket.OPEN && hostOn) ws.send(JSON.stringify({ type: 'input', data }));
 };
 const camAt = (p) => ({ view: view.view, vp: view.vp, p });
+/** The handles shown here: those the tab shows, or all; a ring stays where it was taken hold of. */
+function handles() {
+  if (view.xr.active) return [];
+  return joints.filter((j) => j.shown || jointsAll).map((j) => jointHandle(view.view, view.vp, hold?.part === j.part && j.type === 'revolute' ? { ...j, at: hold.at } : j));
+}
+const jointAt = (p) => handleAt(handles(), ...p);
+/** Where the joint in hand is, to the tab: as it goes (not too often), and when it is let go. */
+function sendJoint(done) {
+  const now = performance.now();
+  if (!done && now - lastJoint < 50) return;
+  lastJoint = now;
+  send({ kind: 'joint', part: hold.part, value: hold.value, done });
+}
 
 const view = createViewport(id('viewport'), {
   marks: true, // the numbers the tab sends are drawn here
-  viewer: true, // dragging turns the model: there is nothing here to draw or to move
-  move: (p) => {
+  viewer: true, // dragging turns the model, but for a joint's handle: that moves its part, in the tab
+  touchDraws: (p) => !!jointAt(p),
+  down: (p, e) => {
+    const h = e.button === 0 ? jointAt(p) : null;
+    hold = h ? takeHold(view.view, view.vp, h, ...p) : null;
+    if (hold) {
+      hold.value = hold.value0;
+      view.canvas.style.cursor = 'grabbing';
+    }
+  },
+  move: (p, e) => {
+    if (hold) {
+      const v = dragValue(view.view, view.vp, hold, ...p, e.ctrlKey);
+      if (v !== null && v !== hold.value) {
+        hold.value = v;
+        sendJoint(false);
+      }
+      return;
+    }
+    const on = jointAt(p)?.part ?? null;
+    if (on !== hotJoint) {
+      hotJoint = on;
+      view.canvas.style.cursor = on ? 'grab' : '';
+      view.dirty();
+    }
     view.hover(view.pick(...p));
     const now = performance.now();
     if (now - lastPoint > 80) {
@@ -49,7 +93,20 @@ const view = createViewport(id('viewport'), {
       send({ kind: 'point', cam: camAt(p) });
     }
   },
-  up: (p, e) => send({ kind: 'click', cam: camAt(p), shift: e.shiftKey }),
+  up: (p, e) => {
+    if (!hold) return send({ kind: 'click', cam: camAt(p), shift: e.shiftKey });
+    sendJoint(true);
+    hold = null;
+    view.canvas.style.cursor = '';
+    view.dirty();
+  },
+  cancel: () => {
+    if (!hold) return;
+    hold.value = hold.value0; // put back where it was
+    sendJoint(true);
+    hold = null;
+    view.dirty();
+  },
   leave: () => {
     view.hover(null);
     send({ kind: 'point', cam: null });
@@ -75,8 +132,19 @@ const view = createViewport(id('viewport'), {
   },
 });
 // for the tests: what this page has been shown
-const seen = { select: [], labels: [], half: null, xray: false };
+const seen = { select: [], labels: [], half: null, xray: false, joints: [] };
 view.planes(false); // the origin planes are the tab's business
+// the joints' handles; where one stands is what the tab says (it keeps a joint inside its limits)
+view.overlay((ctx) => {
+  for (const h of handles().reverse()) {
+    const hot = hold ? hold.part === h.part : hotJoint === h.part;
+    drawJointHandle(ctx, view.view, view.vp, h, {
+      hot,
+      label: hot ? `${+h.value.toFixed(2)}${h.type === 'revolute' ? '°' : ' mm'}` : '',
+      drag: hold?.part === h.part ? { ...hold, value: h.value } : null,
+    });
+  }
+});
 window.corecadView = {
   view,
   send,
@@ -89,6 +157,16 @@ window.corecadView = {
   },
   get on() {
     return hostOn;
+  },
+  /** The joint handles shown here, where to take hold of each on the page (as corecad.jointHandles in the tab). */
+  get jointHandles() {
+    const r = view.canvas.getBoundingClientRect();
+    return handles().map((h) => {
+      const n = h.kind === 'ring' ? Math.round((h.ring.points.length - 1) * 0.12) : 0,
+        at = h.kind === 'ring' ? h.ring.points[n] : [(h.arrow.a[0] + 3 * h.arrow.b[0]) / 4, (h.arrow.a[1] + 3 * h.arrow.b[1]) / 4],
+        ahead = h.kind === 'ring' ? h.ring.points[n + 8] : null;
+      return { part: h.part, kind: h.kind, own: h.own, x: at[0] + r.left, y: at[1] + r.top, ahead: ahead && [ahead[0] + r.left, ahead[1] + r.top], value: h.value };
+    });
   },
 };
 
@@ -111,6 +189,11 @@ function show(d) {
       view.xray((seen.xray = !!d.on));
       id('xray').classList.toggle('active', !!d.on);
     } else if (d.kind === 'labels') view.labels((seen.labels = Array.isArray(d.list) ? d.list : []));
+    else if (d.kind === 'joints') {
+      joints = seen.joints = (Array.isArray(d.list) ? d.list : []).filter((j) => typeof j?.part === 'string' && Array.isArray(j.at) && Array.isArray(j.along) && Number.isFinite(j.value));
+      id('joints').hidden = !joints.length;
+      view.dirty();
+    }
     else if (d.kind === 'name') {
       id('name').textContent = String(d.name ?? 'CoreCAD');
       document.title = `${d.name} — CoreCAD view`;
@@ -165,6 +248,11 @@ function open() {
 id('fit').onclick = () => view.fit();
 id('xray').onclick = () => send({ kind: 'xray' });
 id('whole').onclick = () => send({ kind: 'section', section: null });
+id('joints').onclick = () => {
+  jointsAll = !jointsAll;
+  id('joints').classList.toggle('active', jointsAll);
+  view.dirty();
+};
 id('xr').onclick = () => {
   if (view.xr.active) return view.xr.exit();
   view.xr.enter().then(
@@ -193,6 +281,9 @@ function watch(next) {
   view.setBodies([]);
   view.select([]);
   view.labels([]);
+  joints = [];
+  hold = null;
+  id('joints').hidden = true;
   id('ask').hidden = true;
   open();
 }

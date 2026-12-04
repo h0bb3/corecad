@@ -1555,6 +1555,43 @@ The last of the four operations, and with it sketches above the ground.
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
 
+## Joints from higher up, every joint at once, joints from the watching page; dialogs on a phone (2026-12-04)
+
+The owner, after trying the cloud: joints should show when a part higher in
+the tree is chosen, perhaps with a way to show all of them to move them
+easily; the page that watches the tab should move joints too; some dialogs
+need fitting to a phone (Folders, in a picture), and all are to be gone
+through.
+
+- A part chosen shows the handles of its own joint and of every joint under
+  it (smaller, fainter until the mouse is on one), and its actions have a
+  slider and a number for each of those (`Joints in it`). **Joints** in the
+  view's bar (there only where the model has joints) shows every handle,
+  whatever is chosen. The handles of hidden parts are not shown.
+- The handles are `src/view/joint-handle.js`, used by the tab and by
+  `view.html` alike. The tab sends a watching page every joint as it stands
+  in space and whether it shows it (`joints`, api/mirror.js); the page draws
+  those the tab shows, or all with its own Joints, and a drag there sends
+  `joint` { part, value, done } as it goes and when it is let go. The tab
+  moves the part as under its own mouse, inside its limits, and keeps it as
+  one undo step; a joint in hand in the tab goes first, and one whose page
+  goes away mid-drag is kept where it got to after 5 s. Not in a headset:
+  its view has no handles.
+- Dialogs on a phone, all ten looked at, at 390 x 844: Folders is one
+  column below 980 px wide (the bar stays on top with the path on a line of
+  its own, Close stays at the foot; at Home the sign-in and Paste a link come
+  first; under the list, what is chosen: its versions, its links, making a
+  link, which a narrow window did not show at all before), and fills a
+  phone. The name gets the room in its rows. A tap on a chosen row opens it
+  on a touch screen (there is no double click there). A box to tick in a
+  dialog is as big as it is (it was as wide as the dialog in Export). A
+  dialog's buttons fill their rows on a phone.
+- Tests: `tools/e2e_joints.py` (the frame chosen: the door's and the
+  button's handles, the door dragged and stopped at its limit, its slider in
+  the frame's actions; Joints with a part with no joint chosen),
+  `tools/e2e_view.py` (a flap's ring dragged on the watching page turns it
+  40° in the tab, one undo step; Joints there).
+
 ## The work goes on in the cloud when the tab is away (2026-12-03)
 
 The owner: when the tab is closed or loses contact (out of focus, the

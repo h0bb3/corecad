@@ -31,11 +31,13 @@ test('What a viewer sends is checked: pointing, choosing, a cut and see-through,
  eq(checkInput({kind:'section',section:{plane:'XZ',at:5,flip:0,more:1}}),{kind:'section',section:{plane:'XZ',at:5,flip:false}});eq(checkInput({kind:'section',section:null}),{kind:'section',section:null});
  for(const bad of [{kind:'section',section:{plane:'ZZ',at:1}},{kind:'section',section:{plane:'XY',at:'1'}},{kind:'section'},{kind:'run',command:'new_document'},{kind:'bodies'},null,7,'click']) eq(checkInput(bad),null,JSON.stringify(bad));
  eq(checkInput({kind:'xray'}),{kind:'xray',on:undefined});eq(checkInput({kind:'xray',on:0}),{kind:'xray',on:false});
+ eq(checkInput({kind:'joint',part:'p3',value:40.5,done:1,more:1}),{kind:'joint',part:'p3',value:40.5,done:true},'a part moved on its joint');
+ for(const bad of [{kind:'joint',part:3,value:1},{kind:'joint',part:'p3',value:'1'},{kind:'joint',part:'p3',value:Infinity},{kind:'joint',part:'x'.repeat(65),value:1}]) eq(checkInput(bad),null,JSON.stringify(bad));
 });
 test('The tab shows a viewer everything when it comes, then only what changes, and triangles once',async()=>{
  const sent=[],m=createMirror((data,to)=>(sent.push({kind:data.kind,to,data}),true));
  m.set('bodies',[body('f2','k1')]);m.set('name','Plate');await sleep(60);eq(sent,[],'nobody watches: nothing is sent');
- m.join(7);eq(sent.map(s=>s.kind),['name','mesh','bodies','section','xray','select','labels']);ok(sent.every(s=>s.to===7));
+ m.join(7);eq(sent.map(s=>s.kind),['name','mesh','bodies','section','xray','select','labels','joints']);ok(sent.every(s=>s.to===7));
  eq(sent[1].data.key,'k1');eq(sent[2].data.list[0].id,'f2');ok(!('mesh' in sent[2].data.list[0]));eq(sent[0].data.name,'Plate');
  sent.length=0;m.set('select',[{type:'face',body:'f2',face:0}]);m.set('select',[{type:'face',body:'f2',face:1}]);eq(sent,[],'in a moment, once');await sleep(60);
  eq(sent.map(s=>s.kind),['select']);eq(sent[0].data.hits[0].face,1);eq(sent[0].to,undefined,'to all who watch');
@@ -45,7 +47,7 @@ test('The tab shows a viewer everything when it comes, then only what changes, a
  sent.length=0;m.set('bodies',[body('f2','k2',3),body('f5','k9',1)]);await sleep(60);eq(sent.map(s=>s.kind+(s.data.key??'')),['meshk2','meshk9','bodies']);
  sent.length=0;m.set('bodies',[body('f2','k1')]);await sleep(60);eq(sent.map(s=>s.kind+(s.data.key??'')),['meshk1','bodies'],'triangles that were let go are sent again when they come back');
  // a second viewer gets everything, alone; the first is not sent it again
- sent.length=0;m.join(8);ok(sent.length===7&&sent.every(s=>s.to===8));eq(m.viewers.size,2);
+ sent.length=0;m.join(8);ok(sent.length===8&&sent.every(s=>s.to===8));eq(m.viewers.size,2);
  m.leave(7);m.leave(8);sent.length=0;m.set('xray',true);await sleep(60);eq(sent,[]);
  m.join(9);eq(sent.find(s=>s.kind==='xray').data.on,true,'what changed while nobody watched is what the next viewer sees');
 });

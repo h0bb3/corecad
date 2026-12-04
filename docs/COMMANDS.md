@@ -219,8 +219,12 @@ The person has the same in the page: a selected part with a joint shows its
 axis as a chain line and a handle, a ring about the axis or an arrow along it,
 that is dragged to move it (in whole degrees and tenths of a millimetre; Ctrl
 lets go of the steps), and the part's actions have a slider and its number.
-Each move is one undo step. The list shows how far each has moved (⟳ 90°,
-⇕ -3 mm).
+A part chosen higher up (a cabinet, a group) shows the handles of the joints
+under it, smaller, and its actions have a slider for each; **Joints** in the
+view's bar shows every handle in the model, whatever is chosen. The page that
+watches the tab on another device (`view.html`) has the same handles and its
+own Joints: dragging one there moves the part in the tab. Each move is one
+undo step. The list shows how far each has moved (⟳ 90°, ⇕ -3 mm).
 
 ### Joints that move together
 

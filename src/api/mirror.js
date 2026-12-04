@@ -7,10 +7,13 @@
 //                  { kind: 'select', hits }  { kind: 'section', half }  { kind: 'xray', on }
 //                  { kind: 'labels', list }             numbers and lines in space (view/viewport.js, labels())
 //                  { kind: 'name', name }               the project's name
+//                  { kind: 'joints', list }             every joint, as view/joint-handle.js draws its handle,
+//                                                       with `shown`: whether the tab shows it now
 // A viewer sends:  { kind: 'point', cam }               the camera it looks with and the pixel pointed at
 //                  { kind: 'click', cam, shift }
 //                  { kind: 'section', section }         { plane, at, flip } or null
 //                  { kind: 'xray', on }
+//                  { kind: 'joint', part, value, done } a part moved on its joint (done: let go)
 // The tab does the picking, with the viewer's camera: a viewer cannot name a face by itself.
 
 const TYPES = { Float32Array, Float64Array, Uint32Array, Uint16Array, Int32Array, Uint8Array };
@@ -69,6 +72,7 @@ export function checkInput(d) {
     return cam ? { kind: 'click', cam, shift: !!d.shift } : null;
   }
   if (d?.kind === 'xray') return { kind: 'xray', on: d.on === undefined ? undefined : !!d.on };
+  if (d?.kind === 'joint') return typeof d.part === 'string' && d.part.length <= 64 && num(d.value) ? { kind: 'joint', part: d.part, value: d.value, done: !!d.done } : null;
   if (d?.kind === 'section') {
     const s = d.section;
     if (s === null) return { kind: 'section', section: null };
@@ -82,7 +86,7 @@ export function checkInput(d) {
  * @param {(data: object, to?: number) => boolean} send  to every viewer, or to one
  */
 export function createMirror(send) {
-  const now = { bodies: [], select: [], section: null, xray: false, labels: [], name: '' },
+  const now = { bodies: [], select: [], section: null, xray: false, labels: [], joints: [], name: '' },
     said = {}, // kind -> what was last sent, as text: nothing is sent twice
     viewers = new Set();
   let has = new Set(), // the keys of the meshes every viewer has
@@ -96,8 +100,8 @@ export function createMirror(send) {
       ? { kind, half: now.section }
       : kind === 'xray'
       ? { kind, on: now.xray }
-      : kind === 'labels'
-      ? { kind, list: now.labels }
+      : kind === 'labels' || kind === 'joints'
+      ? { kind, list: now[kind] }
       : { kind, name: now.name };
   /** The meshes of what is shown that `known` does not have, each in a message of its own, then the kind itself. */
   function tell(kind, to, known) {
@@ -142,7 +146,7 @@ export function createMirror(send) {
     join(id) {
       viewers.add(id);
       const known = new Set();
-      for (const kind of ['name', 'bodies', 'section', 'xray', 'select', 'labels']) tell(kind, id, known);
+      for (const kind of ['name', 'bodies', 'section', 'xray', 'select', 'labels', 'joints']) tell(kind, id, known);
       for (const k of known) has.add(k); // the others have had these already, or get them with the next change
       if (viewers.size > 1) has = new Set(); // simplest and right: after a newcomer, a changed body goes to all again
     },

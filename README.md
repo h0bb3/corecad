@@ -87,7 +87,7 @@ and its own place.
   pointed at there is what an agent takes "this" to mean.
 - **On another device**: when the tab is connected (**Connect**), the dialog
   shows a QR code. A headset or a phone that opens it shows this tab's model,
-  live, and points at it (a headset that cannot scan opens `view.html` and
+  live, points at it and moves parts on their joints (a headset that cannot scan opens `view.html` and
   reads the code there through its own camera); the model, the kernel and the agent stay in the
   tab ([bridge/README.md](bridge/README.md)).
 - **Import** brings a STEP file in as a part (its solids as they are, with

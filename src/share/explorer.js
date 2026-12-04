@@ -315,6 +315,7 @@ export function createExplorer(share, ui) {
       caret = document.activeElement?.selectionStart,
       scroll = document.getElementById('fx-list')?.scrollTop ?? 0;
     const count = at?.kind === 'folder' ? `${at.contains.filter((x) => !x.deleted).length} items` : !at ? `${home?.places?.length ?? 0} places` : `${at.versions.length} versions`;
+    el.classList.toggle('fx-at-home', !at); // narrow, Home shows the sign-in and Paste a link over the list
     el.innerHTML = `${side()}<section class="fx-main">
         <div class="fx-bar"><button data-fx="back" title="Back" ${back.length ? '' : 'disabled'}>${ICON.back}</button><button data-fx="forward" title="Forward" ${fwd.length ? '' : 'disabled'}>${ICON.forward}</button><button data-fx="up" title="Up to the folder above · Backspace" ${
       at ? '' : 'disabled'
@@ -494,7 +495,8 @@ export function createExplorer(share, ui) {
       const [verb, arg] = b.dataset.fx.split(/:(.*)/s);
       // a double click opens: counted by the browser, since the row is drawn again after the first
       if (verb === 'row' && e.detail >= 2 && Number(arg) === sel && !e.target.closest('input')) return act('open');
-      if (verb === 'row' && Number(arg) === sel && !menu) return;
+      // on a touch screen: a tap chooses, a second tap on what is chosen opens it
+      if (verb === 'row' && Number(arg) === sel && !menu) return matchMedia('(pointer: coarse)').matches && !e.target.closest('input') ? act('open') : undefined;
       act(verb, arg);
     });
     el.addEventListener('contextmenu', (e) => {

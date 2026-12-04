@@ -45,6 +45,7 @@ import {
 import { PALETTE } from './api/colors.js';
 import * as Mat from './core/mat.js';
 import { gizmoArrows, hitArrow, alongAxis, drawArrows, gizmoRings, hitRing, ringAngle, ringTangent, drawRings } from './view/gizmo.js';
+import { JOINT_INK, jointHandle, handleAt, takeHold, dragValue, drawJointAxis, drawJointHandle } from './view/joint-handle.js';
 import { sizeOf, spansOf, between, total, boxOf } from './api/measure3d.js';
 import { dimensionsOf } from './api/dimensions.js';
 import { pill, pillWidth, line as inkLine, inBox, INK, kindOf, between2, beside } from './view/annotate.js';
@@ -110,7 +111,8 @@ let editor = null,
   selectedPart = null, // the part new sketches go into, and whose actions the browser shows
   mover = null, // { id, base, doc, drag, hot }: a part being placed
   jointDrag = null, // a part moved on its joint by hand, until it is let go: { id, kind, doc, value, value0, ... }
-  jointHot = false, // the mouse is on the handle of the selected part's joint
+  jointHot = null, // the part whose joint's handle the mouse is on
+  seatJointTimer = 0, // a joint a watching page drags is let go when it says nothing more for a while
   pointed = null, // the face or edge the mouse last rested on (a pick, with `when`): what "this" means to a command
   mouse = null, // where the mouse is over the view, or null when it is elsewhere
   restTimer = 0,
@@ -221,8 +223,8 @@ const view = createViewport(id('viewport'), {
         return;
       }
       const onJoint = overJoint(p);
-      if (onJoint !== jointHot) {
-        jointHot = onJoint;
+      if ((onJoint?.part ?? null) !== jointHot) {
+        jointHot = onJoint?.part ?? null;
         view.dirty();
       }
       if (onJoint) {
@@ -296,6 +298,7 @@ const view = createViewport(id('viewport'), {
   },
 });
 view.overlay((ctx) => {
+  if (mirror.viewers.size) mirror.set('joints', jointsForSeat());
   if (editor) editor.draw(ctx);
   else {
     drawProfiles(ctx);
@@ -317,8 +320,9 @@ view.overlay((ctx) => {
 // ------------------------------------------------------------------ a second seat
 // Somebody who looks at the model from somewhere else than this screen and points at it: a headset on
 // this page (view/xr.js), or another page that watches this tab through the relay (view.html,
-// api/mirror.js). It points, chooses, cuts the model open and sees through it; it does not model.
-// What it points at is picked here, with its camera, exactly as under the mouse: "this" is the same.
+// api/mirror.js). It points, chooses, cuts the model open, sees through it and moves parts on their
+// joints; it does not model. What it points at is picked here, with its camera, exactly as under the
+// mouse: "this" is the same. Joints it drags with handles of its own (view/joint-handle.js).
 let seatCam = null, // the camera of the seat whose click is being dealt with
   seatRest = 0;
 /** After a seat did something: what is drawn over the model is made again now. A hidden tab, and a page
@@ -361,7 +365,26 @@ const seat = {
     setXray(on ?? !xray);
     seatDone();
   },
+  /** A part moved on its joint, to `value`; `done`: let go (one undo step, as by hand here). */
+  joint(part, value, done) {
+    if (editor || draft || mover || modal || openSheet) return;
+    const p = partById(store.state.doc, part);
+    if (!p?.joint || (jointDrag && (jointDrag.kind !== 'seat' || jointDrag.id !== part))) return; // a joint in hand here goes first
+    if (!jointDrag) jointDrag = { id: part, kind: 'seat', base: store.state.doc, doc: store.state.doc, value: p.joint.value, value0: p.joint.value };
+    clearTimeout(seatJointTimer);
+    jointTo(value);
+    if (done) dropJoint();
+    else seatJointTimer = setTimeout(dropJoint, 5000); // the page went away mid-drag: where it got to is kept
+    seatDone();
+  },
 };
+/** The joints, as a watching page draws their handles: every one, and whether this tab shows it. */
+function jointsForSeat() {
+  const d = viewDoc(),
+    here = new Set(jointsShown(d).map((j) => j.part)),
+    r = (v) => v.map((x) => +x.toFixed(4));
+  return jointsShown(d, true).map((j) => ({ ...j, at: r(j.at), along: r(j.along), value: +j.value.toFixed(4), own: j.part === selectedPart, shown: here.has(j.part) }));
+}
 /** What a page that watches this tab sent. */
 function seatInput(from, data) {
   const d = checkInput(data);
@@ -370,6 +393,7 @@ function seatInput(from, data) {
   else if (d.kind === 'click') seat.click(d.cam, { shiftKey: d.shift });
   else if (d.kind === 'section') seat.section(d.section);
   else if (d.kind === 'xray') seat.xray(d.on);
+  else if (d.kind === 'joint') seat.joint(d.part, d.value, d.done);
 }
 // ------------------------------------------------------------------ numbers on the model
 const mm = (v) => fmt(v, Math.abs(v) >= 100 ? 1 : 2);
@@ -635,6 +659,7 @@ function renderToggles() {
   id('measure').classList.toggle('on', measureOn);
   id('section').classList.toggle('on', !!section);
   id('xray').classList.toggle('on', xray);
+  id('joints').classList.toggle('on', jointsAll);
 }
 // ------------------------------------------------------------------ looking inside
 /** The boxes of what is in the picture, where it stands. */
@@ -769,17 +794,11 @@ function looking() {
   };
 }
 // ------------------------------------------------------------------ joints, moved by hand
-// The selected part's joint has a handle in the view: a ring about its axis (revolute) or an arrow along
-// it (slider). Dragging it moves the part on its joint, within its limits, and letting go keeps it there
-// (one undo step). The part's actions have the same as a slider and a number.
-const JOINT_INK = '#c27a1f',
-  JOINT_PILL = { ink: '#7a4a0c', paper: '#fff4e2' };
-/** The selected part, when it has a joint whose handle is to be shown. */
-function jointPart() {
-  if (editor || draft || mover || openSheet) return null;
-  const p = partById(viewDoc(), selectedPart);
-  return p?.joint ? p : null;
-}
+// The joints of the part chosen and of the parts under it have handles in the view (view/joint-handle.js):
+// a ring about the axis (revolute) or an arrow along it (slider); with Joints on, every joint has. Dragging
+// one moves its part on its joint, within its limits, and letting go keeps it there (one undo step). The
+// part's actions have the same as sliders and numbers. A page that watches this tab drags them too (seat.joint).
+let jointsAll = false; // Joints: the handle of every joint, whatever is chosen
 /** The middle of what a part shows, in space, or null when it shows nothing. */
 function shownMiddle(pid, d) {
   const W = placementOf(pid, d),
@@ -787,39 +806,36 @@ function shownMiddle(pid, d) {
     boxes = contentOf(d, pid).flatMap((item) => bodies.filter((b) => b.part === item.from).map((b) => Mat.box(Mat.mul(W, item.rel), b.bbox)));
   return boxes.length ? [0, 1, 2].map((i) => (Math.min(...boxes.map((b) => b[0][i])) + Math.max(...boxes.map((b) => b[1][i]))) / 2) : null;
 }
-/** Where the handle is on the screen: a ring round the axis where it passes the part (revolute), or an
- *  arrow along the axis from the part's middle (slider), which goes with it as it slides. */
-function jointHandle() {
-  const p = jointPart();
-  if (!p) return null;
-  const d = viewDoc(),
-    { through, along } = axisInSpace(d, p),
+/** A part's joint as it stands in space (view/joint-handle.js): its handle is a ring round the axis where it
+ *  passes the part (revolute; it stays where it was taken hold of while it is dragged), or an arrow along the
+ *  axis from the part's middle (slider), which goes with it as it slides. */
+function jointInSpace(d, p, own) {
+  const { through, along } = axisInSpace(d, p),
     middle = shownMiddle(p.id, d) ?? through,
-    onAxis = VM.add(through, VM.mul(along, VM.dot(VM.sub(middle, through), along)));
-  if (p.joint.type === 'revolute') {
-    const ring = { ...gizmoRings(view.view, view.vp, jointDrag?.anchor ?? onAxis, [along], 70)[0], color: JOINT_INK };
-    return { part: p, kind: 'ring', ring, anchor: jointDrag?.anchor ?? onAxis, along };
-  }
-  return { part: p, kind: 'arrow', arrow: { ...gizmoArrows(view.view, view.vp, middle, [along], 70)[0], color: JOINT_INK, label: '' }, anchor: middle, along };
+    turn = p.joint.type === 'revolute',
+    at = !turn ? middle : jointDrag?.id === p.id && jointDrag.at ? jointDrag.at : VM.add(through, VM.mul(along, VM.dot(VM.sub(middle, through), along)));
+  return { part: p.id, name: p.name, type: p.joint.type, at, along, value: p.joint.value, own };
 }
-function overJoint(p) {
-  const h = jointHandle();
-  if (!h) return false;
-  return h.kind === 'ring' ? !!hitRing([h.ring], p[0], p[1]) : hitArrow([h.arrow], p[0], p[1]) >= 0;
+/** The joints whose handles are shown, the chosen part's own first: its and those of the parts under it,
+ *  or (`all`) every one. Not those of hidden parts, nor while something else has the view. */
+function jointsShown(d = viewDoc(), all = jointsAll) {
+  if (editor || draft || mover || openSheet) return [];
+  const shown = (p) => p?.joint && ![p.id, ...ancestorsOf(d, p.id)].some((x) => partById(d, x)?.hidden),
+    chosen = partById(d, selectedPart),
+    ids = all ? d.parts.filter(shown).map((p) => p.id) : chosen ? [chosen.id, ...descendantsOf(d, chosen.id)].filter((x) => shown(partById(d, x))) : [];
+  ids.sort((a, b) => (b === selectedPart) - (a === selectedPart));
+  return ids.map((x) => jointInSpace(d, partById(d, x), x === selectedPart));
 }
+const jointHandles = () => jointsShown().map((j) => jointHandle(view.view, view.vp, j));
+/** The handle under a pixel, or null. */
+const overJoint = (p) => handleAt(jointHandles(), ...p);
 function grabJoint(p, e) {
   if (e.button !== 0) return false;
-  const h = jointHandle();
-  if (!h || !overJoint(p)) return false;
-  const base = { id: h.part.id, base: store.state.doc, doc: store.state.doc, value: h.part.joint.value, value0: h.part.joint.value, anchor: h.anchor, along: h.along };
-  if (h.kind === 'ring') {
-    const a0 = ringAngle(view.view, view.vp, h.ring, h.anchor, p[0], p[1]);
-    jointDrag = { ...base, kind: 'ring', ring: h.ring, last: a0, turned: 0, down: p, radiusPx: h.ring.radius / view.mmPerPx, tangent: a0 === null ? ringTangent(view.view, view.vp, h.ring, h.anchor, hitRing([h.ring], p[0], p[1]).t) : null, grab: hitRing([h.ring], p[0], p[1]).t };
-  } else {
-    const s0 = alongAxis(view.view, view.vp, h.anchor, h.along, p[0], p[1]);
-    if (s0 === null) return false;
-    jointDrag = { ...base, kind: 'arrow', s0 };
-  }
+  const h = overJoint(p),
+    hold = h && takeHold(view.view, view.vp, h, ...p),
+    part = hold && partById(store.state.doc, h.part);
+  if (!part?.joint) return false;
+  jointDrag = { ...hold, id: part.id, base: store.state.doc, doc: store.state.doc, value: part.joint.value, value0: part.joint.value };
   view.canvas.style.cursor = 'grabbing';
   view.dirty();
   return true;
@@ -847,29 +863,13 @@ function jointTo(value) {
   // the kernel is asked only when a combine depends on where parts stand
   clearTimeout(previewTimer);
   if (g.doc.features.some((f) => f.type === 'combine' && !f.suppressed)) previewTimer = setTimeout(() => jointDrag && store.preview(jointDrag.doc, { tag: 'move' }), 130);
-  const field = id('joint-value');
+  const field = document.querySelector(`.joint-row[data-joint="${CSS.escape(g.id)}"] .joint-value`);
   if (field) field.value = fmt(g.value, 4);
 }
 function dragJoint(p, e) {
-  const g = jointDrag;
-  if (g.kind === 'ring') {
-    if (g.tangent) g.turned = ((p[0] - g.down[0]) * g.tangent[0] + (p[1] - g.down[1]) * g.tangent[1]) / g.radiusPx;
-    else {
-      const a = ringAngle(view.view, view.vp, g.ring, g.anchor, p[0], p[1]);
-      if (a === null) return;
-      let d = a - g.last;
-      d -= 2 * Math.PI * Math.round(d / (2 * Math.PI)); // the short way round
-      g.turned += d;
-      g.last = a;
-    }
-    const deg = (g.turned * 180) / Math.PI;
-    jointTo(g.value0 + (e.ctrlKey ? deg : Math.round(deg)));
-  } else if (g.kind === 'arrow') {
-    const s = alongAxis(view.view, view.vp, g.anchor, g.along, p[0], p[1]);
-    if (s === null) return;
-    const mm = s - g.s0;
-    jointTo(g.value0 + (e.ctrlKey ? mm : Math.round(mm * 10) / 10));
-  }
+  if (jointDrag.kind !== 'ring' && jointDrag.kind !== 'arrow') return; // a slider or a watching page has it
+  const v = dragValue(view.view, view.vp, jointDrag, ...p, e.ctrlKey);
+  if (v !== null) jointTo(v);
 }
 /** Lets go: the part stays where it was moved to, as one undo step. */
 function dropJoint() {
@@ -877,6 +877,7 @@ function dropJoint() {
   if (!g) return;
   jointDrag = null;
   clearTimeout(previewTimer);
+  clearTimeout(seatJointTimer);
   view.canvas.style.cursor = '';
   const base = g.base,
     p = partById(base, g.id);
@@ -890,69 +891,59 @@ function dropJoint() {
 function cancelJoint() {
   jointDrag = null;
   clearTimeout(previewTimer);
+  clearTimeout(seatJointTimer);
   store.cancelPreview();
   refreshScene();
   renderBrowser();
   view.dirty();
   return true;
 }
+/** Where a joint stands, and how far it may go, as its handle says it. */
+function jointLabel(d, pid) {
+  const p = partById(d, pid),
+    j = p.joint,
+    held = jointDrag?.id === pid,
+    range = jointSet(d, pid).order.length > 1 ? (held && jointDrag.range) || jointRange(d, pid) : j;
+  return valueText(j, held ? jointDrag.value : j.value) + (rangeText(range) ? `  (${rangeText(range)})` : '');
+}
 function drawJoint(ctx) {
-  const h = jointHandle();
-  if (!h) return;
-  const hot = jointHot || !!jointDrag,
-    reach = 110 * view.mmPerPx,
-    a = VM.project(view.view, view.vp, VM.add(h.anchor, VM.mul(h.along, -reach))),
-    b = VM.project(view.view, view.vp, VM.add(h.anchor, VM.mul(h.along, reach)));
-  // the axis itself, as a chain line
-  ctx.save();
-  ctx.strokeStyle = JOINT_INK;
-  ctx.globalAlpha = 0.85;
-  ctx.lineWidth = 1.2;
-  ctx.setLineDash([10, 3, 2, 3]);
-  ctx.beginPath();
-  ctx.moveTo(a[0], a[1]);
-  ctx.lineTo(b[0], b[1]);
-  ctx.stroke();
-  // the axes of the joints that move with it, fainter
+  const handles = jointHandles();
+  if (!handles.length) return;
   const d = viewDoc(),
-    others = jointSet(d, h.part.id).order.filter((x) => x !== h.part.id);
-  ctx.globalAlpha = 0.45;
-  for (const x of others) {
-    const o = partById(d, x),
-      { through, along } = axisInSpace(d, o),
-      mid = shownMiddle(x, d) ?? through,
-      at = VM.add(through, VM.mul(along, VM.dot(VM.sub(mid, through), along))),
-      oa = VM.project(view.view, view.vp, VM.add(at, VM.mul(along, -reach * 0.6))),
-      ob = VM.project(view.view, view.vp, VM.add(at, VM.mul(along, reach * 0.6)));
-    ctx.beginPath();
-    ctx.moveTo(oa[0], oa[1]);
-    ctx.lineTo(ob[0], ob[1]);
-    ctx.stroke();
-  }
-  ctx.restore();
-  const j = h.part.joint,
-    value = jointDrag?.value ?? j.value,
-    range = others.length ? jointDrag?.range ?? jointRange(d, h.part.id) : j,
-    label = valueText(j, value) + (rangeText(range) ? `  (${rangeText(range)})` : '');
-  if (h.kind === 'ring') {
-    drawRings(ctx, [h.ring], hot ? 0 : -1, jointDrag?.kind === 'ring' ? { axis: 0, from: jointDrag.grab, to: jointDrag.grab + ((value - jointDrag.value0) * Math.PI) / 180 } : null);
-    if (hot) pill(ctx, label, h.ring.points[18][0], h.ring.points[18][1] - 16, JOINT_PILL);
-  } else {
-    drawArrows(ctx, [h.arrow], hot ? 0 : -1);
-    if (hot) pill(ctx, label, h.arrow.b[0], h.arrow.b[1] - 22, JOINT_PILL);
+    lead = jointDrag?.id ?? jointHot ?? (handles[0].own ? handles[0].part : null);
+  // the axes of the joints that move with the one in hand (or the chosen part's), fainter
+  if (lead)
+    for (const x of jointSet(d, lead).order)
+      if (!handles.some((h) => h.part === x)) {
+        const j = jointInSpace(d, partById(d, x), false);
+        drawJointAxis(ctx, view.view, view.vp, j.at, j.along, 66, 0.45);
+      }
+  // the chosen part's own last, on top
+  for (const h of [...handles].reverse()) {
+    const hot = jointDrag ? jointDrag.id === h.part : jointHot === h.part;
+    drawJointHandle(ctx, view.view, view.vp, h, { hot, label: hot ? jointLabel(d, h.part) : '', drag: jointDrag?.id === h.part ? jointDrag : null });
   }
 }
-/** The slider and the number in a jointed part's actions. */
+/** A slider and a number that move a part on its joint; `named`: in the actions of a part above it. */
+function jointRow(d, p, named) {
+  const j = p.joint,
+    turn = j.type === 'revolute',
+    range = j.follows || followersOf(d, p.id).length ? jointRange(d, p.id) : j,
+    lo = range.min ?? (turn ? Math.min(-180, j.value) : null),
+    hi = range.max ?? (turn ? Math.max(180, j.value) : null),
+    what = `${named ? esc(p.name) + ': ' : ''}${turn ? 'Turns about its axis' : 'Slides along its axis'}${rangeText(range) ? ', ' + rangeText(range) : ''}`;
+  return `<div class="joint-row" data-joint="${esc(p.id)}" title="${esc(what)}. Drag the ${turn ? 'ring' : 'arrow'} in the view, or this.">${
+    named ? `<span class="joint-name">${turn ? '⟳' : '⇕'} ${esc(p.name)}</span>` : turn ? '⟳ Turned' : '⇕ Slid'
+  }${
+    lo !== null && hi !== null ? `<input type="range" class="joint-range" min="${lo}" max="${hi}" step="${turn ? 1 : 0.1}" value="${j.value}" title="${esc(what)}">` : '<span class="joint-free"></span>'
+  }<input class="joint-value" value="${esc(fmt(j.value, 4))}" title="Where it stands on its joint, in ${turn ? 'degrees' : 'mm'}: Enter keeps it"><span>${turn ? '°' : 'mm'}</span></div>`;
+}
+/** The slider and the number in a jointed part's actions, and what moves with it. */
 function jointControls(p) {
   const d = store.state.doc,
     j = p.joint,
-    turn = j.type === 'revolute',
     leader = j.follows ? partById(d, j.follows.part) : null,
     followers = followersOf(d, p.id),
-    range = leader || followers.length ? jointRange(d, p.id) : j,
-    lo = range.min ?? (turn ? Math.min(-180, j.value) : null),
-    hi = range.max ?? (turn ? Math.max(180, j.value) : null),
-    what = turn ? `Turns about its axis${rangeText(range) ? ', ' + rangeText(range) : ''}` : `Slides along its axis${rangeText(range) ? ', ' + rangeText(range) : ''}`,
     together = [
       leader ? `Moves with ${esc(leader.name)}, ${fmt(j.follows.ratio, 4)} × as far` : '',
       followers.length ? `${followers.map((x) => esc(x.name)).join(', ')} ${followers.length > 1 ? 'move' : 'moves'} with it` : '',
@@ -962,13 +953,15 @@ function jointControls(p) {
       }),
       pinText(d, p),
     ].filter(Boolean);
-  return `<div class="joint-row" title="${esc(what)}. Drag the ${turn ? 'ring' : 'arrow'} in the view, or this.">${
-    turn ? '⟳ Turned' : '⇕ Slid'
-  }${
-    lo !== null && hi !== null ? `<input type="range" id="joint-range" min="${lo}" max="${hi}" step="${turn ? 1 : 0.1}" value="${j.value}" title="${esc(what)}">` : '<span class="joint-free"></span>'
-  }<input id="joint-value" class="joint-value" value="${esc(fmt(j.value, 4))}" title="Where it stands on its joint, in ${turn ? 'degrees' : 'mm'}: Enter keeps it"><span>${turn ? '°' : 'mm'}</span></div>${
-    together.length ? `<p class="joint-together">${together.join('. ')}.</p>` : ''
-  }`;
+  return jointRow(d, p, false) + (together.length ? `<p class="joint-together">${together.join('. ')}.</p>` : '');
+}
+/** The joints of the parts under a part, each with its slider, in that part's actions. */
+function jointsUnder(p) {
+  const d = store.state.doc,
+    under = descendantsOf(d, p.id)
+      .map((x) => partById(d, x))
+      .filter((x) => x?.joint);
+  return under.length ? `<div class="joints-under"><p class="joint-together">Joints in it:</p>${under.map((x) => jointRow(d, x, true)).join('')}</div>` : '';
 }
 /** What a part's pin holds it on, and whether it holds, as a sentence (or ''). */
 function pinText(d, p) {
@@ -1008,15 +1001,17 @@ function drawPins(ctx) {
   }
   ctx.restore();
 }
-/** The slider in the part's actions is moved: the part is shown there, and kept when it is let go. */
+/** A slider in the actions is moved: the part is shown there, and kept when it is let go; or a number given. */
 function jointInput(e) {
-  const p = partById(store.state.doc, selectedPart);
+  const row = e.target.closest?.('.joint-row'),
+    p = row && partById(store.state.doc, row.dataset.joint);
   if (!p?.joint) return;
-  if (e.target.id === 'joint-range') {
+  if (e.target.classList.contains('joint-range')) {
     if (!jointDrag) jointDrag = { id: p.id, kind: 'panel', base: store.state.doc, doc: store.state.doc, value: p.joint.value, value0: p.joint.value };
+    else if (jointDrag.id !== p.id) return;
     jointTo(Number(e.target.value));
     if (e.type === 'change') dropJoint();
-  } else if (e.target.id === 'joint-value' && e.type === 'change') {
+  } else if (e.target.classList.contains('joint-value') && e.type === 'change') {
     const v = parseNumber(e.target.value);
     const why = v === null ? 'Enter a number.' : moveProblem(store.state.doc, p.id, v);
     if (why) {
@@ -1449,7 +1444,7 @@ function renderFeatureActions() {
       ? `<p class="described" data-action="${f ? 'rename-feature' : 'rename-part'}" title="What ${esc(x.name)} is and why: click to change it">${esc(x.description)}</p>`
       : '';
   if (p) {
-    setHTML('browser-actions', about(p) + (p.joint ? jointControls(p) : p.pin ? `<p class="joint-together">${pinText(store.state.doc, p)}.</p>` : '') + `<button data-action="move-part" title="Place ${esc(
+    setHTML('browser-actions', about(p) + (p.joint ? jointControls(p) : p.pin ? `<p class="joint-together">${pinText(store.state.doc, p)}.</p>` : '') + jointsUnder(p) + `<button data-action="move-part" title="Place ${esc(
       p.name
     )}: position, rotation and parent · M">Move</button><button data-action="copy-part" title="A copy of its own, with its own history, free to change">Copy</button><button data-action="link-part" title="A linked copy: it shows this part in another place and changes with it">Linked copy</button>${
       p.link
@@ -3144,6 +3139,12 @@ const actions = {
   'section-YZ': () => setSection({ plane: 'YZ', flip: flipFor('YZ') }),
   'section-flip': () => section && setSection({ ...section, flip: !section.flip }),
   'section-off': () => setSection(null),
+  joints: () => {
+    jointsAll = !jointsAll;
+    renderToggles();
+    view.dirty();
+    if (jointsAll) toast('Every joint shows its handle: drag one to move its part.');
+  },
   xray: () => {
     setXray(!xray);
     if (xray) toast('See-through. Every edge shows and can be clicked; Shift-click a second one for the distance between them.');
@@ -4813,6 +4814,7 @@ const bridge = createBridge({
   onInput: seatInput,
 });
 store.subscribe(() => bridge.docChanged());
+store.subscribe((state) => (id('joints').hidden = !state.doc.parts.some((p) => p.joint))); // Joints, where there are joints
 // the cloud stands in for a signed-in person only: a sign-in or a sign-out is told to the relay
 let cloudToken = share?.cloudToken() ?? null;
 share?.on(() => {
@@ -5158,16 +5160,22 @@ window.corecad = {
   get selectedPart() {
     return selectedPart;
   },
-  /** The handle of the selected part's joint, where to take hold of it on the page: { part, kind, x, y, value }, or null. */
+  /** The joint handles shown, the chosen part's own first, where to take hold of each on the page:
+   *  [{ part, kind, own, x, y, ahead, value }]: `ahead` is 40° further round (a ring: the way a positive turn
+   *  goes) or 10 mm further along (an arrow). */
+  get jointHandles() {
+    const r = view.canvas.getBoundingClientRect();
+    return jointHandles().map((h) => {
+      const n = h.kind === 'ring' ? Math.round((h.ring.points.length - 1) * 0.12) : 0,
+        at = h.kind === 'ring' ? h.ring.points[n] : [(h.arrow.a[0] + 3 * h.arrow.b[0]) / 4, (h.arrow.a[1] + 3 * h.arrow.b[1]) / 4],
+        ahead = h.kind === 'ring' ? h.ring.points[n + 8] : VM.project(view.view, view.vp, VM.add(h.at, VM.mul(h.along, 10 + (3 / 4) * (h.own ? 70 : 52) * view.mmPerPx)));
+      return { part: h.part, kind: h.kind, own: h.own, x: at[0] + r.left, y: at[1] + r.top, ahead: [ahead[0] + r.left, ahead[1] + r.top], value: jointDrag?.id === h.part ? jointDrag.value : h.value };
+    });
+  },
+  /** The chosen part's own joint handle (as in jointHandles), or null. */
   get jointHandle() {
-    const h = jointHandle();
-    if (!h) return null;
-    // where to take hold, and where 40° further round (a ring: the way a positive turn goes) or 10 mm further along (an arrow)
-    const r = view.canvas.getBoundingClientRect(),
-      n = h.kind === 'ring' ? Math.round((h.ring.points.length - 1) * 0.12) : 0,
-      at = h.kind === 'ring' ? h.ring.points[n] : [(h.arrow.a[0] + 3 * h.arrow.b[0]) / 4, (h.arrow.a[1] + 3 * h.arrow.b[1]) / 4],
-      ahead = h.kind === 'ring' ? h.ring.points[n + 8] : VM.project(view.view, view.vp, VM.add(h.anchor, VM.mul(h.along, 10 + (3 / 4) * 70 * view.mmPerPx)));
-    return { part: h.part.id, kind: h.kind, x: at[0] + r.left, y: at[1] + r.top, ahead: [ahead[0] + r.left, ahead[1] + r.top], value: jointDrag?.value ?? h.part.joint.value };
+    const h = this.jointHandles[0];
+    return h?.own ? h : null;
   },
   /** The numbers drawn on the model, with where each is on the page: [{ feature, key, text, value, what, x, y, editable }]. */
   get dimensions() {
