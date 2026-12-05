@@ -3,7 +3,7 @@ import {test,eq,ok,near,run} from './harness.js';
 import * as M from '../src/view/camera-math.js';
 import {pack,unpack,packMesh,unpackMesh,packBody,unpackBodies,checkCam,checkInput,createMirror} from '../src/api/mirror.js';
 import {INK,kindOf,between2,beside,line} from '../src/view/annotate.js';
-import {cutThrough,pulledCut,scaleText,twoHands,standing,createXR,xrMode,XR_SCALE,FINE,REWIND_MS,oneEuro,quatEuro,oneHandStep,twoHandsStep,HANDS} from '../src/view/xr.js';
+import {cutThrough,pulledCut,cutHandlePlace,scaleText,twoHands,standing,createXR,xrMode,XR_SCALE,FINE,REWIND_MS,oneEuro,quatEuro,oneHandStep,twoHandsStep,HANDS} from '../src/view/xr.js';
 import {ringFrame,ringPoint,rayOnHandle,holdJoint,handValue,heldPlace} from '../src/view/joint-hand.js';
 import {jointHandle,takeHold,dragValue} from '../src/view/joint-handle.js';
 import {halfSpace} from '../src/view/section.js';
@@ -83,6 +83,15 @@ test('A cut in the headset: through the middle, the side of the head away; pulle
  eq(pulledCut(30,0,30),30);eq(pulledCut(30,12.4,30),42);eq(pulledCut(30,-7.6,30),22);eq(pulledCut(12.5,0.3,12.5),12.5,'it stands where it stood until the hand has moved');eq(pulledCut(12.5,0.9,12.5),13);
  eq(pulledCut(30,12.6,42),42,'a hand at 42.6 leaves a cut at 42 there');eq(pulledCut(30,12.8,42),43);eq(pulledCut(30,12.4,43),43,'and back at 42.4, one at 43');eq(pulledCut(30,12.2,43),42);
  eq(pulledCut(30,100,30,0,60),60);eq(pulledCut(30,-100,30,0.4,60),0);eq(pulledCut(30,100,30,0,59.2),60,'to the end of the model, in whole mm');
+ // its arrow stands in the plane of the cut, beside the model: on the side that is liked best (here: +x, then +z)
+ {const box=[[0,0,0],[100,60,40]],likes=(out)=>out[0]+0.5*out[2];
+  eq(cutHandlePlace({n:[0,-1,0],d:-30},box,30,likes),{at:[130,30,20],out:[1,0,0]},'30 mm outside the box, in the plane y = 30');
+  eq(cutHandlePlace({n:[0,1,0],d:12},box,30,likes).at,[130,12,20],'it goes with the cut');eq(cutHandlePlace({n:[0,0,1],d:20},box,5,likes),{at:[105,30,20],out:[1,0,0]});
+  eq(cutHandlePlace({n:[1,0,0],d:50},box,30,likes),{at:[50,30,70],out:[0,0,1]},'a plane that has no +x: above');
+  // the side it stands on is kept until another is clearly better
+  const nearly=(out)=>0.6*out[0]+0.5*out[2];eq(cutHandlePlace({n:[0,1,0],d:30},box,30,nearly).out,[1,0,0]);eq(cutHandlePlace({n:[0,1,0],d:30},box,30,nearly,[0,0,1]).out,[0,0,1],'a tenth better is not enough');
+  eq(cutHandlePlace({n:[0,1,0],d:30},box,30,likes,[0,0,1]).out,[1,0,0]);eq(cutHandlePlace({n:[0,1,0],d:30},box,30,likes,[0,0,-1],Infinity).out,[0,0,-1],'held: it stays');
+  eq(cutHandlePlace({n:[1,0,0],d:50},box,30,likes,[1,0,0]).out,[0,0,1],'a side the new plane does not have is not kept');}
  eq(scaleText(XR_SCALE),'1 : 1');eq(scaleText(2*XR_SCALE),'2 : 1');eq(scaleText(XR_SCALE/4),'1 : 4');eq(scaleText(2.5*XR_SCALE),'2.5 : 1');eq(scaleText(25*XR_SCALE),'25 : 1');
 });
 test('Two hands move, turn and size the model; it first stands in front of the head, upright, at its real size',()=>{
@@ -298,9 +307,12 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
   said.length=0;tap(xr.room.cut.switches[3].at);eq(told(),[['section',{plane:'XZ',at:30,flip:true}]]);
   // another plane: through the middle of the model again, the side of the head away (the head is above it)
   said.length=0;tap(xr.room.cut.switches[0].at);eq(told(),[['section',{plane:'XY',at:20,flip:false}]]);away();ok(litCut(0)>120&&litCut(1)<40&&litCut(3)<40,'XY is set, and nothing else: '+[0,1,2,3].map(litCut));
-  // on the cut stands an arrow, at the middle of the model, pointing to what is taken away: 70 mm of the room long
-  near(xr.room.cut.arrow,where([50,30,20+35]),1e-9,'up, from the cut');
-  said.length=0;tap(xr.room.cut.switches[1].at);eq(told(),[['section',{plane:'XZ',at:30,flip:true}]]);c=xr.room.cut;near(c.arrow,where([50,30-35,20]),1e-9,'towards the head, from the cut');near(c.ahead,where([50,40-35,20]),1e-9);
+  // its arrow stands in the plane of the cut, 30 mm beside the model, on the right as the head sees it; it points to
+  // what is taken away and is 45 mm of the room long. The cut itself is clear of it
+  near(xr.room.cut.arrow,where([130,30,20+22.5]),1e-9,'up, from the plane of the cut');
+  // a cut that is seen from its edge has it above the model
+  {said.length=0;tap(xr.room.cut.switches[2].at);const yz=told()[0][1];eq([told().length,yz.plane,yz.at],[1,'YZ',50]);near(xr.room.cut.arrow,where([50+(yz.flip?-22.5:22.5),30,70]),1e-9,'above the model');}
+  said.length=0;tap(xr.room.cut.switches[1].at);eq(told(),[['section',{plane:'XZ',at:30,flip:true}]]);c=xr.room.cut;near(c.arrow,where([130,30-22.5,20]),1e-9,'towards the head, from the plane of the cut');near(c.ahead,where([130,40-22.5,20]),1e-9);
   // between the cut's switches the trigger does nothing
   said.length=0;tap(M.mul(M.add(c.switches[2].at,c.switches[3].at),0.5));eq(told(),[]);
   // pointing at the arrow: the ray ends on it and the cut says where it is; the trigger alone moves nothing and chooses nothing
@@ -309,7 +321,7 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
   // held, and the hand goes 20 mm along the cut's axis: the cut goes with the hand, wherever the ray points
   const step=M.mul(M.sub(c.ahead,c.arrow),2);rays[1].dispatchEvent({type:'selectstart'});tick();aim(1,M.add(hand,step),[0.3,1.5,-1]);rest();
   eq(said.filter(x=>x[0]==='section').at(-1),['section',{plane:'XZ',at:50,flip:true}]);ok(said.filter(x=>x[0]==='section').every(x=>Number.isInteger(x[1].at)&&x[1].plane==='XZ'&&x[1].flip),'in whole mm, the same cut');
-  eq(xr.room.says[1],'y = 50 mm');near(xr.room.cut.arrow,where([50,50-35,20]),1e-9,'the arrow goes with the cut');ok(!told().some(x=>x[0]==='click'),'nothing is chosen');
+  eq(xr.room.says[1],'y = 50 mm');near(xr.room.cut.arrow,where([130,50-22.5,20]),1e-9,'the arrow goes with the cut');ok(!told().some(x=>x[0]==='click'),'nothing is chosen');
   // a hand that trembles does not move it
   said.length=0;for(let i=0;i<60;i++){aim(1,M.add(M.add(hand,step),M.mul(step,0.03*Math.sin(i*2*Math.PI*8*0.02))),[0.3,1.5,-1]);tick();}eq(told(),[],'a tremble of 1.2 mm, eight times a second');
   // further than the model reaches: the cut stays inside it (y from 0 to 60); let go: it stays where it is

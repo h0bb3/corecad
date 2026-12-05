@@ -1572,7 +1572,8 @@ menu there, to choose Joints and the rest. And then: how is the cut
 controlled there, its plane and its depth; some help in the interface is
 probably needed too. And, having tried it in the headset: it works well in
 general, but choosing the plane of the cut is not intuitive and awkward to
-control; do it some other way.
+control; do it some other way. And of the way that came then: better, but
+the big arrow hides much of the picture, and things are hard to see.
 
 - **The plate.** Under the model, on the side of the head and facing it,
   stands a plate with the switches of the view's bar and, at its end, how
@@ -1617,18 +1618,25 @@ control; do it some other way.
     half. A plane set there cuts through the middle again, the head's side
     away, as the bar's does. The row comes and goes with the cut; the
     switches above it do not move.
-  - *Its depth.* On the cut, in the middle of the model, stands an arrow
-    that points to what is taken away, where the screen has its arrow: 70
-    mm of the room long, in the colour of its axis with a white rim (it
-    stands on the model), a small square round its foot in the plane of
-    the cut. A ray within 14 mm of it ends on it and the cut says where it
-    is ("y = 30 mm"). With the trigger held the cut goes as far along its
-    axis as the hand does, wherever the ray points: not the ray's place on
-    the arrow, as for a joint, because a cut mostly faces the person and
-    its arrow is then seen from the tip, where a ray says nothing of how
-    far along it is. The hand is smoothed as a hand that holds the model
-    is; the cut moves in whole millimetres, stays where it stands until
-    the hand is 0.7 mm from it (`pulledCut`), and stays inside the model.
+  - *Its depth.* An arrow that points to what is taken away, in the colour
+    of its axis with a white rim, a small square round its foot in the
+    plane of the cut. It stood on the cut, in the middle of the model,
+    where the screen has its arrow, 70 mm long: in the headset that hid
+    much of what the cut is made to show. Now it stands in the plane of
+    the cut 30 mm beside the model's box, 45 mm long, with a thin line
+    towards the model: on the side that is to the right as the head sees
+    it, or above the model when the cut is seen from its edge
+    (`cutHandlePlace`; a side is kept until another is clearly better, and
+    while a hand holds the cut). Nothing of the model is behind a ray that
+    is on it. A ray within 14 mm of it ends on it and the cut says where
+    it is ("y = 30 mm"). With the trigger held the cut goes as far along
+    its axis as the hand does, wherever the ray points: not the ray's
+    place on the arrow, as for a joint, because a cut mostly faces the
+    person and its arrow is then seen from the tip, where a ray says
+    nothing of how far along it is. The hand is smoothed as a hand that
+    holds the model is; the cut moves in whole millimetres, stays where it
+    stands until the hand is 0.7 mm from it (`pulledCut`), and stays
+    inside the model.
   - A or X cuts the model open through its middle and makes it whole
     again, at once (it was held for the knife, and tapped for whole).
   - The view tells the headset the cut it shows (`view.section` hands the
@@ -1668,7 +1676,7 @@ control; do it some other way.
   tests: two new in `test/seat.test.html` (the mathematics of a hand on a
   handle against the screen's; a played session with the plate, its help,
   the cut's row and arrow, a ring and an arrow), and `cutThrough`,
-  `pulledCut` and `sectionOf` on their own.
+  `pulledCut`, `cutHandlePlace` and `sectionOf` on their own.
 - Looked at in the stand-in's pictures: the plate reads the right way
   round, its lit and set switches, the rings and the arrow on the engine,
   the dot and the value at the hand's ray, the help under the switches, the
@@ -1681,13 +1689,14 @@ control; do it some other way.
   way, whether 14 mm is the right reach for a ring, whether a joint that
   is held follows the hand steadily enough (it is not smoothed as a held
   model is).
-- **Not verified: the cut as it is now, in a headset.** Whether the arrow
-  is easy to point at where it stands (a cut that faces the person shows
-  it from the tip: the square and the rim are what is seen), whether
-  pushing and pulling the hand is a natural way to move a cut, whether
-  whole millimetres and the smoothing feel steady or slow, and whether
-  the arrow is in the way of the faces inside (a ray within 14 mm of it
-  is on the arrow, not on the model behind).
+- **Not verified: the arrow where it stands now, in a headset.** The row
+  on the plate and the arrow that goes with the hand have been in one
+  (better, the owner says); the arrow beside the model has not: whether it
+  is found there, whether 45 mm is big enough to point at (a cut that
+  faces the person shows it from the tip: the square and the rim are what
+  is seen), whether it should change sides as it does when the person
+  walks round the model, and whether whole millimetres and the smoothing
+  feel steady or slow.
 - Not done: the numbers on the model cannot be changed from the headset
   (Dimensions shows them); Fit and the standard views have no meaning
   there. Hands without controllers pinch for a trigger, so the plate and

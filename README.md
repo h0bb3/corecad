@@ -94,9 +94,10 @@ and its own place.
   the view's bar (Dimensions, Measure, Section, X-ray, Joints) and the size
   the model stands at: point at one and pull the trigger. While the model
   is cut open the plate has a second row, as the bar on the screen has: the
-  plane the cut lies along (XY, XZ, YZ) and **Flip**, the other half. On
-  the cut stands an arrow: point at it, hold the trigger, and the cut goes
-  as far as the hand does. The plate's **?** lists what the hands do, there
+  plane the cut lies along (XY, XZ, YZ) and **Flip**, the other half.
+  Beside the model, on the plane of the cut, stands a small arrow: point at
+  it, hold the trigger, and the cut goes as far as the hand does. The
+  plate's **?** lists what the hands do, there
   in the headset, until the list's **×** puts it away. A joint that shows
   its handle has it in the room, a ring or an arrow: point at it, hold the
   trigger, and the part goes with the hand. What is pointed at there is

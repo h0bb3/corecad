@@ -20,8 +20,9 @@
 // (or ? again) puts it away.
 //
 // With the model cut open the plate has a second row: the plane the cut lies along (XY, XZ or YZ) and Flip, the
-// other half, as the bar on the screen has. On the cut stands an arrow: a hand points at it, and with its
-// trigger held the cut goes with the hand, along the arrow. The view says what cut there is (cut()).
+// other half, as the bar on the screen has. Beside the model, on the plane of the cut, stands a small arrow: a
+// hand points at it, and with its trigger held the cut goes with the hand, along the arrow. The view says what
+// cut there is (cut()).
 import * as M from './camera-math.js';
 import { SECTION_PLANES, halfSpace, sectionAxis, sectionOf } from './section.js';
 import { AXIS_COLORS } from './gizmo.js';
@@ -38,7 +39,7 @@ export const HANDS = [
   ['A or X', 'cut open, through the middle; again: whole'],
   ['B or Y', 'see-through'],
   ['The plate', 'under the model: point at a switch and pull the trigger; ? is this list, and its × puts it away'],
-  ['A cut', 'with Section on, the plate has its plane (XY, XZ, YZ) and Flip, the other half. Its depth: point at the arrow on the cut, hold the trigger and move your hand'],
+  ['A cut', 'with Section on, the plate has its plane (XY, XZ, YZ) and Flip, the other half. Its depth: point at the small arrow beside the model, hold the trigger and move your hand'],
   ['A joint', 'point at its ring or arrow and hold the trigger: the part goes with your hand'],
 ];
 /** Where a browser keeps that the help was put away ('off'). */
@@ -48,10 +49,11 @@ const HELP_KEY = 'corecad.xr.help';
 export const HANDLE = { ring: 0.035, arrow: 0.06, own: 1.3, reach: 0.014 };
 const HANDLE_INK = 0xc27a1f,
   HANDLE_HOT = 0xffb24a;
-/** The arrow on a cut, in metres of the room: its length, and the side of the square that lies in the cut round
- *  its foot (as wide as a hand's ray may pass from the arrow and still be on it). It has the colour of the axis
- *  the cut moves along, as the arrow on the screen has, with a white rim: it stands on the model. */
-export const CUT_HANDLE = { arrow: 0.07, square: 0.032 };
+/** The arrow of a cut, in metres of the room: its length, the side of the square that lies in the plane of the cut
+ *  round its foot (as wide as a hand's ray may pass from the arrow and still be on it), and how far outside the
+ *  model it stands. It has the colour of the axis the cut moves along, as the arrow on the screen has, with a
+ *  white rim. */
+export const CUT_HANDLE = { arrow: 0.045, square: 0.028, gap: 0.03 };
 /** The cut's own switches on the plate: the three planes, as the bar on the screen has them, and the other half. */
 const CUT_SWITCHES = [...Object.keys(SECTION_PLANES).map((plane) => ({ id: plane, label: plane })), { id: 'flip', label: 'Flip' }];
 const CUT_WORDS = 'Cut along';
@@ -309,6 +311,32 @@ export function cutThrough(mid, eye, plane = null) {
   return { plane: ['YZ', 'XZ', 'XY'][axis], at, flip: eye[axis] < at };
 }
 /**
+ * Where the arrow of a cut stands: in the plane of the cut, beside the model, where it hides nothing of what the
+ * cut shows. Of the four sides of the model's box in that plane, the one that `score` likes best; the side it
+ * stands on now (`now`) is kept unless another is better by `keep`.
+ * @param {{ n: number[], d: number }} half  the half that stays (view/section.js)
+ * @param {number[][]} box   the model's box, [[lo], [hi]]
+ * @param {number} gap       how far outside the box, in mm
+ * @param {(out: number[]) => number} score  how good a side is: `out` points from the model to it
+ * @returns {{ at: number[], out: number[] }} its foot, and the way from the model to it
+ */
+export function cutHandlePlace(half, box, gap, score, now = null, keep = 0.3) {
+  const axis = half.n.findIndex((v) => Math.abs(v) > 0.5),
+    // the middle of the model, in the plane of the cut
+    foot = [0, 1, 2].map((i) => (i === axis ? half.d * half.n[axis] : (box[0][i] + box[1][i]) / 2));
+  let best = null;
+  for (const i of [0, 1, 2]) {
+    if (i === axis) continue;
+    for (const side of [1, -1]) {
+      const out = [0, 0, 0];
+      out[i] = side;
+      const worth = score(out) + (now?.[i] === side ? keep : 0);
+      if (!best || worth > best.worth) best = { worth, out, at: foot.map((v, k) => (k === i ? v + side * ((box[1][i] - box[0][i]) / 2 + gap) : v)) };
+    }
+  }
+  return { at: best.at, out: best.out };
+}
+/**
  * Where a cut is when the hand that holds it has gone `moved` mm along its axis (in the model's space) from where
  * it took hold, at `at0`: in whole millimetres, inside the model ([lo, hi] along the axis). A hand trembles: a
  * cut that stands at `now` stays there until the hand is more than 0.7 mm from it.
@@ -386,7 +414,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     box = null, // the model's box, as it was in the last frame
     lastHead = null,
     cut = null, // the cut the model has, as the view shows it: { plane, at, flip } (view/section.js), or null
-    arrow = null, // the arrow on the cut, in the model's space: { object, ink, pane, at: its foot, n: the way it points, size }
+    arrow = null, // the arrow of the cut, in the model's space: { object, ink, pane, tie, at: its foot, n: the way it points, out: the way from the model to it, size }
     handles = []; // the handles of the joints: [{ j, at, size (in the model's mm), object, ink }]
   const camera = new T.PerspectiveCamera(60, 1, 0.02, 60),
     hands = [],
@@ -715,8 +743,9 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       h.ink.opacity = hot ? 1 : 0.85;
     }
   }
-  // ---- the arrow on the cut
-  /** An arrow of the length 1 along z, with a square in the plane it stands on, round its foot. */
+  // ---- the arrow of the cut
+  /** An arrow of the length 1 along z, with a square in the plane it stands on, round its foot, and a line from
+   *  the square towards the model (along -x). */
   function cutArrow() {
     shaftShape ??= new T.CylinderGeometry(0.035, 0.035, 0.78, 10).rotateX(Math.PI / 2).translate(0, 0, 0.39);
     headShape ??= new T.ConeGeometry(0.09, 0.22, 14).rotateX(Math.PI / 2).translate(0, 0, 0.89);
@@ -725,6 +754,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       ink = new T.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.95, side: T.DoubleSide }),
       rim = new T.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.9, side: T.DoubleSide }),
       pane = new T.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.2, side: T.DoubleSide }),
+      tie = new T.LineBasicMaterial({ depthTest: false, transparent: true, opacity: 0.7 }),
       object = new T.Group(),
       parts = [
         [new T.PlaneGeometry(2 * k, 2 * k), pane, 26],
@@ -735,17 +765,23 @@ export function createXR({ T, renderer, scene, world, hooks }) {
         [frame(k - 0.045, k), ink, 26.4],
         [shaftShape, ink, 26.4],
         [headShape, ink, 26.4],
-      ];
+      ],
+      // from the square to the model: whose arrow it is
+      line = new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(-k, 0, 0), new T.Vector3(-CUT_HANDLE.gap / CUT_HANDLE.arrow, 0, 0)]), tie);
     for (const [shape, material, order] of parts) {
       const part = new T.Mesh(shape, material);
       part.renderOrder = order;
       object.add(part);
     }
+    line.renderOrder = 26;
+    object.add(line);
     handleGroup.add(object);
-    return { object, ink, pane, at: [0, 0, 0], n: [0, 0, 1], size: 1 };
+    return { object, ink, pane, tie, at: [0, 0, 0], n: [0, 0, 1], out: null, size: 1 };
   }
-  /** Once a frame: the arrow stands on the cut, in the middle of the model, and points to what is taken away (as the
-   *  one on the screen does); as big in the room whatever size the model stands at, and lit under a hand. */
+  /** Once a frame: the arrow stands in the plane of the cut, beside the model, and points to what is taken away. Of
+   *  the sides of the model there, the one to the right as the head sees it; above the model when the cut is seen
+   *  from its edge. It hides nothing of the cut so, and nothing of the model is behind a ray that is on it. As
+   *  big in the room whatever size the model stands at, and lit under a hand. */
   function standArrow(size) {
     if (!cut) {
       if (arrow) arrow.object.visible = false;
@@ -755,15 +791,22 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     const half = halfSpace(cut),
       lo = box?.[0] ?? [-10, -10, 0],
       hi = box?.[1] ?? [10, 10, 10],
-      mid = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2),
-      hot = hands.some((x) => x.pull || x.over?.kind === 'cut');
-    Object.assign(arrow, { n: half.n, at: M.sub(mid, M.mul(half.n, M.dot(half.n, mid) - half.d)), size: CUT_HANDLE.arrow / size });
+      held = hands.some((x) => x.pull),
+      hot = held || hands.some((x) => x.over?.kind === 'cut'),
+      mid = new T.Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).applyMatrix4(world.matrixWorld),
+      ahead = new T.Vector3(mid.x - (lastHead?.x ?? 0), 0, mid.z - (lastHead?.z ?? 0)),
+      right = ahead.lengthSq() < 1e-12 ? new T.Vector3(1, 0, 0) : new T.Vector3().crossVectors(ahead.normalize(), tmp.set(0, 1, 0)),
+      score = (out) => tmp.set(...out).transformDirection(world.matrixWorld).dot(right) + 0.5 * tmp.y,
+      // a side is kept until another is clearly better, and while a hand holds the cut
+      stands = cutHandlePlace(half, [lo, hi], CUT_HANDLE.gap / size, score, arrow.out, held ? Infinity : 0.3);
+    Object.assign(arrow, { n: half.n, at: stands.at, out: stands.out, size: CUT_HANDLE.arrow / size });
     arrow.object.visible = true;
     arrow.object.position.set(...arrow.at);
-    arrow.object.quaternion.setFromUnitVectors(tmp.set(0, 0, 1), new T.Vector3(...half.n));
+    arrow.object.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(new T.Vector3(...stands.out), new T.Vector3(...M.cross(half.n, stands.out)), new T.Vector3(...half.n)));
     arrow.object.scale.setScalar(arrow.size);
     arrow.ink.color.set(AXIS_COLORS[SECTION_PLANES[cut.plane]]).lerp(tmpColor.set(0xffffff), hot ? 0.5 : 0);
     arrow.pane.color.copy(arrow.ink.color);
+    arrow.tie.color.copy(arrow.ink.color);
   }
   /** The arrow of the cut, when a ray of the model's space is on it: { kind: 'cut', reach }, or null. */
   function onCut(r, size) {
