@@ -3,10 +3,10 @@
 // hold of joints the same way. Pure: camera mathematics in, numbers and canvas strokes out.
 import { project, mmPerPx, add, mul } from './camera-math.js';
 import { gizmoArrows, gizmoRings, hitArrow, hitRing, ringAngle, ringTangent, alongAxis, drawRings, drawArrows } from './gizmo.js';
-import { pill } from './annotate.js';
+import { pill, tones } from './annotate.js';
 
 export const JOINT_INK = '#c27a1f';
-const JOINT_PILL = { ink: '#7a4a0c', paper: '#fff4e2' };
+const JOINT_PILL = tones('#7a4a0c', '#fff4e2', '#f2bb84', '#2d2310');
 
 /**
  * A joint as it stands in space: { part, name, type, at, along, value, min, max, own }. `at`: where its

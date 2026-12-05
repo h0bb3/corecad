@@ -8,12 +8,13 @@
     <title>CoreCAD — signed in</title>
     <link rel="icon" href="./assets/corecad.svg" type="image/svg+xml" />
     <style>
-      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 14px/1.6 'DM Sans', system-ui, sans-serif; color: #293d44; background: #edf2f2; }
-      main { max-width: 380px; padding: 28px 30px; background: #fbfefc; border: 1px solid #cddfd2; border-radius: 10px; box-shadow: 0 15px 65px #253e3a25; }
-      h1 { font-size: 18px; margin: 0 0 8px; color: #264d4a; }
-      p { margin: 0 0 10px; color: #5d7378; }
-      a { color: #147d70; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 14px/1.6 'DM Sans', system-ui, sans-serif; color: light-dark(#293d44, #bfd7df); background: light-dark(#edf2f2, #212a2a); }
+      main { max-width: 380px; padding: 28px 30px; background: light-dark(#fbfefc, #1a201c); border: 1px solid light-dark(#cddfd2, #2e4134); border-radius: 10px; box-shadow: 0 15px 65px light-dark(#253e3a25, #00000065); }
+      h1 { font-size: 18px; margin: 0 0 8px; color: light-dark(#264d4a, #aed8d4); }
+      p { margin: 0 0 10px; color: light-dark(#5d7378, #97afb4); }
+      a { color: light-dark(#147d70, #64bfb1); }
     </style>
+    <script src="./src/theme-first.js"></script>
   </head>
   <body>
     <main><h1 id="head">Signing in…</h1><p id="say"></p></main>

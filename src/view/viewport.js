@@ -5,6 +5,9 @@ import { basePlane, canonicalFrame, toWorld } from '../core/plane.js';
 import * as Mat from '../core/mat.js';
 import { INK, pill, pillWidth, line as inkLine } from './annotate.js';
 import { createXR, xrMode } from './xr.js';
+import { shade, onTheme } from '../theme.js';
+
+const GRID = () => shade('#dce4e5', '#2a3738'); // the squares under a sketch
 
 /** Demand-rendered WebGL solids and a CSS-pixel canvas for sketch annotations. */
 export function createViewport(host, callbacks = {}) {
@@ -146,7 +149,7 @@ export function createViewport(host, callbacks = {}) {
         place(
           new T.LineSegments(
             g,
-            new T.LineBasicMaterial({ color: b.chosen ? 0x0b7f6e : 0x41585d, transparent: true, opacity: b.chosen || xr ? 0.95 : 0.72, clippingPlanes: clips() })
+            new T.LineBasicMaterial({ color: b.chosen ? 0x0b7f6e : xr ? shade(0x41585d, 0x9fb5ba) : 0x41585d, transparent: true, opacity: b.chosen || xr ? 0.95 : 0.72, clippingPlanes: clips() })
           ),
           b.matrix
         )
@@ -386,12 +389,12 @@ export function createViewport(host, callbacks = {}) {
         for (let x = Math.floor(x0 / step) * step; x <= x1; x += step)
           line(
             [toWorld(frame, [x, y0]), toWorld(frame, [x, y1])],
-            Math.abs(x) < 1e-8 ? '#cf9290' : '#dce4e5'
+            Math.abs(x) < 1e-8 ? shade('#cf9290', '#955d5b') : GRID()
           );
         for (let y = Math.floor(y0 / step) * step; y <= y1; y += step)
           line(
             [toWorld(frame, [x0, y]), toWorld(frame, [x1, y])],
-            Math.abs(y) < 1e-8 ? '#88b9a1' : '#dce4e5'
+            Math.abs(y) < 1e-8 ? shade('#88b9a1', '#43725c') : GRID()
           );
       }
     } else if (planes) {
@@ -405,7 +408,7 @@ export function createViewport(host, callbacks = {}) {
             [-15, 50],
             [-15, -15],
           ].map((p) => toWorld(f, p));
-        line(coords, ['#a5b6c1', '#b9aaa0', '#a1bfb4'][i], 1, [5, 4]);
+        line(coords, shade(['#a5b6c1', '#b9aaa0', '#a1bfb4'], ['#566d7b', '#7a6b61', '#4a6f62'])[i], 1, [5, 4]);
         const s = M.project(view, vp, toWorld(f, [50, 50]));
         ctx.fillStyle = '#778a91';
         ctx.font = '11px system-ui';
@@ -840,8 +843,8 @@ export function createViewport(host, callbacks = {}) {
         dirty();
       }
     },
-    /** The view as one picture: the solids and what is drawn over them, on `background`. */
-    snapshot(background = '#edf2f2') {
+    /** The view as one picture: the solids and what is drawn over them, on `background` (left out: the page's own, light or dark). */
+    snapshot(background = shade('#edf2f2', '#212b2b')) {
       render(); // now: a WebGL canvas can only be read in the same task that drew it
       const out = document.createElement('canvas');
       out.width = canvas.width;
@@ -860,6 +863,11 @@ export function createViewport(host, callbacks = {}) {
     },
   };
   new ResizeObserver(resize).observe(host);
+  onTheme(() => {
+    buildSolids(); // the edges of a see-through body are drawn against the page
+    highlightsNow();
+    dirty();
+  });
   canvas.tabIndex = 0;
   canvas.setAttribute(
     'aria-label',

@@ -32,6 +32,11 @@ import { findRegions, openEnds } from './profiles.js';
 import { DIMENSIONS } from './catalogue.js';
 import { dimensionFrom, dimensionGeometry, measure, midpoint } from './measure.js';
 import { parseNumber, formatNumber } from '../core/num.js';
+import { shade } from '../theme.js';
+
+// The inks of a sketch's lines and points: free to move, and held by what is said of them.
+const FREE = () => shade('#287eb4', '#57a8e1'),
+  HELD = () => shade('#22735b', '#7dc9ae');
 
 export function createEditor(initial, view, cb = {}) {
   let sketch = cloneSketch(initial),
@@ -311,7 +316,7 @@ export function createEditor(initial, view, cb = {}) {
         });
         ctx.closePath();
       }
-      ctx.fillStyle = '#0d9d7910';
+      ctx.fillStyle = shade('#0d9d7910', '#3fc09a24');
       ctx.fill('evenodd');
     }
     for (const c of curvesOf(sketch, true)) {
@@ -320,10 +325,10 @@ export function createEditor(initial, view, cb = {}) {
       ctx.strokeStyle = sel
         ? '#ef9a3c'
         : analysis.states[e.id] === 'free'
-        ? '#287eb4'
+        ? FREE()
         : analysis.states[e.id] === 'fixed'
-        ? '#8a5ba2'
-        : '#22735b';
+        ? shade('#8a5ba2', '#c08fda')
+        : HELD();
       ctx.lineWidth = sel ? 2.7 : 1.8;
       ctx.setLineDash(e.construction ? [6, 4] : []);
       const n =
@@ -340,9 +345,9 @@ export function createEditor(initial, view, cb = {}) {
         sel = selection.includes(p.id);
       ctx.beginPath();
       ctx.arc(...q, p.id === 'origin' ? 4 : sel ? 4.5 : 3, 0, 2 * Math.PI);
-      ctx.fillStyle = sel ? '#ef9a3c' : analysis.states[p.id] === 'free' ? '#287eb4' : '#22735b';
+      ctx.fillStyle = sel ? '#ef9a3c' : analysis.states[p.id] === 'free' ? FREE() : HELD();
       ctx.fill();
-      ctx.strokeStyle = '#fff';
+      ctx.strokeStyle = shade('#fff', '#212b2b');
       ctx.lineWidth = 1;
       ctx.stroke();
     }
@@ -354,7 +359,7 @@ export function createEditor(initial, view, cb = {}) {
     for (const c of sketch.constraints.filter((c) => !c.off && DIMENSIONS.includes(c.type))) {
       const g = dimensionGeometry(sketch, c),
         ps = [g.p, g.a, g.b, g.q].map(pixel),
-        color = selection.includes(c.id) ? '#c47a24' : c.driven ? '#7e8891' : '#25646b';
+        color = selection.includes(c.id) ? '#c47a24' : c.driven ? shade('#7e8891', '#98a3ad') : shade('#25646b', '#91d0d7');
       ctx.strokeStyle = color;
       ctx.lineWidth = 0.8;
       ctx.beginPath();
@@ -376,7 +381,7 @@ export function createEditor(initial, view, cb = {}) {
         (c.driven ? ')' : c.formula ? ' = ' + c.formula : '');
       const s = pixel(g.label),
         w = ctx.measureText(text).width + 12;
-      ctx.fillStyle = '#f0f4f4';
+      ctx.fillStyle = shade('#f0f4f4', '#1a2222');
       ctx.fillRect(s[0] - w / 2, s[1] - 9, w, 18);
       ctx.fillStyle = color;
       ctx.fillText(text, ...s);
@@ -418,7 +423,7 @@ export function createEditor(initial, view, cb = {}) {
     if (anchors.length) {
       const p = effective(),
         a = anchors[0].p;
-      ctx.strokeStyle = '#1b9a87';
+      ctx.strokeStyle = shade('#1b9a87', '#41b4a0');
       ctx.lineWidth = 1.5;
       ctx.setLineDash([5, 4]);
       if (tool === 'rectangle') path(ctx, [a, [p[0], a[1]], p, [a[0], p[1]]], true);
@@ -442,12 +447,12 @@ export function createEditor(initial, view, cb = {}) {
     }
     if (snap?.text && tool !== 'select') {
       const s = pixel(snap.p);
-      ctx.strokeStyle = '#138e75';
+      ctx.strokeStyle = shade('#138e75', '#49b499');
       ctx.lineWidth = 1.5;
       ctx.strokeRect(s[0] - 5, s[1] - 5, 10, 10);
       ctx.font = '11px system-ui';
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#107f6a';
+      ctx.fillStyle = shade('#107f6a', '#61c0a8');
       ctx.fillText(snap.text, s[0] + 12, s[1] - 13);
     }
     ctx.textAlign = 'left';

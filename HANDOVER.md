@@ -28,7 +28,11 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
 ## Routine
 
 - After any change to a page file: `python tools/stamp.py`.
-- Tests: `python tools/run_tests.py` (232 tests in 32 pages), then
+- A colour in a style sheet is a pair, `light-dark(light, dark)`:
+  `python tools/pair_colours.py` after adding one, then look at the dark page
+  (`tools/shot.py ... --dark`). What a script draws asks `shade()`
+  (`src/theme.js`). STATUS.md "Light or dark".
+- Tests: `python tools/run_tests.py` (237 tests in 33 pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`,
   `e2e_api.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
   `e2e_bridge.py`, `e2e_view.py` and `e2e_share.py`; `e2e_joints.py`, `e2e_numbers.py`. Set `PYTHONIOENCODING=utf-8`.

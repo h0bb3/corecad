@@ -168,6 +168,13 @@ see [bridge/README.md](bridge/README.md), "The store".
 - Neither changes the model or is saved with it. An agent that is connected
   is told how you are looking, and can cut the model open itself to look.
 
+## Light or dark
+
+The page is dark where your device asks for dark, and light elsewhere. The
+half-filled circle in the top bar changes it; the choice is kept in this
+browser, for the page that watches a tab too. A drawing stays white, as it
+will print. A picture that an agent takes of the view is as you see it.
+
 Autosave keeps the last committed project in this browser. Download a project
 file for a portable copy; clearing browser storage removes the autosave.
 The **?** button lists shortcuts. Every control has hover help.
@@ -285,6 +292,12 @@ go under ignored `.scratch/`. Tests do not import any scratch prototypes.
 
 - `tools/run_tests.py` runs every `test/*.test.html` and fails with "NOT
   CURRENT" if `tools/stamp.py` was not run after the last change to the page.
+- Every colour in `style.css`, `view.html` and `signed-in.html` is a pair,
+  `light-dark(light, dark)`. `python tools/pair_colours.py` gives a new
+  colour its dark pair (the tests refuse one without); then look at the dark
+  page (`python tools/shot.py index.html out.png --dark`) and adjust the dark
+  colour by hand where it is needed. What a script draws asks `shade()` in
+  `src/theme.js`.
 - `tools/e2e_bridge.py` starts the relay in `bridge/` with Node: have `node`
   on the PATH or give its path in `NODE`. The relay's own tests are `npm
   test` in `bridge/`.

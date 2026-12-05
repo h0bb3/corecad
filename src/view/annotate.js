@@ -1,12 +1,25 @@
 // Numbers drawn over the 3D view: a value in a small pill, a dimension line with its ticks.
 // Canvas strokes only; everything is in CSS pixels of the overlay.
 
+import { shade } from '../theme.js';
+
+/** The ink and the paper of a plate, each with its dark pair: asked for while drawing, so that they follow the theme.
+ *  `edged`: a thin line round the plate, where its paper is close to what lies under it. */
+export const tones = (ink, paper, darkInk, darkPaper, edged = false) => ({
+  get ink() {
+    return shade(ink, darkInk);
+  },
+  get paper() {
+    return shade(paper, darkPaper);
+  },
+  edged,
+});
 export const INK = {
-  driving: { ink: '#25646b', paper: '#f0f4f4' }, // a number that drives the model: click to change it
-  reference: { ink: '#7e8891', paper: '#f0f4f4' }, // a number that follows the model
-  measure: { ink: '#0e6b5c', paper: '#ffffff' }, // what the person measured
-  pointed: { ink: '#a35d1c', paper: '#fff6ea' }, // where the mouse rests
-  chosen: { ink: '#ffffff', paper: '#0e7b68' }, // the number being changed
+  driving: tones('#25646b', '#f0f4f4', '#91d0d7', '#1a2222'), // a number that drives the model: click to change it
+  reference: tones('#7e8891', '#f0f4f4', '#98a3ad', '#1a2222'), // a number that follows the model
+  measure: tones('#0e6b5c', '#ffffff', '#82d2c0', '#141a1a', true), // what the person measured
+  pointed: tones('#a35d1c', '#fff6ea', '#e9a36c', '#2a2114', true), // where the mouse rests
+  chosen: tones('#ffffff', '#0e7b68', '#0f1c1a', '#68c3ae'), // the number being changed
 };
 const FONT = '12px "SFMono-Regular", Consolas, monospace';
 /** The name of a style: what goes to a page that draws it itself. */
@@ -41,7 +54,7 @@ export function pill(ctx, text, x, y, style = INK.driving) {
   ctx.roundRect(box.x, box.y, w, h, 4);
   ctx.fillStyle = style.paper;
   ctx.fill();
-  if (style.paper === '#ffffff' || style === INK.pointed) {
+  if (style.edged) {
     ctx.strokeStyle = style.ink + '55';
     ctx.lineWidth = 1;
     ctx.stroke();

@@ -1,0 +1,69 @@
+<!doctype html><meta charset="utf-8"><title>Light and dark</title><script type="module">
+import {test,eq,ok,run} from './harness.js';
+// the page is the device's (light, in the test browser) when it starts: a choice left by an earlier run is taken away first
+localStorage.removeItem('corecad.theme');
+const {HAS_DARK,isDark,shade,onTheme,toggleTheme}=await import('../src/theme.js');
+const {INK,tones,kindOf}=await import('../src/view/annotate.js');
+const root=document.documentElement,kept=()=>localStorage.getItem('corecad.theme');
+
+test('The page follows the device until the person chooses, and a choice is kept',()=>{
+ ok(HAS_DARK,'the test browser knows light-dark()');
+ eq([isDark(),root.style.colorScheme,kept()],[false,'light dark',null]);
+ const seen=[];onTheme(d=>seen.push(d));
+ eq(toggleTheme(),'dark');
+ eq([isDark(),root.style.colorScheme,kept()],[true,'dark','dark']);
+ eq(toggleTheme(),'light');
+ eq([isDark(),root.style.colorScheme,kept()],[false,'light dark',null],'the device\'s own theme is not kept as a choice: the page follows the device again');
+ eq(seen,[true,false],'what is drawn by script is told of each change');
+});
+test('A colour of the styles and an ink drawn by script change together',()=>{
+ const probe=document.createElement('i');probe.style.color='light-dark(#102030, #a0b0c0)';document.body.append(probe);
+ const colour=()=>getComputedStyle(probe).color,driving=INK.driving;
+ try{
+  eq([colour(),shade('a','b'),INK.driving.ink,INK.driving.paper],['rgb(16, 32, 48)','a','#25646b','#f0f4f4']);
+  toggleTheme();
+  eq([colour(),shade('a','b')],['rgb(160, 176, 192)','b']);
+  ok(INK.driving.ink!=='#25646b'&&INK.driving.paper!=='#f0f4f4','a plate has its dark ink and paper');
+  ok(INK.driving===driving&&kindOf(INK.driving)==='driving','and is the same plate: its name is found as before');
+  const t=tones('i','p','di','dp',true);eq([t.ink,t.paper,t.edged],['di','dp',true]);
+ }finally{toggleTheme();}
+ eq([colour(),isDark()],['rgb(16, 32, 48)',false]);probe.remove();
+});
+test('A choice made in another tab is followed',()=>{
+ try{
+  localStorage.setItem('corecad.theme','dark');
+  dispatchEvent(new StorageEvent('storage',{key:'corecad.theme',newValue:'dark'}));
+  eq([isDark(),root.style.colorScheme],[true,'dark']);
+  localStorage.setItem('corecad.theme','nonsense');
+  dispatchEvent(new StorageEvent('storage',{key:'corecad.theme'}));
+  eq([isDark(),root.style.colorScheme],[false,'light dark'],'anything else than light or dark is no choice');
+ }finally{localStorage.removeItem('corecad.theme');dispatchEvent(new StorageEvent('storage',{key:'corecad.theme'}));}
+});
+/** A page of its own with one style of a pair, the first script run in it; `knows`: whether its browser knows light-dark(). */
+async function firstPage(knows){
+ const frame=document.createElement('iframe');
+ frame.srcdoc=`<!doctype html><style>b { color: light-dark(#102030, #a0b0c0); border-color: light-dark( white , black ); }</style>
+  <script>${knows?'':'CSS.supports = () => false;'}<\/script><script src="${new URL('../src/theme-first.js',location.href)}"><\/script><b>x</b>`;
+ document.body.append(frame);
+ await new Promise(done=>frame.addEventListener('load',done,{once:true}));
+ const doc=frame.contentDocument,out={scheme:doc.documentElement.style.colorScheme,style:doc.querySelector('style').textContent.trim(),color:frame.contentWindow.getComputedStyle(doc.querySelector('b')).color};
+ frame.remove();return out;
+}
+test('Before the page is drawn, the first script says which theme it has',async()=>{
+ eq((await firstPage(true)).scheme,'light dark');
+ try{
+  localStorage.setItem('corecad.theme','dark');
+  const page=await firstPage(true);
+  eq([page.scheme,page.color],['dark','rgb(160, 176, 192)']);
+ }finally{localStorage.removeItem('corecad.theme');}
+});
+test('A browser that does not know light-dark() gets the light colour of each pair, and stays light',async()=>{
+ try{
+  localStorage.setItem('corecad.theme','dark'); // a choice from a newer browser changes nothing here
+  const page=await firstPage(false);
+  eq(page.style,'b { color: #102030; border-color: white; }');
+  eq([page.scheme,page.color],['light','rgb(16, 32, 48)']);
+ }finally{localStorage.removeItem('corecad.theme');}
+});
+run();
+</script>

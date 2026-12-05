@@ -62,6 +62,7 @@ import { parse as parseDoc, serialize as serializeDoc } from './doc/schema.js';
 import { gzipText, gunzipText } from './core/pack.js';
 import { createMirror, checkInput } from './api/mirror.js';
 import { BUILD, published, freshReload } from './update.js';
+import { HAS_DARK, toggleTheme, shade } from './theme.js';
 import { createDrawings } from './drawing/make.js';
 import { drawingsOf, drawingById, scaleText, SHEETS, SCALES, FIELDS, FIELD_NAMES, CHARACTERISTIC_NAMES, viewAxes, axesOf, planeOf, sheetsOf, sheetOfView, viewName, alignmentOf, alignProblem } from './drawing/model.js';
 import { MARGIN } from './drawing/layout.js';
@@ -1275,10 +1276,10 @@ function drawProfiles(ctx) {
     const chosen = draft?.feature.profiles?.some(
       (ref) => resolveProfile(regions, ref)?.region === r
     );
-    ctx.fillStyle = chosen ? '#1da57d39' : '#2d9b8c15';
+    ctx.fillStyle = chosen ? shade('#1da57d39', '#39b78e5b') : shade('#2d9b8c15', '#34a09122');
     ctx.fill('evenodd');
   }
-  ctx.strokeStyle = '#279680';
+  ctx.strokeStyle = shade('#279680', '#4bb39c');
   ctx.lineWidth = 1.25;
   for (const c of curvesOf(s)) {
     ctx.beginPath();
@@ -3472,6 +3473,7 @@ const actions = {
     showPlanes = !showPlanes;
     view.planes(showPlanes);
   },
+  theme: () => void toggleTheme(),
   help: () =>
     showModal(
       'Your parametric workshop',
@@ -3580,7 +3582,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'upright', 'fit', 'projection', 'planes', 'help', 'undo', 'connect', 'dimensions', 'measure', 'xray'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -3612,7 +3614,7 @@ document.addEventListener('click', (e) => {
       toast('Finish or cancel the current edit first.');
       return;
     }
-    if (replaneId && !['close-panel', 'fit', 'projection', 'planes'].includes(d.action)) {
+    if (replaneId && !['close-panel', 'fit', 'projection', 'planes', 'theme'].includes(d.action)) {
       toast('Choose a new sketch plane or cancel the plane change first.');
       return;
     }
@@ -3698,6 +3700,7 @@ document.addEventListener('dblclick', (e) => {
     if (DIMENSIONS.includes(con.type)) dimensionDialog(con);
   }
 });
+id('theme-button').hidden = !HAS_DARK; // a browser without light-dark() stays light (theme-first.js)
 id('more-views').onchange = (e) => {
   if (!editor && e.target.value) view.standard(e.target.value);
   e.target.value = '';

@@ -43,6 +43,8 @@ What it does:
 - **Looking inside**: Section cuts the model open along a plane, with the
   cuts filled in, and X-ray draws it see-through; what is inside is pointed
   at and measured like the outside.
+- **Light or dark**: as the device asks, or as chosen with the button in the
+  top bar (2026-12-05).
 - **Import**: a STEP file as a part of fixed geometry, and the parts of
   another CoreCAD project with their histories.
 - **Shared folders** (live at vibedit.app since 2026-11-29): projects kept by link in folders that are sealed in the
@@ -81,7 +83,7 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 232 tests in 32 pages (2026-11-29); the kernel pages run
+- `python tools/run_tests.py`: 237 tests in 33 pages (2026-12-05); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -1554,6 +1556,55 @@ The last of the four operations, and with it sketches above the ground.
 
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
+
+## Light or dark (2026-12-05)
+
+The owner: a dark mode would not be a bad idea. CoreCAD now has one, on all
+three pages (the tab, the page that watches, the page after signing in).
+
+- **Which one shows.** Dark where the device asks for it
+  (`prefers-color-scheme`), light elsewhere, until the person chooses with
+  the half-filled circle in the top bar (`data-action="theme"`, a switch of
+  the page like the origin planes: not a command). The choice is kept in the
+  browser as `corecad.theme`, for every page; choosing what the device has
+  takes the choice away again, so that the page follows the device. Another
+  tab follows at once.
+- **The styles.** Every colour in `style.css`, `view.html` and
+  `signed-in.html` is a pair: `light-dark(light, dark)`. The light colours
+  are the ones that were there: the light page is the same picture as
+  before, compared pixel by pixel on seven screens. `tools/pair_colours.py`
+  made the dark ones and makes them for a new colour: the same hue with the
+  lightness turned over (paper near black, ink near white, what lies between
+  at its distance from the paper), a colour that signals kept bright, a
+  shadow kept a shadow and made stronger, the greys given a little of the
+  page's teal. A few were then set by hand (the backdrop of a dialog, the
+  light in the middle of the view). `tools/run_tests.py` refuses a colour
+  that stands alone. `--white` is now `--surface`.
+- **What a script draws.** `src/theme.js`: `shade(light, dark)` is asked
+  while drawing, `onTheme` draws the view again at a change. The grid and
+  the origin planes, the sketch's inks, the plates of the numbers
+  (`annotate.js`: `tones`, read while drawing, so that a plate is still the
+  same object and `kindOf` finds its name), the edges of a see-through body
+  (light on the dark page). The solids keep their colours and their light.
+- **Left light on purpose.** A drawing: the sheet is paper, as it will
+  print (`.sheet-paper { color-scheme: light }`), and what is exported does
+  not know of the theme. The QR code.
+- **A picture of the view** (`screenshot`, what an agent looks at) is as
+  the person sees it: on the dark page it is dark.
+- **A browser without `light-dark()`** (Safari before 17.5, Chrome before
+  123) would drop every colour. `src/theme-first.js`, a plain script in the
+  head of each page, gives it the styles again with the light colour of each
+  pair; it stays light and has no button. The same script says the theme
+  before the page is first drawn, so a chosen theme does not flash.
+- Tests: `test/theme.test.html` (the choice and what is kept, a style and a
+  drawn ink changing together, another tab, the first script with and
+  without `light-dark()`). Looked at in dark by eye: the start, a sketch
+  being drawn, a feature's panel, sizes, help, export, colour, a drawing,
+  Connect, Folders, a section and X-ray of the film's engine, a phone's
+  width, the watching page.
+- Not done: a dark sheet for drawings on screen (by choice). Not looked at:
+  a headset (its browser may ask for dark: the marks then take their dark
+  inks), Safari, a real phone.
 
 ## Joints from higher up, every joint at once, joints from the watching page; dialogs on a phone (2026-12-04)
 

@@ -14,14 +14,14 @@
         margin: 0;
         height: 100%;
         font: 14px system-ui, -apple-system, 'Segoe UI', sans-serif;
-        color: #1d3033;
-        background: #e7eeee;
+        color: light-dark(#1d3033, #c4dbdf);
+        background: light-dark(#e7eeee, #232e2e);
       }
       #viewport {
         position: fixed;
         inset: 0;
         overflow: hidden;
-        background: radial-gradient(ellipse at 48% 42%, #f5f8f8, #e7eeee);
+        background: radial-gradient(ellipse at 48% 42%, light-dark(#f5f8f8, #263131), light-dark(#e7eeee, #1c2424));
       }
       .solid-surface,
       .overlay {
@@ -55,36 +55,36 @@
         font-weight: 600;
         padding: 7px 12px;
         border-radius: 8px;
-        background: #ffffffd9;
-        box-shadow: 0 1px 3px #0002;
+        background: light-dark(#ffffffd9, #191e1ed9);
+        box-shadow: 0 1px 3px light-dark(#0002, #0000005f);
       }
       .status {
         padding: 7px 12px;
         border-radius: 8px;
-        background: #ffffffd9;
-        box-shadow: 0 1px 3px #0002;
-        color: #55686c;
+        background: light-dark(#ffffffd9, #191e1ed9);
+        box-shadow: 0 1px 3px light-dark(#0002, #0000005f);
+        color: light-dark(#55686c, #a6bbbf);
       }
       .status.on {
-        color: #0e6b5c;
+        color: light-dark(#0e6b5c, #82d2c0);
       }
       .status.bad {
-        color: #a2431f;
+        color: light-dark(#a2431f, #fe9672);
       }
       button {
         font: inherit;
         padding: 7px 12px;
-        border: 1px solid #c9d6d7;
+        border: 1px solid light-dark(#c9d6d7, #344547);
         border-radius: 8px;
-        background: #fff;
-        color: #1d3033;
+        background: light-dark(#fff, #191e1e);
+        color: light-dark(#1d3033, #c4dbdf);
         cursor: pointer;
       }
       button.primary,
       button.active {
-        background: #0e7b68;
-        border-color: #0e7b68;
-        color: #fff;
+        background: light-dark(#0e7b68, #68c3ae);
+        border-color: light-dark(#0e7b68, #68c3ae);
+        color: light-dark(#fff, #191e1e);
       }
       button.big {
         font-size: 17px;
@@ -97,8 +97,8 @@
         max-width: 420px;
         padding: 10px 14px;
         border-radius: 8px;
-        background: #ffffffd9;
-        box-shadow: 0 1px 3px #0002;
+        background: light-dark(#ffffffd9, #191e1ed9);
+        box-shadow: 0 1px 3px light-dark(#0002, #0000005f);
         font-size: 13px;
         line-height: 1.5;
       }
@@ -114,8 +114,8 @@
         width: min(520px, calc(100% - 48px));
         padding: 22px 24px;
         border-radius: 12px;
-        background: #fffffff2;
-        box-shadow: 0 4px 24px #0003;
+        background: light-dark(#fffffff2, #191e1ef2);
+        box-shadow: 0 4px 24px light-dark(#0003, #00000080);
         line-height: 1.5;
       }
       .ask h1 {
@@ -128,7 +128,7 @@
         margin-top: 10px;
         padding: 9px 10px;
         font: 13px 'SFMono-Regular', Consolas, monospace;
-        border: 1px solid #c9d6d7;
+        border: 1px solid light-dark(#c9d6d7, #344547);
         border-radius: 8px;
       }
       .scanning {
@@ -139,15 +139,15 @@
         align-items: center;
         justify-content: center;
         gap: 12px;
-        background: #10292ce6;
-        color: #fff;
+        background: light-dark(#10292ce6, #c2e0e3e6);
+        color: light-dark(#fff, #191e1e);
         z-index: 5;
       }
       .scanning video {
         max-width: min(92vw, 1100px);
         max-height: 68vh;
         border-radius: 10px;
-        background: #000;
+        background: light-dark(#000, #f0f0f0);
       }
       .scanning p {
         margin: 0;
@@ -157,12 +157,13 @@
         font-size: 16px;
       }
       .scanning p.bad {
-        color: #ffc9a8;
+        color: light-dark(#ffc9a8, #60300c);
       }
       [hidden] {
         display: none !important;
       }
     </style>
+    <script src="./src/theme-first.js"></script>
     <script data-goatcounter="https://h0bb3.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
   <body>
