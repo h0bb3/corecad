@@ -1570,7 +1570,9 @@ sketch on a face.
 The owner, of the engine in the headset: it would be good to have the view
 menu there, to choose Joints and the rest. And then: how is the cut
 controlled there, its plane and its depth; some help in the interface is
-probably needed too.
+probably needed too. And, having tried it in the headset: it works well in
+general, but choosing the plane of the cut is not intuitive and awkward to
+control; do it some other way.
 
 - **The plate.** Under the model, on the side of the head and facing it,
   stands a plate with the switches of the view's bar and, at its end, how
@@ -1583,9 +1585,9 @@ probably needed too.
   and the bar always agree, and B or Y and the plate's X-ray are one
   switch. Section cuts the model through its middle along the origin plane
   most square to the way it is looked at, the head's side away
-  (`knifeSection`), and makes it whole again; A or X held still cuts along
-  the hand. The plate goes with the model, gently, and is as big to the eye
-  wherever the model stands: 20 mm high at half a metre.
+  (`cutThrough`), and makes it whole again; A or X is the same switch. The
+  plate goes with the model, gently, and is as big to the eye wherever the
+  model stands: 20 mm high at half a metre.
 - **The joints.** The joints whose handles the page shows (those of the
   chosen part, or all with Joints) have them in the room: a ring round the
   axis, 35 mm in radius, or an arrow along it, 60 mm long, the chosen
@@ -1602,17 +1604,41 @@ probably needed too.
   and the one undo step are the tab's. The ray ends where the handle was
   taken hold of, moved as far as the part really went. A grip (the model is
   taken hold of) lets go of the joint.
-- **Which comes first** for a ray: the plate or a handle, whichever it comes
-  to first; then the model.
-- **The cut, and where it is.** The plane and the depth of a cut were the
-  hand's from the start (A or X held: the palm chooses the origin plane,
-  the hand's place the depth, the head's side goes), and nothing in the
-  headset said so. Now the hand that cuts says it while it cuts
-  ("YZ  x = 30 mm"), and the help says how. The plate's Section is the
-  quick cut, through the middle; there is no second way to place a cut.
+- **Which comes first** for a ray: the plate, a joint's handle or the arrow
+  on the cut, whichever it comes to first; then the model.
+- **The cut.** At first the hand was a knife (A or X held: the palm chose
+  the origin plane, the hand's place the depth), and after the owner's
+  second question the hand said where it cut. In the headset that was not
+  intuitive, and awkward to control. The knife is gone; a cut is placed as
+  on the screen, and in one way only:
+  - *Its plane.* While the model is cut open the plate has a second row
+    under the switches, as the bar on the screen has: "Cut along", **XY**,
+    **XZ**, **YZ** (the one it lies along is set) and **Flip**, the other
+    half. A plane set there cuts through the middle again, the head's side
+    away, as the bar's does. The row comes and goes with the cut; the
+    switches above it do not move.
+  - *Its depth.* On the cut, in the middle of the model, stands an arrow
+    that points to what is taken away, where the screen has its arrow: 70
+    mm of the room long, in the colour of its axis with a white rim (it
+    stands on the model), a small square round its foot in the plane of
+    the cut. A ray within 14 mm of it ends on it and the cut says where it
+    is ("y = 30 mm"). With the trigger held the cut goes as far along its
+    axis as the hand does, wherever the ray points: not the ray's place on
+    the arrow, as for a joint, because a cut mostly faces the person and
+    its arrow is then seen from the tip, where a ray says nothing of how
+    far along it is. The hand is smoothed as a hand that holds the model
+    is; the cut moves in whole millimetres, stays where it stands until
+    the hand is 0.7 mm from it (`pulledCut`), and stays inside the model.
+  - A or X cuts the model open through its middle and makes it whole
+    again, at once (it was held for the knife, and tapped for whole).
+  - The view tells the headset the cut it shows (`view.section` hands the
+    half on, `sectionOf` reads the section back from it), so a cut made on
+    the screen, by an agent or in the tab a page watches has its row and
+    its arrow too. What a hand does comes back as `xrSection`, as before.
 - **Help.** The plate's last switch, **?**, is the headset's own, not the
   page's. Under the switches it lists what the hands do: trigger, grip,
-  grip and trigger, stick, A or X, B or Y, the plate, a joint. It is there
+  grip and trigger, stick, A or X, B or Y, the plate, a cut, a joint. It
+  is there
   the first time; put away, it stays away in that browser
   (`corecad.xr.help`). The list has an × in its corner that puts it away
   (the owner: one should be able to close the help too; ? did it, and
@@ -1632,25 +1658,36 @@ probably needed too.
   opens the page as a visitor does (the engine), enters the headset, puts
   the help away and brings it back, sets Joints on the plate, turns the
   crank a quarter turn by its ring (the rod and the piston follow), pulls
-  the piston 10 mm by its arrow (the crank follows), undoes both, cuts with
-  the hand and reads what it says, and sets every other switch.
+  the piston 10 mm by its arrow (the crank follows), undoes both, makes the
+  model whole and cuts it again with A, sets the cut's plane and Flip on
+  the plate (the bar on the screen follows), takes the cut 12 mm by its
+  arrow and then to the end of the model, and sets every other switch.
   `tools/e2e_view.py`
   does the same on a watching page, through the relay: Joints, the flap
-  turned in the tab, X-ray, Section. Unit tests: two new in
-  `test/seat.test.html` (the mathematics of a hand on a handle against the
-  screen's; a played session with the plate, its help, the hand that cuts,
-  a ring and an arrow).
+  turned in the tab, X-ray, Section, the cut's plane and its arrow. Unit
+  tests: two new in `test/seat.test.html` (the mathematics of a hand on a
+  handle against the screen's; a played session with the plate, its help,
+  the cut's row and arrow, a ring and an arrow), and `cutThrough`,
+  `pulledCut` and `sectionOf` on their own.
 - Looked at in the stand-in's pictures: the plate reads the right way
   round, its lit and set switches, the rings and the arrow on the engine,
   the dot and the value at the hand's ray, the help under the switches, the
-  cut said at the hand.
-- **Not verified: anything of this in a headset.** Whether the plate stands
-  where a hand reaches it comfortably, whether its letters are big enough
-  in a Quest (the help's are 6.5 mm at half a metre, the smallest there),
-  whether the help is in the way, whether 14 mm is the right reach for a
-  ring, whether a handle
-  held follows the hand steadily enough (a held joint is not smoothed as a
-  held model is): all of that needs a person in a headset.
+  cut's row, and its arrow on each of the three planes and under a hand.
+- **In a headset.** The owner tried it in one (2026-12-05, with the plate,
+  the help and the knife as they then were): it works well in general;
+  choosing the plane of a cut did not (above).
+  What that try said nothing of: whether the help's letters are big enough
+  (6.5 mm at half a metre, the smallest there), whether the help is in the
+  way, whether 14 mm is the right reach for a ring, whether a joint that
+  is held follows the hand steadily enough (it is not smoothed as a held
+  model is).
+- **Not verified: the cut as it is now, in a headset.** Whether the arrow
+  is easy to point at where it stands (a cut that faces the person shows
+  it from the tip: the square and the rim are what is seen), whether
+  pushing and pulling the hand is a natural way to move a cut, whether
+  whole millimetres and the smoothing feel steady or slow, and whether
+  the arrow is in the way of the faces inside (a ray within 14 mm of it
+  is on the arrow, not on the model behind).
 - Not done: the numbers on the model cannot be changed from the headset
   (Dimensions shows them); Fit and the standard views have no meaning
   there. Hands without controllers pinch for a trigger, so the plate and

@@ -1,5 +1,5 @@
 """The model in a headset, on the page itself (src/view/xr.js): the plate under the model with the switches of
-the view's bar and the help, the joints' handles in the room, and the hand that cuts.
+the view's bar and the help, the joints' handles in the room, and the cut: its plane on the plate, its arrow.
 
 Run with: python tools/e2e_headset.py. A headless browser has no headset. test/headset-standin.js is one that
 is not there: enough of WebXR for three.js to hold a session and to draw it, with one eye, to the page's own
@@ -56,32 +56,54 @@ class Headset:
         assert found, f'no switch {name} on the plate: {self.p.js(self.room)["switches"]}'
         return found[0]
 
-    def press(self, name):
-        """Points at a switch of the plate and sets it with the trigger."""
-        at = self.switch(name)['at']
+    def aim(self, where):
+        """Points at a place of the plate (where(): the place, as it is now)."""
+        at = where()
         for _ in range(60):
             # The plate goes with the model, gently, and a hand follows it by eye. Here time only passes with the
             # frames that are played: the hand waits until the plate stands.
             self.point(at)
-            now = self.switch(name)['at']
+            now = where()
             if max(abs(a - b) for a, b in zip(at, now)) < 1e-4:
                 break
             at = now
+
+    def press(self, name):
+        """Points at a switch of the plate and sets it with the trigger."""
+        self.aim(lambda: self.switch(name)['at'])
         self.trigger(True)
         self.trigger(False)
 
     def close(self):
         """Points at the × of the help and pulls the trigger."""
-        at = self.p.js(self.room)['close']
-        assert at, 'the help is not on the plate: it has no ×'
-        for _ in range(60):
-            self.point(at)
-            now = self.p.js(self.room)['close']
-            if max(abs(a - b) for a, b in zip(at, now)) < 1e-4:
-                break
-            at = now
+        assert self.p.js(self.room)['close'], 'the help is not on the plate: it has no ×'
+        self.aim(lambda: self.p.js(self.room)['close'])
         self.trigger(True)
         self.trigger(False)
+
+    def cut(self):
+        """The cut as the headset has it: { plane, at, flip, switches, arrow, ahead }, or None when the model is whole."""
+        return self.p.js(self.room)['cut']
+
+    def cut_press(self, name):
+        """Points at a switch of the cut's row on the plate (XY, XZ, YZ or flip) and sets it with the trigger."""
+        self.aim(lambda: [s for s in self.cut()['switches'] if s['id'] == name][0]['at'])
+        self.trigger(True)
+        self.trigger(False)
+
+    def cut_hold(self):
+        """Points at the arrow on the cut and takes hold of it. Gives what the hand says there."""
+        self.point(self.cut()['arrow'])
+        said = self.p.js(self.room)['says'][1]
+        self.trigger(True)
+        return said
+
+    def cut_move(self, mm):
+        """With the cut held: the hand goes `mm` of the model along the cut's axis from where it points from."""
+        c = self.cut()
+        step = [(b - a) * mm / 10 for a, b in zip(c['arrow'], c['ahead'])]
+        self.p.js(f'headset.hand(1, {json.dumps([a + d for a, d in zip(self.hand, step)])}, {json.dumps([a + d for a, d in zip(c["arrow"], step)])})')
+        self.frames(80)                                 # a hand is smoothed: it has arrived after a second and a half
 
     def handle(self, part):
         found = [h for h in self.p.js(self.room)['handles'] if h['part'] == part]
@@ -142,13 +164,13 @@ def run(p):
     step('Headset is offered where there is one; in it the model stands in front, with the bar\'s switches on a plate under it')
 
     # ---- the help: on the plate until it is put away, and the browser remembers that it was
-    assert h.switch('help')['on'] and room['help'] == ['Trigger', 'Grip', 'Grip + trigger', 'Stick', 'A or X', 'B or Y', 'The plate', 'A joint'], room['help']
+    assert h.switch('help')['on'] and room['help'] == ['Trigger', 'Grip', 'Grip + trigger', 'Stick', 'A or X', 'B or Y', 'The plate', 'A cut', 'A joint'], room['help']
     stood = h.switch('joints')['at']
     h.press('help')
     assert not h.switch('help')['on'] and p.js('corecad.headset.help') == [] and p.js(f'localStorage.getItem("{HELP}")') == 'off'
     assert max(abs(a - b) for a, b in zip(stood, h.switch('joints')['at'])) < 1e-6, 'the switches stay where they are'
     h.press('help')
-    assert h.switch('help')['on'] and len(p.js('corecad.headset.help')) == 8 and p.js(f'localStorage.getItem("{HELP}")') == 'on'
+    assert h.switch('help')['on'] and len(p.js('corecad.headset.help')) == 9 and p.js(f'localStorage.getItem("{HELP}")') == 'on'
     h.close()                                       # the × in the list's corner
     assert not h.switch('help')['on'] and p.js('corecad.headset.help') == [] and p.js('corecad.headset.close') is None
     assert p.js(f'localStorage.getItem("{HELP}")') == 'off'
@@ -185,22 +207,54 @@ def run(p):
     assert joint('o5') == 50
     step('a ring taken hold of with the trigger turns the crank a quarter turn with the hand, an arrow moves the piston 10 mm: one undo step each')
 
-    # ---- A held: the hand is the knife. Its palm chooses the plane, where it is the depth, and it says both
+    # ---- the cut. A: whole, and cut open again. On the plate, under the switches: its plane, and Flip. On the cut: its arrow
+    def bar(name):
+        return p.js(f'document.querySelector(\'#sectionbar [data-on="{name}"]\').classList.contains("on")')
+
     h.frames()
-    p.js('headset.hand(1, [0.03, 1.3, -0.3], [0.03, 1.3, -1])')      # pointing away, upright: the palm faces sideways
+    h.press('joints')                                   # the joints' handles away: they stand where the arrow does
+    assert not on('joints') and p.js('corecad.headset.handles') == []
+    was = p.js('corecad.looking.section')
+    assert was and h.cut()['plane'] == was['plane'] and h.cut()['at'] == was['at'], 'the example is cut open, and the headset has that cut'
     p.js('headset.button(1, 4, true)')
-    h.frames(20)
-    cut = p.js('corecad.looking.section')
-    assert cut['plane'] == 'YZ' and p.js('corecad.headset.says[1]') == f'YZ  x = {cut["at"]} mm', (cut, p.js('corecad.headset.says'))
-    p.js('headset.hand(1, [0.05, 1.3, -0.3], [0.05, 1.3, -1])')      # 20 mm to the side: the cut goes with it
-    h.frames(6)
-    assert p.js('corecad.looking.section.at') == cut['at'] + 20 and p.js('corecad.headset.says[1]') == f'YZ  x = {cut["at"] + 20} mm'
-    p.screenshot(ROOT / '.scratch' / 'e2e_headset_cut.png')
+    h.frames()
     p.js('headset.button(1, 4, false)')
     h.frames()
-    assert p.js('corecad.headset.says[1]') == '' and p.js('corecad.looking.section.at') == cut['at'] + 20, 'let go: the cut stays, and nothing is said'
-    assert h.switch('section')['on']
-    step('A held cuts the model along the hand: the palm chooses the plane, the hand\'s place the depth, and both are said at the hand')
+    assert p.js('corecad.looking.section') is None and h.cut() is None and not h.switch('section')['on'], 'A: whole'
+    p.js('headset.button(1, 4, true)')
+    h.frames(20)                                        # held long: it is still one press
+    p.js('headset.button(1, 4, false)')
+    h.frames()
+    cut = p.js('corecad.looking.section')
+    assert cut and cut['plane'] == 'XZ' and cut['flip'] is True and h.switch('section')['on'], f'A again: cut through its middle, square to the way it is looked at: {cut}'
+    assert [(s['id'], s['on']) for s in h.cut()['switches']] == [('XY', False), ('XZ', True), ('YZ', False), ('flip', True)], h.cut()['switches']
+    h.cut_press('XY')                                   # the plane, as in the bar on the screen: through the middle again
+    cut = p.js('corecad.looking.section')
+    assert cut['plane'] == 'XY' and cut['flip'] is False and bar('XY') and not bar('XZ'), f'from above, the top is taken away: {cut}'
+    assert [(s['id'], s['on']) for s in h.cut()['switches']] == [('XY', True), ('XZ', False), ('YZ', False), ('flip', False)]
+    h.cut_press('flip')
+    now = p.js('corecad.looking.section')
+    assert (now['plane'], now['at'], now['flip']) == ('XY', cut['at'], True) and bar('flip') and h.cut()['flip'] is True, f'the other half, where the cut is: {now}'
+    h.cut_press('flip')
+    assert p.js('corecad.looking.section.flip') is False and not bar('flip')
+    # its depth: the arrow on the cut, held, goes with the hand
+    assert h.cut_hold() == f'z = {cut["at"]} mm', p.js('corecad.headset.says')
+    h.cut_move(-12)
+    assert p.js('corecad.looking.section.at') == cut['at'] - 12 and p.js('corecad.headset.says[1]') == f'z = {cut["at"] - 12} mm', (p.js('corecad.looking.section'), p.js('corecad.headset.says'))
+    assert p.js('+document.getElementById("section-at").value') == cut['at'] - 12, 'the bar on the screen says the same'
+    p.screenshot(ROOT / '.scratch' / 'e2e_headset_cut.png')
+    h.cut_move(-500)                                    # further than the model reaches: the cut stays inside it
+    low = p.js('corecad.looking.section.at')
+    assert cut['at'] - 500 < low < cut['at'] - 12, low
+    h.trigger(False)
+    h.point([0, 1.3, -0.45])
+    assert p.js('corecad.looking.section.at') == low and p.js('corecad.headset.says[1]') == '', 'let go: the cut stays, and nothing is said'
+    h.cut_press('XZ')
+    cut = p.js('corecad.looking.section')
+    assert cut['plane'] == 'XZ' and cut['flip'] is True and h.switch('section')['on']
+    h.press('joints')
+    assert on('joints') and len(p.js('corecad.headset.handles')) == 3
+    step('the cut in the headset: A makes the model whole and cuts it again; the plate has its plane and Flip, as the bar; the arrow on the cut, held, takes it as far as the hand goes')
 
     # ---- the other switches are the bar's own: see-through, the cut, the numbers
     h.frames()

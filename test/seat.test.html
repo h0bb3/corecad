@@ -3,7 +3,7 @@ import {test,eq,ok,near,run} from './harness.js';
 import * as M from '../src/view/camera-math.js';
 import {pack,unpack,packMesh,unpackMesh,packBody,unpackBodies,checkCam,checkInput,createMirror} from '../src/api/mirror.js';
 import {INK,kindOf,between2,beside,line} from '../src/view/annotate.js';
-import {knifeSection,scaleText,twoHands,standing,createXR,xrMode,XR_SCALE,FINE,REWIND_MS,oneEuro,quatEuro,oneHandStep,twoHandsStep,HANDS} from '../src/view/xr.js';
+import {cutThrough,pulledCut,scaleText,twoHands,standing,createXR,xrMode,XR_SCALE,FINE,REWIND_MS,oneEuro,quatEuro,oneHandStep,twoHandsStep,HANDS} from '../src/view/xr.js';
 import {ringFrame,ringPoint,rayOnHandle,holdJoint,handValue,heldPlace} from '../src/view/joint-hand.js';
 import {jointHandle,takeHold,dragValue} from '../src/view/joint-handle.js';
 import {halfSpace} from '../src/view/section.js';
@@ -70,13 +70,19 @@ test('What is drawn over the view remembers where it is in space',()=>{
  line(ctx,[a,p(4,4)],INK.measure);line(ctx,[a,beside(a,0,10)],INK.driving);eq(ctx.rec.length,1,'a line with an end that is only on the screen, or with no length in space, is not put into space');
  const plain={};line(new Proxy(plain,{get:(t,k)=>k in t?t[k]:k==='rec'?undefined:()=>{},set:(t,k,v)=>((t[k]=v),true)}),[a,b]);ok(!('rec' in plain),'nothing is kept unless it is asked for');
 });
-test('The cut a hand makes: along the plane its flat is nearest to, where it is, and the side of the head goes',()=>{
- eq(knifeSection([0.1,0.9,0.2],[3,12.4,7],[0,100,0]),{plane:'XZ',at:12,flip:false});
- eq(knifeSection([0.1,-0.9,0.2],[3,12.6,7],[0,-100,0]),{plane:'XZ',at:13,flip:true},'which way the blade faces does not matter');
- eq(knifeSection([1,0,0],[-4.2,0,0],[50,0,0]).plane,'YZ');eq(knifeSection([0,0.1,-1],[0,0,8],[0,0,-9]),{plane:'XY',at:8,flip:true});
+test('A cut in the headset: through the middle, the side of the head away; pulled by a hand, in whole millimetres',()=>{
+ eq(cutThrough([3,12.4,7],[0,100,0]),{plane:'XZ',at:12,flip:false},'no plane asked for: the one most square to the way the head looks');
+ eq(cutThrough([3,12.6,7],[0,-100,0]),{plane:'XZ',at:13,flip:true});
+ eq(cutThrough([-4.2,0,0],[50,0,0]).plane,'YZ');eq(cutThrough([0,0,8],[0,1,-9]),{plane:'XY',at:8,flip:true});
+ // a plane that is asked for: along it, wherever the head is
+ eq(cutThrough([3,12.4,7],[0,100,0],'XY'),{plane:'XY',at:7,flip:true});eq(cutThrough([3,12.4,7],[0,100,50],'XY'),{plane:'XY',at:7,flip:false});eq(cutThrough([3,12.4,7],[40,100,0],'YZ'),{plane:'YZ',at:3,flip:false});
  // what is left is what the tab's own rule leaves: the head's side is the one taken away
- for(const [blade,tip,eye] of [[[0,1,0],[0,5,0],[0,90,0]],[[0,1,0],[0,5,0],[0,-90,0]],[[0,0,1],[0,0,-3],[0,0,40]],[[1,0,0],[7,0,0],[-40,0,0]]]){
-  const h=halfSpace(knifeSection(blade,tip,eye));ok(h.n[0]*eye[0]+h.n[1]*eye[1]+h.n[2]*eye[2]>h.d,'the head is on the side that is not drawn');}
+ for(const [mid,eye,plane] of [[[0,5,0],[0,90,0]],[[0,5,0],[0,-90,0]],[[0,0,-3],[0,0,40]],[[7,0,0],[-40,0,0]],[[7,2,1],[-40,30,9],'XZ'],[[7,2,1],[-40,30,9],'XY']]){
+  const h=halfSpace(cutThrough(mid,eye,plane));ok(h.n[0]*eye[0]+h.n[1]*eye[1]+h.n[2]*eye[2]>h.d,'the head is on the side that is not drawn');}
+ // pulled: as far as the hand goes, in whole mm; a hand that trembles across a half does not move it; it stays inside the model
+ eq(pulledCut(30,0,30),30);eq(pulledCut(30,12.4,30),42);eq(pulledCut(30,-7.6,30),22);eq(pulledCut(12.5,0.3,12.5),12.5,'it stands where it stood until the hand has moved');eq(pulledCut(12.5,0.9,12.5),13);
+ eq(pulledCut(30,12.6,42),42,'a hand at 42.6 leaves a cut at 42 there');eq(pulledCut(30,12.8,42),43);eq(pulledCut(30,12.4,43),43,'and back at 42.4, one at 43');eq(pulledCut(30,12.2,43),42);
+ eq(pulledCut(30,100,30,0,60),60);eq(pulledCut(30,-100,30,0.4,60),0);eq(pulledCut(30,100,30,0,59.2),60,'to the end of the model, in whole mm');
  eq(scaleText(XR_SCALE),'1 : 1');eq(scaleText(2*XR_SCALE),'2 : 1');eq(scaleText(XR_SCALE/4),'1 : 4');eq(scaleText(2.5*XR_SCALE),'2.5 : 1');eq(scaleText(25*XR_SCALE),'25 : 1');
 });
 test('Two hands move, turn and size the model; it first stands in front of the head, upright, at its real size',()=>{
@@ -186,11 +192,11 @@ test('The headset, with stand-ins for the hands: holding, sizing, pointing, choo
  rays.forEach(r=>r.dispatchEvent({type:'squeezeend'}));tick();near(size(),1,1e-9,'within a few hundredths of its real size it is taken to it');eq(xr.scale,'1 : 1');
  // the stick: bigger about the hand
  pads[1].axes[3]=-1;tick(100);tick(100);ok(size()>1.05);pads[1].axes[3]=0;tick(200);
- // B: see-through. A held: the cut follows the hand; tapped: whole again. The stick pressed: it stands in front again
+ // B: see-through. A: cut open through the middle, once however long it is held; A again: whole. The stick pressed: it stands in front again
  said.length=0;pads[1].buttons[5].pressed=true;tick(100);pads[1].buttons[5].pressed=false;tick(100);eq(said.filter(x=>x[0]==='button'),[['button','xray']]);
- pads[1].buttons[4].pressed=true;tick(100);ok(!said.some(x=>x[0]==='section'),'not at once: it may be a tap');tick(400);
- const cutNow=said.find(x=>x[0]==='section')[1];ok(['XY','XZ','YZ'].includes(cutNow.plane)&&Number.isInteger(cutNow.at)&&typeof cutNow.flip==='boolean',JSON.stringify(cutNow));
- pads[1].buttons[4].pressed=false;tick(100);said.length=0;pads[1].buttons[4].pressed=true;tick(100);pads[1].buttons[4].pressed=false;tick(100);eq(said.filter(x=>x[0]==='section'),[['section',null]]);
+ pads[1].buttons[4].pressed=true;tick(100);tick(400);pads[1].buttons[4].pressed=false;tick(100);
+ const cuts=said.filter(x=>x[0]==='section');eq(cuts.length,1,'once, however long it is held');const cutNow=cuts[0][1];ok(['XY','XZ','YZ'].includes(cutNow.plane)&&Number.isInteger(cutNow.at)&&typeof cutNow.flip==='boolean',JSON.stringify(cutNow));
+ xr.cut(halfSpace(cutNow));said.length=0;pads[1].buttons[4].pressed=true;tick(100);pads[1].buttons[4].pressed=false;tick(100);eq(said.filter(x=>x[0]==='section'),[['section',null]],'the view has a cut: A makes the model whole');xr.cut(null);
  pads[1].buttons[3].pressed=true;tick(100);pads[1].buttons[3].pressed=false;tick(100);near(mid(),[0,1.3,-0.45],1e-9,'in front again');eq(xr.scale,'1 : 1');
  // hands that are put down are not pointed with; the session ends: the model is where it is on the screen
  rays.forEach(r=>r.dispatchEvent({type:'disconnected'}));said.length=0;tick(600);tick(500);ok(said.some(x=>x[0]==='point'&&x[1]===null),'nothing is pointed at any more');
@@ -234,7 +240,8 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
  Object.defineProperty(navigator,'xr',{configurable:true,value:{isSessionSupported:async(m)=>m==='immersive-ar',requestSession:async()=>session}});
  const scene=new T.Scene(),world=new T.Group(),said=[];scene.add(world);localStorage.removeItem('corecad.xr.help');
  const xr=createXR({T,renderer,scene,world,hooks:{box:()=>[[0,0,0],[100,60,40]],first:()=>({t:200}),point:(cam)=>said.push(['point',cam]),click:()=>said.push(['click']),
-  section:(s)=>said.push(['section',s]),button:(n)=>said.push(['button',n]),joint:(...a)=>said.push(['joint',...a])}});
+  section:(s)=>{said.push(['section',s]);if(follow)xr.cut(s&&halfSpace(s));},button:(n)=>said.push(['button',n]),joint:(...a)=>said.push(['joint',...a])}});
+ let follow=false; // the view tells the headset of the cut it shows: here, when this is set
  const items=(on={})=>['dimensions','section','xray','joints'].map(id=>({id,label:id[0].toUpperCase()+id.slice(1),on:!!on[id]}));
  xr.menu(items());ok(xr.plate&&!xr.plate.mesh.visible,'the plate is the headset\'s: the screen has its bar');eq(xr.plate.lay.cells.length,5,'the four of the page, and the headset\'s own ?');
  // the help is on the plate until it is put away: under the switches, every thing the hands do
@@ -279,10 +286,37 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
  aim(1,hand,below(45));tick();ok(Math.abs(line(1).scale.z-0.2)<1e-9,'nothing hangs under the switches now: the ray goes on to the model');
  {const other=createXR({T,renderer,scene:new T.Scene(),world:new T.Group(),hooks:{}});other.menu(items());eq(other.plate.lay.lines,[],'the next headset on this browser starts without it');}
  press(4);eq(xr.plate.lay.lines.length,HANDS.length);eq(localStorage.getItem('corecad.xr.help'),'on');near(cell(0),stood[0],1e-9);ok(lit(4)>120,'and ? shows that it is on');
- // A held: the hand is the knife, and says where it cuts; let go: it says nothing, and the cut stays
- aim(1,hand,[0,1.3,-0.45]);tick();said.length=0;pads[1].buttons[4].pressed=true;tick(100);eq(xr.room.says[1],'','not at once: it may be a tap');tick(400);
- eq(said.filter(x=>x[0]==='section').at(-1),['section',{plane:'YZ',at:150,flip:true}]);eq(xr.room.says[1],'YZ  x = 150 mm');
- pads[1].buttons[4].pressed=false;tick(100);eq(xr.room.says[1],'');ok(!said.some(x=>x[0]==='section'&&x[1]===null),'held long: not a tap');
+ // The model cut open: under the switches the plate has the cut's own row, its plane and Flip; the switches stay where they are
+ {follow=true;const keep=cell(0),tall=xr.plate.lay.h,away=()=>{aim(1,hand,[0,1.3,-0.45]);tick();},tap=(at)=>{aim(1,hand,at);tick();rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});tick();};
+  const litCut=(i)=>{const {lay,canvas}=xr.plate;return canvas.getContext('2d').getImageData(Math.round((lay.cuts[i].x+1.5)*canvas.width/lay.w),Math.round((lay.row+7)*canvas.height/lay.h),1,1).data[1];},told=()=>said.filter(x=>x[0]!=='point');
+  eq(xr.plate.lay.cuts,[]);eq(xr.room.cut,null);xr.cut(halfSpace({plane:'XZ',at:30,flip:true}));away();
+  eq(xr.plate.lay.cuts.map(k=>k.id),['XY','XZ','YZ','flip']);ok(Math.abs(xr.plate.lay.h-tall-17)<1e-9,'17 mm more: '+(xr.plate.lay.h-tall));near(cell(0),keep,1e-9);
+  let c=xr.room.cut;eq([c.plane,c.at,c.flip],['XZ',30,true]);eq(c.switches.map(k=>[k.id,k.on]),[['XY',false],['XZ',true],['YZ',false],['flip',true]]);
+  ok(c.switches.every(k=>k.at[1]<cell(0)[1]-0.005),'under the switches');ok(litCut(1)>120&&litCut(3)>120&&litCut(0)<40&&litCut(2)<40,'the plane it lies along and Flip are set: '+[0,1,2,3].map(litCut));
+  // Flip: the other half of the cut that is there, and back
+  said.length=0;tap(c.switches[3].at);eq(told(),[['section',{plane:'XZ',at:30,flip:false}]]);away();ok(litCut(3)<40&&litCut(1)>120,'Flip is not set now: '+litCut(3));
+  said.length=0;tap(xr.room.cut.switches[3].at);eq(told(),[['section',{plane:'XZ',at:30,flip:true}]]);
+  // another plane: through the middle of the model again, the side of the head away (the head is above it)
+  said.length=0;tap(xr.room.cut.switches[0].at);eq(told(),[['section',{plane:'XY',at:20,flip:false}]]);away();ok(litCut(0)>120&&litCut(1)<40&&litCut(3)<40,'XY is set, and nothing else: '+[0,1,2,3].map(litCut));
+  // on the cut stands an arrow, at the middle of the model, pointing to what is taken away: 70 mm of the room long
+  near(xr.room.cut.arrow,where([50,30,20+35]),1e-9,'up, from the cut');
+  said.length=0;tap(xr.room.cut.switches[1].at);eq(told(),[['section',{plane:'XZ',at:30,flip:true}]]);c=xr.room.cut;near(c.arrow,where([50,30-35,20]),1e-9,'towards the head, from the cut');near(c.ahead,where([50,40-35,20]),1e-9);
+  // between the cut's switches the trigger does nothing
+  said.length=0;tap(M.mul(M.add(c.switches[2].at,c.switches[3].at),0.5));eq(told(),[]);
+  // pointing at the arrow: the ray ends on it and the cut says where it is; the trigger alone moves nothing and chooses nothing
+  said.length=0;aim(1,hand,c.arrow);tick();ok(Math.abs(line(1).scale.z-far(hand,c.arrow))<1e-6,'the ray ends on the arrow: '+line(1).scale.z+', '+far(hand,c.arrow));eq(xr.room.says[1],'y = 30 mm');
+  rays[1].dispatchEvent({type:'selectstart'});tick();tick(80);rays[1].dispatchEvent({type:'selectend'});tick();eq(told(),[]);
+  // held, and the hand goes 20 mm along the cut's axis: the cut goes with the hand, wherever the ray points
+  const step=M.mul(M.sub(c.ahead,c.arrow),2);rays[1].dispatchEvent({type:'selectstart'});tick();aim(1,M.add(hand,step),[0.3,1.5,-1]);rest();
+  eq(said.filter(x=>x[0]==='section').at(-1),['section',{plane:'XZ',at:50,flip:true}]);ok(said.filter(x=>x[0]==='section').every(x=>Number.isInteger(x[1].at)&&x[1].plane==='XZ'&&x[1].flip),'in whole mm, the same cut');
+  eq(xr.room.says[1],'y = 50 mm');near(xr.room.cut.arrow,where([50,50-35,20]),1e-9,'the arrow goes with the cut');ok(!told().some(x=>x[0]==='click'),'nothing is chosen');
+  // a hand that trembles does not move it
+  said.length=0;for(let i=0;i<60;i++){aim(1,M.add(M.add(hand,step),M.mul(step,0.03*Math.sin(i*2*Math.PI*8*0.02))),[0.3,1.5,-1]);tick();}eq(told(),[],'a tremble of 1.2 mm, eight times a second');
+  // further than the model reaches: the cut stays inside it (y from 0 to 60); let go: it stays where it is
+  aim(1,M.add(hand,M.mul(step,10)),[0.3,1.5,-1]);rest();eq(xr.room.cut.at,60);said.length=0;rays[1].dispatchEvent({type:'selectend'});tick();eq(told(),[]);eq(xr.room.says[1],'');
+  aim(1,hand,[0,1.3,-0.45]);rest(10);eq(xr.room.cut.at,60,'the hand goes back without it');
+  // whole again: the row and the arrow are gone, and the switches stand where they stood
+  xr.cut(null);tick();eq(xr.plate.lay.cuts,[]);eq(xr.room.cut,null);ok(Math.abs(xr.plate.lay.h-tall)<1e-9);near(cell(0),keep,1e-9);follow=false;}
  const wide=xr.plate.mesh.scale.x;aim(1,hand,[0,1.3,-0.45]);rays[0].dispatchEvent({type:'squeezestart'});tick();aim(0,[-0.4,1.2,-1],[-0.4,1.2,-2]);rest();rays[0].dispatchEvent({type:'squeezeend'});rest();
  near(where([50,30,20]),[0,1.3,-1.45],1e-6,'the model, a metre further away');p=at();ok(p[2]>-1.45&&p[2]<-1.3&&p[1]<1.28,'the plate with it: '+p);
  ok(xr.plate.mesh.scale.x>wide*2.5,'and bigger there: '+xr.plate.mesh.scale.x/wide);ok(M.dot(normal(),M.unit(M.sub(head,p)))>0.9999);

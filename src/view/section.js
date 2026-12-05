@@ -30,6 +30,14 @@ export function halfSpace(section) {
   return { n, d: section.flip ? -section.at : section.at };
 }
 
+/** The section a half space is of (halfSpace, the other way round); null when its plane is not square to an axis. */
+export function sectionOf(half) {
+  const axis = half.n.findIndex((v) => Math.abs(Math.abs(v) - 1) < 1e-9);
+  if (axis < 0 || half.n.some((v, i) => i !== axis && Math.abs(v) > 1e-9)) return null;
+  const flip = half.n[axis] < 0;
+  return { plane: Object.keys(SECTION_PLANES).find((p) => SECTION_PLANES[p] === axis), at: tidy(flip ? -half.d : half.d), flip };
+}
+
 /** A section in words, for a person and for an agent. */
 export const sectionText = (section) =>
   `cut along ${section.plane} at ${sectionAxis(section)} = ${tidy(section.at)} mm: everything with ${sectionAxis(section)} ${section.flip ? 'below' : 'above'} that is taken away`;

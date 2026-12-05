@@ -9,7 +9,7 @@
 //   grip and trigger of the same hand: fine: the model moves a fifth as far as the hand
 //   stick up, down   bigger, smaller, about the hand
 //   stick pressed    back to its real size, in front of you
-//   A or X held      cut the model open along the hand; tapped: whole again
+//   A or X           cut the model open through its middle, and whole again
 //   B or Y           see-through, and back
 //
 // Under the model stands a plate with the switches the view's bar has on the screen (the page says which:
@@ -18,7 +18,13 @@
 // one, and with its trigger held the part goes with the ray (view/joint-hand.js). The plate's last switch,
 // "?", is the headset's own: under the switches it lists what the hands do (HANDS), until the list's own ×
 // (or ? again) puts it away.
+//
+// With the model cut open the plate has a second row: the plane the cut lies along (XY, XZ or YZ) and Flip, the
+// other half, as the bar on the screen has. On the cut stands an arrow: a hand points at it, and with its
+// trigger held the cut goes with the hand, along the arrow. The view says what cut there is (cut()).
 import * as M from './camera-math.js';
+import { SECTION_PLANES, halfSpace, sectionAxis, sectionOf } from './section.js';
+import { AXIS_COLORS } from './gizmo.js';
 import { rayOnHandle, holdJoint, handValue, heldPlace, ringFrame, ringPoint } from './joint-hand.js';
 
 /** A millimetre of the model is a millimetre of the room. */
@@ -29,24 +35,31 @@ export const HANDS = [
   ['Grip', 'hold the model; both grips: size it and turn it'],
   ['Grip + trigger', 'of one hand: fine, it moves a fifth as far'],
   ['Stick', 'up and down: bigger, smaller; pressed: real size, in front of you'],
-  ['A or X', 'held: your hand is the knife. Your palm chooses the plane of the cut, where the hand is its depth; tapped: whole again'],
+  ['A or X', 'cut open, through the middle; again: whole'],
   ['B or Y', 'see-through'],
   ['The plate', 'under the model: point at a switch and pull the trigger; ? is this list, and its × puts it away'],
+  ['A cut', 'with Section on, the plate has its plane (XY, XZ, YZ) and Flip, the other half. Its depth: point at the arrow on the cut, hold the trigger and move your hand'],
   ['A joint', 'point at its ring or arrow and hold the trigger: the part goes with your hand'],
 ];
 /** Where a browser keeps that the help was put away ('off'). */
 const HELP_KEY = 'corecad.xr.help';
-/** The letter of the axis a cut is square to. */
-const CUT_AXIS = { YZ: 'x', XZ: 'y', XY: 'z' };
 /** The handles of joints, in metres of the room whatever size the model stands at: a ring's radius, an arrow's
  *  length (the chosen part's own: `own` times that), and how near a hand's ray has to pass to be on one. */
 export const HANDLE = { ring: 0.035, arrow: 0.06, own: 1.3, reach: 0.014 };
 const HANDLE_INK = 0xc27a1f,
   HANDLE_HOT = 0xffb24a;
+/** The arrow on a cut, in metres of the room: its length, and the side of the square that lies in the cut round
+ *  its foot (as wide as a hand's ray may pass from the arrow and still be on it). It has the colour of the axis
+ *  the cut moves along, as the arrow on the screen has, with a white rim: it stands on the model. */
+export const CUT_HANDLE = { arrow: 0.07, square: 0.032 };
+/** The cut's own switches on the plate: the three planes, as the bar on the screen has them, and the other half. */
+const CUT_SWITCHES = [...Object.keys(SECTION_PLANES).map((plane) => ({ id: plane, label: plane })), { id: 'flip', label: 'Flip' }];
+const CUT_WORDS = 'Cut along';
 
-// The plate: a row of switches and, at its end, how big the model stands; under the row, the help. Measured
-// in mm; its picture has PLATE.px pixels to the mm, so that it is sharp from an arm's length.
-const PLATE = { h: 20, pad: 2.5, gap: 2, inner: 5, font: 7.5, small: 6.5, px: 5 };
+// The plate: a row of switches and, at its end, how big the model stands; under it, while the model is cut open,
+// the row of the cut (`cut` high); under the rows, the help. Measured in mm; its picture has PLATE.px pixels to
+// the mm, so that it is sharp from an arm's length.
+const PLATE = { h: 20, cut: 17, pad: 2.5, gap: 2, inner: 5, font: 7.5, small: 6.5, px: 5 };
 // The help: at least this wide; a line of it this high; this much between two things and round them all; and
 // the × in its corner that puts it away, this big.
 const HELP = { w: 262, line: 8.6, between: 3.2, pad: 7, gap: 5, close: 11 };
@@ -62,12 +75,15 @@ function rounded(c, x, y, w, h, r) {
 }
 /**
  * Where everything stands on the plate, in mm from its top left corner: { w, h, row, cells: [{ x, w }], scaleAt,
- * lines, keyW, close }. The switches are a row of the height `row` along the top, in the middle of the plate's
- * width; under it the help, when there is one: lines: [{ key, rows: [text], y }], each key in a column `keyW`
- * wide, and close: { x, y, w, h }, the × in its corner that puts it away (null without the help).
- * `c`: a canvas's 2D context, to measure the words with. items: [{ id, label, on }]; help: [[key, text]] or null.
+ * cuts, cutAt, under, lines, keyW, close }. The switches are a row of the height `row` along the top, in the
+ * middle of the plate's width. Under it, with a cut, the cut's row: cuts: [{ id, label, x, w }] (the planes and
+ * 'flip'), its words at cutAt. Under the rows (`under`) the help, when there is one: lines: [{ key, rows: [text],
+ * y }], each key in a column `keyW` wide, and close: { x, y, w, h }, the × in its corner that puts it away (null
+ * without the help).
+ * `c`: a canvas's 2D context, to measure the words with. items: [{ id, label, on }]; help: [[key, text]] or null;
+ * cut: the model is cut open.
  */
-export function layPlate(c, items, help = null) {
+export function layPlate(c, items, help = null, cut = false) {
   plateFont(c, PLATE.font);
   let x = PLATE.pad;
   const cells = items.map((item) => {
@@ -77,16 +93,34 @@ export function layPlate(c, items, help = null) {
   });
   plateFont(c, PLATE.small);
   const row = x + PLATE.inner + c.measureText('1 : 12.5').width + PLATE.pad,
-    lay = { w: row, h: PLATE.h, row: PLATE.h, cells, scaleAt: x + PLATE.inner - PLATE.gap, lines: [], keyW: 0, close: null };
-  if (!help?.length) return lay;
-  lay.w = Math.max(row, HELP.w);
+    lay = { w: row, h: PLATE.h, row: PLATE.h, cells, scaleAt: x + PLATE.inner - PLATE.gap, cuts: [], cutAt: 0, under: PLATE.h, lines: [], keyW: 0, close: null };
+  // the row of the cut: its words, the three planes and, a little apart, the other half
+  let second = 0;
+  if (cut) {
+    let at = PLATE.pad + PLATE.inner + c.measureText(CUT_WORDS).width + PLATE.inner;
+    plateFont(c, PLATE.font);
+    for (const { id, label } of CUT_SWITCHES) {
+      if (id === 'flip') at += PLATE.inner;
+      const w = c.measureText(label).width + 2 * PLATE.inner;
+      lay.cuts.push({ id, label, x: at, w });
+      at += w + PLATE.gap;
+    }
+    second = at - PLATE.gap + PLATE.pad;
+    lay.under = lay.h += PLATE.cut;
+  }
+  // each row in the middle of the plate's width
+  lay.w = Math.max(row, second, help?.length ? HELP.w : 0);
   for (const cell of cells) cell.x += (lay.w - row) / 2;
   lay.scaleAt += (lay.w - row) / 2;
+  for (const cell of lay.cuts) cell.x += (lay.w - second) / 2;
+  lay.cutAt = PLATE.pad + PLATE.inner + (lay.w - second) / 2;
+  if (!help?.length) return lay;
+  plateFont(c, PLATE.small);
   lay.keyW = Math.max(...help.map(([key]) => c.measureText(key).width));
   plateFont(c, PLATE.small, 400);
-  lay.close = { x: lay.w - HELP.pad - HELP.close + 2.5, y: PLATE.h + HELP.pad - 2.5, w: HELP.close, h: HELP.close };
+  lay.close = { x: lay.w - HELP.pad - HELP.close + 2.5, y: lay.under + HELP.pad - 2.5, w: HELP.close, h: HELP.close };
   const room = lay.w - 2 * HELP.pad - lay.keyW - HELP.gap - HELP.close; // the words keep clear of the ×
-  let y = PLATE.h + HELP.pad;
+  let y = lay.under + HELP.pad;
   for (const [key, text] of help) {
     // the words of one thing, on as many lines as they need
     const rows = [''];
@@ -101,9 +135,12 @@ export function layPlate(c, items, help = null) {
   lay.h = y - HELP.between + HELP.pad;
   return lay;
 }
-/** Paints the plate (layPlate's `lay`) into a canvas of lay.w x lay.h mm at PLATE.px pixels to the mm. `hot`: the
- *  switch a hand points at, items.length for the help's ×, or -1; `scale`: how big the model stands ("1 : 1"). */
-export function paintPlate(c, lay, items, hot, scale) {
+/** Where the cut's row begins, down the plate: a little under the switches' own. */
+const cutTop = (lay) => lay.row - 1.5;
+/** Paints the plate (layPlate's `lay`) into a canvas of lay.w x lay.h mm at PLATE.px pixels to the mm. `hot`: what
+ *  a hand points at ('switch:' and a switch's id, 'cut:' and one of the cut's, 'close' for the help's ×), or '';
+ *  `scale`: how big the model stands ("1 : 1"); `cut`: the cut the model has ({ plane, flip }), or null. */
+export function paintPlate(c, lay, items, hot, scale, cut = null) {
   c.setTransform(PLATE.px, 0, 0, PLATE.px, 0, 0);
   c.clearRect(0, 0, lay.w, lay.h);
   rounded(c, 0, 0, lay.w, lay.h, 5);
@@ -112,24 +149,33 @@ export function paintPlate(c, lay, items, hot, scale) {
   c.textBaseline = 'middle';
   c.textAlign = 'center';
   plateFont(c, PLATE.font);
-  items.forEach((item, i) => {
-    const cell = lay.cells[i];
-    if (item.on || i === hot) {
-      rounded(c, cell.x, PLATE.pad, cell.w, lay.row - 2 * PLATE.pad, 3.5);
-      c.fillStyle = item.on ? (i === hot ? '#2aa893' : '#1f8f7d') : 'rgba(255, 255, 255, 0.16)';
+  /** A switch in a row that begins at y and is h high: set, pointed at, or neither. */
+  const cell = (at, y, h, label, on, lit) => {
+    if (on || lit) {
+      rounded(c, at.x, y + PLATE.pad, at.w, h - 2 * PLATE.pad, 3.5);
+      c.fillStyle = on ? (lit ? '#2aa893' : '#1f8f7d') : 'rgba(255, 255, 255, 0.16)';
       c.fill();
     }
-    c.fillStyle = item.on ? '#ffffff' : '#d3e6e1';
-    c.fillText(item.label, cell.x + cell.w / 2, lay.row / 2 + 0.4);
-  });
+    c.fillStyle = on ? '#ffffff' : '#d3e6e1';
+    c.fillText(label, at.x + at.w / 2, y + h / 2 + 0.4);
+  };
+  items.forEach((item, i) => cell(lay.cells[i], 0, lay.row, item.label, item.on, hot === 'switch:' + item.id));
   plateFont(c, PLATE.small);
   c.textAlign = 'left';
   c.fillStyle = '#8fa9a4';
   c.fillText(scale, lay.scaleAt, lay.row / 2 + 0.4);
+  if (lay.cuts.length) {
+    // the row of the cut: along which plane it lies, and which half is shown
+    c.fillText(CUT_WORDS, lay.cutAt, cutTop(lay) + PLATE.cut / 2 + 0.4);
+    c.textAlign = 'center';
+    plateFont(c, PLATE.font);
+    for (const k of lay.cuts) cell(k, cutTop(lay), PLATE.cut, k.label, k.id === 'flip' ? !!cut?.flip : k.id === cut?.plane, hot === 'cut:' + k.id);
+    c.textAlign = 'left';
+  }
   if (!lay.lines.length) return;
-  // the help: a rule under the switches, then each thing a hand does, its name and what it does
+  // the help: a rule under the rows, then each thing a hand does, its name and what it does
   c.fillStyle = 'rgba(255, 255, 255, 0.14)';
-  c.fillRect(HELP.pad, lay.row, lay.w - 2 * HELP.pad, 0.4);
+  c.fillRect(HELP.pad, lay.under, lay.w - 2 * HELP.pad, 0.4);
   for (const line of lay.lines) {
     plateFont(c, PLATE.small);
     c.fillStyle = '#f3fbf9';
@@ -140,7 +186,7 @@ export function paintPlate(c, lay, items, hot, scale) {
   }
   // the × that puts the help away, in its corner
   const x = lay.close,
-    over = hot === items.length,
+    over = hot === 'close',
     arm = 3.3; // how far in from the corners its two strokes begin
   rounded(c, x.x, x.y, x.w, x.h, 3);
   c.fillStyle = over ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.09)';
@@ -247,18 +293,29 @@ export async function xrMode(xr = globalThis.navigator?.xr) {
 }
 
 /**
- * The cut a hand makes: along the origin plane that the hand's flat lies nearest to, where the hand is,
- * and with the side the head is on taken away. All three in the model's own space, in mm.
- * @param {number[]} blade  the normal of the flat of the hand
- * @param {number[]} tip    where the hand is
- * @param {number[]} eye    where the head is
+ * A cut through the middle of the model, with the side the head is on taken away: along `plane`, or, with none
+ * given, along the origin plane that is most square to the way the head looks at the model. All in the model's
+ * own space, in mm.
+ * @param {number[]} mid  the middle of the model
+ * @param {number[]} eye  where the head is
+ * @param {'XY'|'XZ'|'YZ'|null} plane
  * @returns {{ plane: 'XY'|'XZ'|'YZ', at: number, flip: boolean }} as view/section.js has it
  */
-export function knifeSection(blade, tip, eye) {
-  const axis = [0, 1, 2].reduce((best, i) => (Math.abs(blade[i]) > Math.abs(blade[best]) ? i : best), 0),
-    at = Math.round(tip[axis]);
+export function cutThrough(mid, eye, plane = null) {
+  const look = M.sub(eye, mid),
+    axis = plane ? SECTION_PLANES[plane] : [0, 1, 2].reduce((best, i) => (Math.abs(look[i]) > Math.abs(look[best]) ? i : best), 0),
+    at = Math.round(mid[axis]);
   // not flipped, what is left is everything up to `at` along the axis: right when the head is beyond it
   return { plane: ['YZ', 'XZ', 'XY'][axis], at, flip: eye[axis] < at };
+}
+/**
+ * Where a cut is when the hand that holds it has gone `moved` mm along its axis (in the model's space) from where
+ * it took hold, at `at0`: in whole millimetres, inside the model ([lo, hi] along the axis). A hand trembles: a
+ * cut that stands at `now` stays there until the hand is more than 0.7 mm from it.
+ */
+export function pulledCut(at0, moved, now, lo = -Infinity, hi = Infinity) {
+  const v = at0 + moved;
+  return Math.abs(v - now) > 0.7 ? Math.min(Math.ceil(hi), Math.max(Math.floor(lo), Math.round(v))) : now;
 }
 
 /** Where the model stands when two hands that held it at a0 and b0 are at a1 and b1: moved, turned and sized with them. */
@@ -320,7 +377,6 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     placed = false,
     pointer = 1,
     lastPoint = 0,
-    lastCut = 0,
     lastTime = 0,
     pointedAt = null, // where the ray of the pointing hand was, a metre along it, when it was last told
     hold = null, // while the model is held: { hands: [i] | [i, j], filters, prev: the smoothed hands a frame ago, history: [{ t, m }] }
@@ -329,10 +385,13 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     plate = null, // the plate: { canvas, c, texture, mesh, lay, at: where it stands, big: how many times its size, and what is painted on it: stale, hot, scale }
     box = null, // the model's box, as it was in the last frame
     lastHead = null,
+    cut = null, // the cut the model has, as the view shows it: { plane, at, flip } (view/section.js), or null
+    arrow = null, // the arrow on the cut, in the model's space: { object, ink, pane, at: its foot, n: the way it points, size }
     handles = []; // the handles of the joints: [{ j, at, size (in the model's mm), object, ink }]
   const camera = new T.PerspectiveCamera(60, 1, 0.02, 60),
     hands = [],
     tmp = new T.Vector3(),
+    tmpColor = new T.Color(),
     handleGroup = new T.Group(); // in the model's space
   handleGroup.visible = false;
   world.add(handleGroup);
@@ -422,10 +481,22 @@ export function createXR({ T, renderer, scene, world, hooks }) {
   function menu(list) {
     const said = (list ?? []).map((x) => ({ id: String(x.id), label: String(x.label), on: !!x.on })),
       next = said.length ? [...said, { id: 'help', label: '?', on: help }] : [],
-      same = next.length === items.length && next.every((x, i) => x.id === items[i].id && x.label === items[i].label);
+      same = next.length === items.length && next.every((x, i) => x.id === items[i].id && x.label === items[i].label),
+      set = same && next.every((x, i) => x.on === items[i].on);
     items = next;
     if (!same) makePlate();
-    if (plate) plate.stale = true;
+    if (plate && !set) plate.stale = true;
+    paint();
+  }
+  /** The cut the model has, as the view shows it: the half that stays (view/section.js, halfSpace), or null: whole. */
+  function cutIs(half) {
+    const next = half ? sectionOf(half) : null,
+      row = !next !== !cut,
+      said = row || (!!next && (next.plane !== cut.plane || next.flip !== cut.flip));
+    cut = next;
+    if (said) for (const hand of hands) hand.pull = null; // another cut than the one a hand took hold of
+    if (row) makePlate(); // its row comes or goes
+    if (plate && said) plate.stale = true;
     paint();
   }
   /** The plate is made for its switches and for the help, if that is on. It stays where the last one stood. */
@@ -441,7 +512,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     if (!items.length) return;
     const canvas = document.createElement('canvas'),
       c = canvas.getContext('2d'),
-      lay = layPlate(c, items, help ? HANDS : null);
+      lay = layPlate(c, items, help ? HANDS : null, !!cut);
     canvas.width = Math.ceil(lay.w * PLATE.px);
     canvas.height = Math.ceil(lay.h * PLATE.px);
     // The middle of the row of switches is where the plate stands and what it turns about: the switches do
@@ -453,7 +524,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     mesh.renderOrder = 28;
     mesh.visible = !!session;
     scene.add(mesh);
-    plate = { canvas, c, texture, mesh, lay, at: was?.at ?? null, big: was?.big ?? 1, stale: true, hot: -1, scale: '' };
+    plate = { canvas, c, texture, mesh, lay, at: was?.at ?? null, big: was?.big ?? 1, stale: true, hot: '', scale: '' };
     if (plate.at && lastHead) aimPlate(lastHead);
   }
   /** The plate where it stands, as big as it is there, facing the head. */
@@ -466,18 +537,17 @@ export function createXR({ T, renderer, scene, world, hooks }) {
   /** Paints the plate when what it says has changed: a switch, the one a hand points at, how big the model stands. */
   function paint() {
     if (!plate) return;
-    const hot = Math.max(-1, ...hands.map((h) => (h.over?.kind === 'plate' ? h.over.index : -1))),
+    const hot = hands.map((h) => (h.over?.kind === 'plate' ? h.over.spot : '')).find(Boolean) ?? '',
       scale = scaleText(factor());
     if (!plate.stale && hot === plate.hot && scale === plate.scale) return;
     Object.assign(plate, { stale: false, hot, scale });
-    paintPlate(plate.c, plate.lay, items, hot, scale);
+    paintPlate(plate.c, plate.lay, items, hot, scale, cut);
     plate.texture.needsUpdate = true;
   }
   /** Once a frame: the plate stands at the model's foot, on the side of the head, and faces the head. It goes
    *  with the model, gently, and is as big to the eye wherever the model stands: its real size at half a metre. */
   function standPlate(head, dt) {
     if (!plate) return;
-    box = hooks.box?.() ?? null; // each frame: a part that moves on its joint moves the box, and the plate goes with it
     const lo = box?.[0] ?? [-10, -10, 0],
       hi = box?.[1] ?? [10, 10, 10],
       mid = new T.Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).applyMatrix4(world.matrixWorld);
@@ -505,8 +575,8 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     }
     aimPlate(head);
   }
-  /** Where a hand's ray (in the room) meets the plate: { kind: 'plate', index, reach }, or null. index: the switch
-   *  there, items.length on the help's ×, or -1. */
+  /** Where a hand's ray (in the room) meets the plate: { kind: 'plate', spot, reach }, or null. spot: what is
+   *  there, as paintPlate has it: 'switch:' and a switch's id, 'cut:' and one of the cut's, 'close', or ''. */
   function onPlate(from, d) {
     if (!plate?.at) return null;
     const e = plate.mesh.matrixWorld.elements,
@@ -519,7 +589,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     if (Math.abs(facing) < 1e-6) return null;
     const t = tmp.copy(plate.at).sub(from).dot(normal) / facing;
     if (t <= 0 || t > 3) return null;
-    // from the middle of the row of switches: across, and up (the help hangs below)
+    // from the middle of the row of switches: across, and up (the rest hangs below)
     const hit = from.clone().addScaledVector(d, t).sub(plate.at),
       x = hit.dot(right),
       y = hit.dot(up),
@@ -531,8 +601,12 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       down = lay.row / 2 - (y / h) * lay.h,
       no = lay.close,
       near = 1.5,
-      onClose = no && mm >= no.x - near && mm <= no.x + no.w + near && down >= no.y - near && down <= no.y + no.h + near;
-    return { kind: 'plate', index: down <= lay.row ? lay.cells.findIndex((c) => mm >= c.x && mm <= c.x + c.w) : onClose ? items.length : -1, reach: t };
+      among = (cells) => cells.findIndex((c) => mm >= c.x && mm <= c.x + c.w);
+    let spot = '';
+    if (down <= lay.row) spot = among(lay.cells) < 0 ? '' : 'switch:' + items[among(lay.cells)].id;
+    else if (down <= lay.under) spot = among(lay.cuts) < 0 ? '' : 'cut:' + lay.cuts[among(lay.cuts)].id;
+    else if (no && mm >= no.x - near && mm <= no.x + no.w + near && down >= no.y - near && down <= no.y + no.h + near) spot = 'close';
+    return { kind: 'plate', spot, reach: t };
   }
   /** The help comes or goes, and the browser remembers which. */
   function setHelp(on) {
@@ -546,21 +620,30 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     makePlate();
     paint();
   }
-  /** A switch of the plate is set. */
-  function press(index) {
-    if (index === items.length && help) return setHelp(false); // the × of the help
-    const item = items[index];
-    if (!item) return;
-    if (item.id === 'help') return setHelp(!help); // the headset's own switch
-    if (item.id !== 'section') return hooks.button?.(item.id);
-    if (item.on) return hooks.section?.(null);
-    // cut through the middle of the model, along the plane that is most square to the way the person looks at it
+  /** A cut through the middle of the model, the head's side away: along a plane, or the one the head looks at most squarely. */
+  function throughMiddle(plane = null) {
     const inverse = new T.Matrix4().copy(world.matrixWorld).invert(),
       lo = box?.[0] ?? [-10, -10, 0],
       hi = box?.[1] ?? [10, 10, 10],
       mid = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2),
       eye = (lastHead ?? new T.Vector3()).clone().applyMatrix4(inverse).toArray();
-    hooks.section?.(knifeSection(M.sub(eye, mid), mid, eye));
+    return cutThrough(mid, eye, plane);
+  }
+  /** What a hand points at on the plate is set (onPlate's spot). */
+  function press(spot) {
+    if (spot === 'close') return help && setHelp(false); // the × of the help
+    const colon = spot.indexOf(':'),
+      id = spot.slice(colon + 1);
+    if (spot.startsWith('cut:')) {
+      // the cut's own row: another plane (through the middle again, as on the screen), or the other half
+      if (cut) hooks.section?.(id === 'flip' ? { ...cut, flip: !cut.flip } : throughMiddle(id));
+      return;
+    }
+    const item = items.find((x) => x.id === id);
+    if (!item || colon < 0) return;
+    if (id === 'help') return setHelp(!help); // the headset's own switch
+    if (id !== 'section') return hooks.button?.(id);
+    hooks.section?.(item.on ? null : throughMiddle());
   }
 
   // ---- the handles of the joints
@@ -632,6 +715,91 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       h.ink.opacity = hot ? 1 : 0.85;
     }
   }
+  // ---- the arrow on the cut
+  /** An arrow of the length 1 along z, with a square in the plane it stands on, round its foot. */
+  function cutArrow() {
+    shaftShape ??= new T.CylinderGeometry(0.035, 0.035, 0.78, 10).rotateX(Math.PI / 2).translate(0, 0, 0.39);
+    headShape ??= new T.ConeGeometry(0.09, 0.22, 14).rotateX(Math.PI / 2).translate(0, 0, 0.89);
+    const k = CUT_HANDLE.square / CUT_HANDLE.arrow / 2, // half the square's side
+      frame = (inner, outer) => new T.RingGeometry(inner * Math.SQRT2, outer * Math.SQRT2, 4, 1, Math.PI / 4), // a square one, its sides along x and y
+      ink = new T.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.95, side: T.DoubleSide }),
+      rim = new T.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.9, side: T.DoubleSide }),
+      pane = new T.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.2, side: T.DoubleSide }),
+      object = new T.Group(),
+      parts = [
+        [new T.PlaneGeometry(2 * k, 2 * k), pane, 26],
+        // the rim: the same shapes a little bigger, drawn first
+        [frame(k - 0.065, k + 0.02), rim, 26.2],
+        [new T.CylinderGeometry(0.06, 0.06, 0.8, 10).rotateX(Math.PI / 2).translate(0, 0, 0.4), rim, 26.2],
+        [new T.ConeGeometry(0.13, 0.3, 14).rotateX(Math.PI / 2).translate(0, 0, 0.885), rim, 26.2],
+        [frame(k - 0.045, k), ink, 26.4],
+        [shaftShape, ink, 26.4],
+        [headShape, ink, 26.4],
+      ];
+    for (const [shape, material, order] of parts) {
+      const part = new T.Mesh(shape, material);
+      part.renderOrder = order;
+      object.add(part);
+    }
+    handleGroup.add(object);
+    return { object, ink, pane, at: [0, 0, 0], n: [0, 0, 1], size: 1 };
+  }
+  /** Once a frame: the arrow stands on the cut, in the middle of the model, and points to what is taken away (as the
+   *  one on the screen does); as big in the room whatever size the model stands at, and lit under a hand. */
+  function standArrow(size) {
+    if (!cut) {
+      if (arrow) arrow.object.visible = false;
+      return;
+    }
+    arrow ??= cutArrow();
+    const half = halfSpace(cut),
+      lo = box?.[0] ?? [-10, -10, 0],
+      hi = box?.[1] ?? [10, 10, 10],
+      mid = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2),
+      hot = hands.some((x) => x.pull || x.over?.kind === 'cut');
+    Object.assign(arrow, { n: half.n, at: M.sub(mid, M.mul(half.n, M.dot(half.n, mid) - half.d)), size: CUT_HANDLE.arrow / size });
+    arrow.object.visible = true;
+    arrow.object.position.set(...arrow.at);
+    arrow.object.quaternion.setFromUnitVectors(tmp.set(0, 0, 1), new T.Vector3(...half.n));
+    arrow.object.scale.setScalar(arrow.size);
+    arrow.ink.color.set(AXIS_COLORS[SECTION_PLANES[cut.plane]]).lerp(tmpColor.set(0xffffff), hot ? 0.5 : 0);
+    arrow.pane.color.copy(arrow.ink.color);
+  }
+  /** The arrow of the cut, when a ray of the model's space is on it: { kind: 'cut', reach }, or null. */
+  function onCut(r, size) {
+    if (!cut || !arrow) return null;
+    const met = rayOnHandle(r, { type: 'slider', at: arrow.at, along: arrow.n }, arrow.size, HANDLE.reach / size);
+    return met && { kind: 'cut', reach: met.t * size };
+  }
+  const cutText = () => `${sectionAxis(cut)} = ${+cut.at.toFixed(2)} mm`;
+  /** A hand takes hold of the cut by its arrow: from now the cut goes as far along its axis as the hand does. */
+  function holdCut(hand) {
+    if (!cut) return;
+    const axis = SECTION_PLANES[cut.plane],
+      smooth = oneEuro(), // of the hand in the room, in metres: a hand is never still
+      // how far along the cut's axis the smoothed hand is, in the model's own space (mm)
+      along = (time) =>
+        new T.Vector3(...smooth(tmp.setFromMatrixPosition(hand.ray.matrixWorld).toArray(), time / 1000)).applyMatrix4(new T.Matrix4().copy(world.matrixWorld).invert()).getComponent(axis);
+    hand.pull = { plane: cut.plane, flip: cut.flip, axis, along, from: along(lastTime), at0: cut.at, at: cut.at, sent: cut.at, said: 0 };
+  }
+  /** Once a frame while a hand holds the cut: the cut goes with the (smoothed) hand, and the page is told (not more
+   *  than twenty times a second). */
+  function pulling(hand, time, head) {
+    const g = hand.pull;
+    g.at = pulledCut(g.at0, g.along(time) - g.from, g.at, box?.[0]?.[g.axis], box?.[1]?.[g.axis]);
+    if (g.at !== g.sent && time - g.said > 50) {
+      g.said = time;
+      g.sent = g.at;
+      hooks.section?.({ plane: g.plane, at: g.at, flip: g.flip });
+    }
+    // the ray ends at the foot of the arrow, which goes with the cut, and the cut says where it is
+    const place = new T.Vector3(...arrow.at).applyMatrix4(world.matrixWorld);
+    hand.line.scale.z = Math.min(3, place.distanceTo(tmp.setFromMatrixPosition(hand.ray.matrixWorld)));
+    hand.dot.position.copy(place);
+    hand.dot.visible = true;
+    say(hand, cutText(), place, head);
+  }
+
   const valueText = (type, value) => `${+value.toFixed(2)}${type === 'revolute' ? '°' : ' mm'}`;
   /** What a hand's label says, over a point of the room: where the joint stands whose handle the hand is on. '': nothing. */
   function say(hand, text, at, head) {
@@ -680,14 +848,16 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     hand.dot.visible = true;
     say(hand, valueText(g.type, stands), place, head);
   }
-  /** The hand lets go of the joint it holds: the part stays where it got to. A handle that was only touched
-   *  (the trigger, and nothing moved) is not told of at all, as a click on one on the screen is not. */
+  /** The hand lets go of what it holds by a handle. A joint: the part stays where it got to; a handle that was only
+   *  touched (the trigger, and nothing moved) is not told of at all, as a click on one on the screen is not. The
+   *  cut: it stays where the hand took it. */
   function letGo(hand) {
-    const g = hand.turn;
-    if (!g) return;
-    hand.turn = null;
-    if (g.told || g.value !== g.value0) hooks.joint?.(g.part, g.value, true);
-    pulse(hand, 0.25, 15);
+    const pulled = hand.pull,
+      g = hand.turn;
+    hand.pull = hand.turn = null;
+    if (pulled && cut && pulled.at !== pulled.sent) hooks.section?.({ plane: pulled.plane, at: pulled.at, flip: pulled.flip });
+    if (g && (g.told || g.value !== g.value0)) hooks.joint?.(g.part, g.value, true);
+    if (pulled || g) pulse(hand, 0.25, 15);
   }
 
   function makeHands() {
@@ -699,7 +869,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
         ),
         dot = new T.Mesh(new T.SphereGeometry(0.0035, 12, 8), new T.MeshBasicMaterial({ color: 0xf1a449, depthTest: false, transparent: true })), // transparent: drawn in its order, over the plate
         plaque = document.createElement('canvas'),
-        hand = { i, ray, line, dot, source: null, trigger: false, grip: false, was: {}, cutFrom: 0, cut: '', reach: 1.5, hit: false, met: 0, over: null, turn: null, label: null };
+        hand = { i, ray, line, dot, source: null, trigger: false, grip: false, was: {}, reach: 1.5, hit: false, met: 0, over: null, turn: null, pull: null, label: null };
       plaque.width = 520;
       plaque.height = 88;
       const texture = new T.CanvasTexture(plaque),
@@ -720,7 +890,6 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       ray.addEventListener('disconnected', () => {
         hand.source = null;
         hand.trigger = hand.grip = false;
-        hand.cut = '';
         letGo(hand);
         hand.over = null;
         grab();
@@ -731,7 +900,12 @@ export function createXR({ T, renderer, scene, world, hooks }) {
         pointer = i;
         if (hand.over?.kind === 'plate') {
           // on the plate: a switch, and nothing of the model behind it
-          press(hand.over.index);
+          press(hand.over.spot);
+          return pulse(hand);
+        }
+        if (hand.over?.kind === 'cut') {
+          // on the arrow of the cut: the hand takes hold of the cut, until the trigger is let go
+          holdCut(hand);
           return pulse(hand);
         }
         if (hand.over?.kind === 'joint') {
@@ -762,7 +936,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
   }
 
   /** The buttons and the stick of a hand, once a frame. */
-  function controls(hand, time, dt, head) {
+  function controls(hand, time, dt) {
     const pad = hand.source?.gamepad;
     if (!pad) return;
     const down = (n) => !!pad.buttons[n]?.pressed,
@@ -770,19 +944,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       at = new T.Vector3().setFromMatrixPosition(hand.ray.matrixWorld);
     if (now.stick && !hand.was.stick) placed = false; // stood in front again, at its real size
     if (now.through && !hand.was.through) hooks.button?.('xray');
-    if (now.cut && !hand.was.cut) hand.cutFrom = time;
-    if (now.cut && time - hand.cutFrom > 250 && time - lastCut > 60) {
-      lastCut = time;
-      const inverse = new T.Matrix4().copy(world.matrixWorld).invert(),
-        blade = new T.Vector3(1, 0, 0).transformDirection(hand.ray.matrixWorld).transformDirection(inverse),
-        tip = at.clone().applyMatrix4(inverse),
-        eye = head.clone().applyMatrix4(inverse),
-        cut = knifeSection(blade.toArray(), tip.toArray(), eye.toArray());
-      hand.cut = `${cut.plane}  ${CUT_AXIS[cut.plane]} = ${cut.at} mm`; // said at the hand, while it cuts
-      hooks.section?.(cut);
-    }
-    if (!now.cut) hand.cut = '';
-    if (!now.cut && hand.was.cut && time - hand.cutFrom <= 250) hooks.section?.(null); // a tap: whole again
+    if (now.cut && !hand.was.cut) hooks.section?.(cut ? null : throughMiddle()); // cut open, through the middle; again: whole
     hand.was = now;
     // the stick: bigger and smaller, about the hand
     const y = pad.axes.length >= 4 ? pad.axes[3] : pad.axes[1] ?? 0;
@@ -815,13 +977,15 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       if (plate) plate.at = null; // the plate is stood there with it, at once
     }
     for (const hand of hands) hand.ray.updateMatrixWorld(true);
-    for (const hand of hands) controls(hand, time, dt, head);
+    for (const hand of hands) controls(hand, time, dt);
     if (hold) carry(time);
     world.updateMatrixWorld(true);
     const size = factor();
     lastHead = head;
+    box = hooks.box?.() ?? null; // each frame: a part that moves on its joint moves the box, and the plate goes with it
     standPlate(head, dt);
     sizeHandles(size);
+    standArrow(size);
     hooks.frame?.(head, size);
     // what each hand's ray meets, and what the pointing hand points at
     for (const hand of hands) {
@@ -836,21 +1000,24 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       }
       const cam = camOf(hand),
         { o: from, d } = rayOf(hand);
+      const r = M.ray(cam.view, cam.vp, ...cam.p);
       if (hand.turn) {
-        turning(hand, M.ray(cam.view, cam.vp, ...cam.p), time, head);
+        turning(hand, r, time, head);
         continue;
       }
-      // The plate and the handles of the joints come before the model: a ray ends on them, and what is behind is
-      // not pointed at. Of the two, the one the ray comes to first.
-      const onSwitch = onPlate(from, d),
-        onJoint = handles.length ? onHandle(M.ray(cam.view, cam.vp, ...cam.p), size) : null;
-      hand.over = onSwitch && onJoint ? (onJoint.reach <= onSwitch.reach ? onJoint : onSwitch) : onSwitch ?? onJoint;
+      if (hand.pull) {
+        pulling(hand, time, head);
+        continue;
+      }
+      // The plate, the handles of the joints and the arrow on the cut come before the model: a ray ends on them, and
+      // what is behind is not pointed at. Of them, the one the ray comes to first.
+      hand.over = [handles.length ? onHandle(r, size) : null, onCut(r, size), onPlate(from, d)].filter(Boolean).sort((a, b) => a.reach - b.reach)[0] ?? null;
       if (hand.over) {
         hand.line.scale.z = Math.min(3, hand.over.reach);
         hand.dot.position.copy(from).addScaledVector(d, hand.over.reach);
         hand.dot.visible = true;
         const j = hand.over.kind === 'joint' ? hand.over.h.j : null;
-        say(hand, j ? valueText(j.type, j.value) : '', hand.dot.position, head);
+        say(hand, j ? valueText(j.type, j.value) : hand.over.kind === 'cut' ? cutText() : '', hand.dot.position, head);
         if (hand.i === pointer && pointedAt) {
           lastPoint = time;
           pointedAt = null;
@@ -887,8 +1054,6 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       pointedAt = null;
       hooks.point?.(null);
     }
-    // a hand that cuts says where: the plane, and how deep
-    for (const hand of hands) if (hand.cut && hand.source) say(hand, hand.cut, tmp.setFromMatrixPosition(hand.ray.matrixWorld), head);
     paint();
     renderer.render(scene, camera);
   }
@@ -955,6 +1120,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     },
     menu,
     joints,
+    cut: cutIs,
     /** For the tests: the plate as it stands ({ mesh, lay }, or null), and the handles ([{ j, at, size, object }]). */
     get plate() {
       return plate && { mesh: plate.mesh, lay: plate.lay, canvas: plate.canvas };
@@ -966,7 +1132,8 @@ export function createXR({ T, renderer, scene, world, hooks }) {
      *  of each of the plate's; handles: [{ part, type, value, at, ahead }], a place on each joint's handle and one a
      *  quarter turn further round a ring (the way a positive turn goes) or 10 mm of the model along an arrow.
      *  And what is read there: says, what stands at each hand; help, the things the help lists; close, where the
-     *  help's × is (null without the help). */
+     *  help's × is (null without the help). cut: the cut the model has, { plane, at, flip, switches: [{ id, on, at }]
+     *  (its row on the plate), arrow: a place on its arrow, ahead: 10 mm of the model further along its axis }. */
     get room() {
       // a place of the plate, mm from its left edge and down from its top, in the room
       const out = (p) => new T.Vector3(...p).applyMatrix4(world.matrixWorld).toArray(),
@@ -977,6 +1144,15 @@ export function createXR({ T, renderer, scene, world, hooks }) {
         help: plate?.lay.lines.map((line) => line.key) ?? [],
         close: plate?.at && plate.lay.close ? onPlateAt(plate.lay.close.x + plate.lay.close.w / 2, plate.lay.close.y + plate.lay.close.h / 2) : null, // the help's ×
         switches: plate?.at ? items.map((item, i) => ({ id: item.id, on: item.on, at: on(plate.lay, i) })) : [],
+        cut:
+          cut && arrow
+            ? {
+                ...cut,
+                switches: plate?.at ? plate.lay.cuts.map((k) => ({ id: k.id, on: k.id === 'flip' ? cut.flip : k.id === cut.plane, at: onPlateAt(k.x + k.w / 2, cutTop(plate.lay) + PLATE.cut / 2) })) : [],
+                arrow: out(M.add(arrow.at, M.mul(arrow.n, arrow.size / 2))),
+                ahead: out(M.add(M.add(arrow.at, M.mul(arrow.n, arrow.size / 2)), [0, 1, 2].map((i) => (i === SECTION_PLANES[cut.plane] ? 10 : 0)))),
+              }
+            : null,
         handles: handles.map((h) => {
           const { e1, e2 } = ringFrame(h.j.along),
             place = (more) => (h.j.type === 'revolute' ? ringPoint(h.at, e1, e2, h.size, 0.5 + (more * Math.PI) / 2) : M.add(h.at, M.mul(h.j.along, h.size / 2 + more * 10)));

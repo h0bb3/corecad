@@ -194,7 +194,7 @@ def run(b, port):
     hv.wait('corecadView.view.xr.active && document.getElementById("xr").classList.contains("active")', timeout=20)
     hs.start()
     assert [x['id'] for x in hv.js('corecadView.view.xr.room.switches')] == ['section', 'xray', 'joints', 'help'], 'the switches of this page\'s bar, and the help'
-    assert hv.js('!document.getElementById("hands").hidden && document.querySelectorAll("#hands div").length') == 8, 'what the hands do, to read before the headset is put on'
+    assert hv.js('!document.getElementById("hands").hidden && document.querySelectorAll("#hands div").length') == 9, 'what the hands do, to read before the headset is put on'
     assert hv.js('corecadView.view.xr.room.handles') == [], 'the tab shows no handle, and Joints is not set there'
     hs.press('joints')
     assert hs.switch('joints')['on'] and hs.handle(flap)['type'] == 'revolute' and hs.handle(flap)['value'] == 0
@@ -212,10 +212,26 @@ def run(b, port):
     hs.press('xray')
     p.wait('corecad.looking.xray === false')
     hv.wait('corecadView.seen.xray === false')
+    hs.press('joints')                              # the ring away: it stands where the cut's arrow will
+    hv.wait('corecadView.view.xr.room.handles.length === 0')
     hs.press('section')
     p.wait('corecad.looking.section && Number.isFinite(corecad.looking.section.at)')
     hv.wait('!!corecadView.seen.half')
-    assert hs.switch('section')['on']
+    hs.frames()                                     # the arrow is stood on the cut in the next frame
+    cut = p.js('corecad.looking.section')
+    assert hs.switch('section')['on'] and [hs.cut()[k] for k in ('plane', 'at', 'flip')] == [cut[k] for k in ('plane', 'at', 'flip')], 'the cut the tab made, with its row on the plate'
+    hs.cut_press('YZ')                              # its plane, set there, is the tab's
+    p.wait('corecad.looking.section.plane === "YZ"')
+    hv.wait('corecadView.view.xr.room.cut.plane === "YZ"')
+    hs.frames()
+    at = p.js('corecad.looking.section.at')
+    hs.cut_hold()                                   # and its depth: the arrow, held, with the hand
+    hs.cut_move(7)
+    p.wait(f'corecad.looking.section.at === {at + 7}')
+    hv.wait(f'corecadView.view.xr.room.cut.at === {at + 7}')
+    hs.trigger(False)
+    hs.point([0, 1.3, -0.45])
+    assert p.js('corecad.looking.section.at') == at + 7
     hs.press('section')
     p.wait('corecad.looking.section === null')
     hv.wait('corecadView.seen.half === null')

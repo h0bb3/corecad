@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8"><title>Looking inside</title><script type="module">
 import {test,eq,ok,near,throws,run} from './harness.js';
-import {checkSection,halfSpace,halfSpaceIn,rayRange,cutOutline,reachAlong,sectionText,sectionAxis} from '../src/view/section.js';
+import {checkSection,halfSpace,halfSpaceIn,rayRange,cutOutline,reachAlong,sectionText,sectionAxis,sectionOf} from '../src/view/section.js';
 import {buildPickData,pickFace,pickEdge,countHits} from '../src/view/pick3d.js';
 import * as Mat from '../src/core/mat.js';
 
@@ -20,6 +20,9 @@ test('A section is a plane square to an axis, a place along it and the side that
  eq(halfSpace({plane:'XY',at:20,flip:false}),{n:[0,0,1],d:20},'what is above z = 20 is gone: z <= 20 stays');
  eq(halfSpace({plane:'XZ',at:5,flip:true}),{n:[0,-1,0],d:-5},'flipped: y >= 5 stays');
  eq(halfSpace({plane:'YZ',at:-3,flip:false}),{n:[1,0,0],d:-3});
+ // and back: the section a half is of
+ for(const s of [{plane:'XY',at:20,flip:false},{plane:'XZ',at:5,flip:true},{plane:'YZ',at:-3,flip:false},{plane:'YZ',at:0,flip:true},{plane:'XY',at:-12.5,flip:true}])eq(sectionOf(halfSpace(s)),s);
+ eq(sectionOf({n:[0.6,0.8,0],d:1}),null,'a plane that is not square to an axis is no section');
  eq(sectionAxis({plane:'YZ'}),'x');
  eq(sectionText({plane:'XY',at:20,flip:false}),'cut along XY at z = 20 mm: everything with z above that is taken away');
  eq(sectionText({plane:'XZ',at:0,flip:true}),'cut along XZ at y = 0 mm: everything with y below that is taken away');

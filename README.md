@@ -89,16 +89,17 @@ and its own place.
   against the trembling of the hand, and stays where it was held when the
   grip is let go; a trigger points and chooses, and the
   other trigger held with it gives the distance between two things; A or X
-  held makes the hand a knife: the palm chooses the plane of the cut (the
-  origin plane it lies nearest to), where the hand is its depth, and both
-  are said at the hand; tapped, the model is whole again. B or Y makes it
-  see-through. Under the model stands a plate with the switches of the
-  view's bar (Dimensions, Measure, Section, X-ray, Joints) and the size the
-  model stands at: point at one and pull the trigger. Its **?** lists what
-  the hands do, there in the headset, until the list's **×** puts it away. A
-  joint that
-  shows its handle has it in the room, a ring or an arrow: point at it, hold
-  the trigger, and the part goes with the hand. What is pointed at there is
+  cuts the model open through its middle, and makes it whole again; B or Y
+  makes it see-through. Under the model stands a plate with the switches of
+  the view's bar (Dimensions, Measure, Section, X-ray, Joints) and the size
+  the model stands at: point at one and pull the trigger. While the model
+  is cut open the plate has a second row, as the bar on the screen has: the
+  plane the cut lies along (XY, XZ, YZ) and **Flip**, the other half. On
+  the cut stands an arrow: point at it, hold the trigger, and the cut goes
+  as far as the hand does. The plate's **?** lists what the hands do, there
+  in the headset, until the list's **×** puts it away. A joint that shows
+  its handle has it in the room, a ring or an arrow: point at it, hold the
+  trigger, and the part goes with the hand. What is pointed at there is
   what an agent takes "this" to mean.
 - **On another device**: when the tab is connected (**Connect**), the dialog
   shows a QR code. A headset or a phone that opens it shows this tab's model,

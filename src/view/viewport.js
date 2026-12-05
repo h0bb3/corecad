@@ -735,6 +735,7 @@ export function createViewport(host, callbacks = {}) {
     section(half) {
       const was = !!cut;
       cut = half;
+      xr?.cut(cut); // in the headset the plate has the cut's plane, and the cut its arrow
       aim();
       if (was !== !!cut) buildSolids();
       else buildCut();
@@ -793,7 +794,8 @@ export function createViewport(host, callbacks = {}) {
         return xr?.scale ?? '1 : 1';
       },
       /** The switches of the plate that stands under the model in the headset: [{ id, label, on }]. One that is set
-       *  there is told to xrButton(id); 'section' cuts the model open or makes it whole (xrSection). */
+       *  there is told to xrButton(id); 'section' cuts the model open or makes it whole (xrSection), and so do the
+       *  plane and the other half in the row the plate has while the model is cut, and the arrow on the cut. */
       menu(items) {
         xrMenu = items ?? [];
         xr?.menu(xrMenu);
@@ -806,7 +808,7 @@ export function createViewport(host, callbacks = {}) {
       },
       /** For the tests: where in the room a hand has to point (view/xr.js, room). */
       get room() {
-        return xr?.room ?? { says: [], help: [], close: null, switches: [], handles: [] };
+        return xr?.room ?? { says: [], help: [], close: null, switches: [], cut: null, handles: [] };
       },
     },
     planes(on) {
@@ -962,6 +964,7 @@ export function createViewport(host, callbacks = {}) {
       });
       xr.menu(xrMenu);
       xr.joints(xrJoints);
+      xr.cut(cut);
       resize();
       buildSolids();
       highlightsNow();
