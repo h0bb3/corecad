@@ -1614,7 +1614,10 @@ probably needed too.
   page's. Under the switches it lists what the hands do: trigger, grip,
   grip and trigger, stick, A or X, B or Y, the plate, a joint. It is there
   the first time; put away, it stays away in that browser
-  (`corecad.xr.help`). The switches stand where they stood when it comes or
+  (`corecad.xr.help`). The list has an × in its corner that puts it away
+  (the owner: one should be able to close the help too; ? did it, and
+  nothing showed that), and ? brings it back. The switches stand where they
+  stood when it comes or
   goes; a ray ends on the list too, and chooses nothing through it. The
   words are written once (`HANDS` in `src/view/xr.js`): the watching page's
   list, read before the headset shows the model, is made from them.

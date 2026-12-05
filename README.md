@@ -95,7 +95,8 @@ and its own place.
   see-through. Under the model stands a plate with the switches of the
   view's bar (Dimensions, Measure, Section, X-ray, Joints) and the size the
   model stands at: point at one and pull the trigger. Its **?** lists what
-  the hands do, there in the headset, until it is put away. A joint that
+  the hands do, there in the headset, until the list's **×** puts it away. A
+  joint that
   shows its handle has it in the room, a ring or an arrow: point at it, hold
   the trigger, and the part goes with the hand. What is pointed at there is
   what an agent takes "this" to mean.

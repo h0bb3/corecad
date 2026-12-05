@@ -806,7 +806,7 @@ export function createViewport(host, callbacks = {}) {
       },
       /** For the tests: where in the room a hand has to point (view/xr.js, room). */
       get room() {
-        return xr?.room ?? { says: [], help: [], switches: [], handles: [] };
+        return xr?.room ?? { says: [], help: [], close: null, switches: [], handles: [] };
       },
     },
     planes(on) {

@@ -268,6 +268,11 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
  // on the help the ray ends too, and its trigger does nothing: what is behind is not chosen through it
  const below=(mm)=>new T.Vector3(0,-mm/xr.plate.lay.h,0).applyMatrix4(xr.plate.mesh.matrixWorld).toArray();
  aim(1,hand,below(45));tick();ok(Math.abs(line(1).scale.z-far(hand,below(45)))<1e-6,'on the help');said.length=0;rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});eq(said,[]);
+ // the × in the help's corner puts it away: lit under the ray, and with the trigger the list is gone; ? brings it back
+ {const no=xr.room.close,keep=cell(0);ok(no&&no[1]<cell(0)[1],'under the switches, in the corner: '+no);aim(1,hand,no);tick();ok(Math.abs(line(1).scale.z-far(hand,no))<1e-6,'the ray ends on it');
+  const px=xr.plate.canvas.getContext('2d').getImageData(Math.round((xr.plate.lay.close.x+1.2)*xr.plate.canvas.width/xr.plate.lay.w),Math.round((xr.plate.lay.close.y+5.5)*xr.plate.canvas.height/xr.plate.lay.h),1,1).data[1];ok(px>60,'lit: '+px);
+  said.length=0;rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});tick();eq(xr.plate.lay.lines,[]);eq(xr.room.close,null);eq(localStorage.getItem('corecad.xr.help'),'off');near(cell(0),keep,1e-9);eq(said,[]);
+  aim(1,hand,cell(4));tick();rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});tick();eq(xr.plate.lay.lines.length,HANDS.length);ok(xr.room.close);}
  // ? puts the help away and brings it back: the switches stay where they are, and the browser remembers
  const stood=[cell(0),cell(3)],press=(i)=>{aim(1,hand,cell(i));tick();rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});tick();};
  press(4);eq(xr.plate.lay.lines,[]);eq(xr.plate.lay.h,xr.plate.lay.row);eq(localStorage.getItem('corecad.xr.help'),'off');near(cell(0),stood[0],1e-9);near(cell(3),stood[1],1e-9);eq(said,[],'the page is not told: the help is the headset\'s');

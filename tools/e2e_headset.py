@@ -70,6 +70,19 @@ class Headset:
         self.trigger(True)
         self.trigger(False)
 
+    def close(self):
+        """Points at the × of the help and pulls the trigger."""
+        at = self.p.js(self.room)['close']
+        assert at, 'the help is not on the plate: it has no ×'
+        for _ in range(60):
+            self.point(at)
+            now = self.p.js(self.room)['close']
+            if max(abs(a - b) for a, b in zip(at, now)) < 1e-4:
+                break
+            at = now
+        self.trigger(True)
+        self.trigger(False)
+
     def handle(self, part):
         found = [h for h in self.p.js(self.room)['handles'] if h['part'] == part]
         assert found, f'no handle for {part}: {self.p.js(self.room)["handles"]}'
@@ -136,7 +149,12 @@ def run(p):
     assert max(abs(a - b) for a, b in zip(stood, h.switch('joints')['at'])) < 1e-6, 'the switches stay where they are'
     h.press('help')
     assert h.switch('help')['on'] and len(p.js('corecad.headset.help')) == 8 and p.js(f'localStorage.getItem("{HELP}")') == 'on'
-    step('the plate lists what the hands do; its ? puts the list away and brings it back, and the browser remembers')
+    h.close()                                       # the × in the list's corner
+    assert not h.switch('help')['on'] and p.js('corecad.headset.help') == [] and p.js('corecad.headset.close') is None
+    assert p.js(f'localStorage.getItem("{HELP}")') == 'off'
+    h.press('help')
+    assert h.switch('help')['on'] and p.js('corecad.headset.close')
+    step('the plate lists what the hands do; the list\'s × puts it away, ? brings it back (and puts it away too), and the browser remembers')
 
     # ---- Joints, set on the plate: the handles of every joint stand in the room
     h.press('joints')
