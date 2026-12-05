@@ -193,7 +193,8 @@ def run(b, port):
     hv.click('#xr')
     hv.wait('corecadView.view.xr.active && document.getElementById("xr").classList.contains("active")', timeout=20)
     hs.start()
-    assert [x['id'] for x in hv.js('corecadView.view.xr.room.switches')] == ['section', 'xray', 'joints'], 'the switches of this page\'s bar'
+    assert [x['id'] for x in hv.js('corecadView.view.xr.room.switches')] == ['section', 'xray', 'joints', 'help'], 'the switches of this page\'s bar, and the help'
+    assert hv.js('!document.getElementById("hands").hidden && document.querySelectorAll("#hands div").length') == 8, 'what the hands do, to read before the headset is put on'
     assert hv.js('corecadView.view.xr.room.handles') == [], 'the tab shows no handle, and Joints is not set there'
     hs.press('joints')
     assert hs.switch('joints')['on'] and hs.handle(flap)['type'] == 'revolute' and hs.handle(flap)['value'] == 0

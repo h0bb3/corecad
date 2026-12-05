@@ -3,7 +3,7 @@ import {test,eq,ok,near,run} from './harness.js';
 import * as M from '../src/view/camera-math.js';
 import {pack,unpack,packMesh,unpackMesh,packBody,unpackBodies,checkCam,checkInput,createMirror} from '../src/api/mirror.js';
 import {INK,kindOf,between2,beside,line} from '../src/view/annotate.js';
-import {knifeSection,scaleText,twoHands,standing,createXR,xrMode,XR_SCALE,FINE,REWIND_MS,oneEuro,quatEuro,oneHandStep,twoHandsStep} from '../src/view/xr.js';
+import {knifeSection,scaleText,twoHands,standing,createXR,xrMode,XR_SCALE,FINE,REWIND_MS,oneEuro,quatEuro,oneHandStep,twoHandsStep,HANDS} from '../src/view/xr.js';
 import {ringFrame,ringPoint,rayOnHandle,holdJoint,handValue,heldPlace} from '../src/view/joint-hand.js';
 import {jointHandle,takeHold,dragValue} from '../src/view/joint-handle.js';
 import {halfSpace} from '../src/view/section.js';
@@ -232,11 +232,13 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
  const session={addEventListener:(k,f)=>k==='end'&&(ended=f),end(){ended();}};
  const renderer={xr:{enabled:false,setReferenceSpaceType(){},async setSession(){},getController:(i)=>rays[i],getReferenceSpace:()=>({})},setAnimationLoop:(f)=>(loop=f),render(){}};
  Object.defineProperty(navigator,'xr',{configurable:true,value:{isSessionSupported:async(m)=>m==='immersive-ar',requestSession:async()=>session}});
- const scene=new T.Scene(),world=new T.Group(),said=[];scene.add(world);
+ const scene=new T.Scene(),world=new T.Group(),said=[];scene.add(world);localStorage.removeItem('corecad.xr.help');
  const xr=createXR({T,renderer,scene,world,hooks:{box:()=>[[0,0,0],[100,60,40]],first:()=>({t:200}),point:(cam)=>said.push(['point',cam]),click:()=>said.push(['click']),
   section:(s)=>said.push(['section',s]),button:(n)=>said.push(['button',n]),joint:(...a)=>said.push(['joint',...a])}});
  const items=(on={})=>['dimensions','section','xray','joints'].map(id=>({id,label:id[0].toUpperCase()+id.slice(1),on:!!on[id]}));
- xr.menu(items());ok(xr.plate&&!xr.plate.mesh.visible,'the plate is the headset\'s: the screen has its bar');eq(xr.plate.lay.cells.length,4);
+ xr.menu(items());ok(xr.plate&&!xr.plate.mesh.visible,'the plate is the headset\'s: the screen has its bar');eq(xr.plate.lay.cells.length,5,'the four of the page, and the headset\'s own ?');
+ // the help is on the plate until it is put away: under the switches, every thing the hands do
+ eq(xr.plate.lay.lines.map(l=>l.key),HANDS.map(h=>h[0]));ok(xr.plate.lay.h>xr.plate.lay.row+60&&xr.plate.lay.lines.every(l=>l.rows.length>=1&&l.rows.every(r=>r)),'each has its words: '+xr.plate.lay.h);
  await xr.enter();ok(xr.plate.mesh.visible);
  const pads=[0,1].map(()=>({buttons:Array.from({length:6},()=>({pressed:false})),axes:[0,0,0,0],hapticActuators:[{pulse(){}}]}));
  const head=[0,1.6,0],frame=(t)=>loop(t,{getViewerPose:()=>({transform:{position:{x:head[0],y:head[1],z:head[2]},orientation:{x:0,y:0,z:0,w:1}}})});
@@ -253,7 +255,7 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
  ok(M.dot(normal(),M.unit(M.sub(head,p)))>0.9999,'it faces the head');
  // pointing at a switch: the ray ends on the plate, the model behind is not pointed at, and the trigger sets the switch, not a choice
  const spot=(mm)=>new T.Vector3(mm/xr.plate.lay.w-0.5,0,0).applyMatrix4(xr.plate.mesh.matrixWorld).toArray(),cell=(i)=>spot(xr.plate.lay.cells[i].x+xr.plate.lay.cells[i].w/2);
- const lit=(i)=>{const {lay,canvas}=xr.plate;return canvas.getContext('2d').getImageData(Math.round((lay.cells[i].x+1.5)*canvas.width/lay.w),canvas.height/2,1,1).data[1];};
+ const lit=(i)=>{const {lay,canvas}=xr.plate;return canvas.getContext('2d').getImageData(Math.round((lay.cells[i].x+1.5)*canvas.width/lay.w),Math.round(lay.row/2*canvas.height/lay.h),1,1).data[1];};
  said.length=0;aim(1,hand,cell(2));tick();ok(Math.abs(line(1).scale.z-far(hand,cell(2)))<1e-6,'the ray is drawn as far as the plate');near(dots()[1].position.toArray(),cell(2),1e-6);
  eq(said.filter(x=>x[0]==='point'),[['point',null]]);ok(lit(2)>40&&lit(2)<100&&lit(0)<40,'the switch pointed at is lit: '+lit(2)+', '+lit(0));
  rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});eq(said.filter(x=>x[0]!=='point'),[['button','xray']]);
@@ -263,6 +265,19 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
  xr.menu(items({xray:true,section:true}));said.length=0;rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});eq(said,[['section',null]]);
  // between the switches the trigger does nothing; the plate goes with the model, and is as big to the eye further away
  aim(1,hand,spot(xr.plate.lay.cells[1].x-1.25));tick();ok(Math.abs(line(1).scale.z-far(hand,spot(xr.plate.lay.cells[1].x-1.25)))<1e-6,'on the plate');said.length=0;rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});eq(said,[]);
+ // on the help the ray ends too, and its trigger does nothing: what is behind is not chosen through it
+ const below=(mm)=>new T.Vector3(0,-mm/xr.plate.lay.h,0).applyMatrix4(xr.plate.mesh.matrixWorld).toArray();
+ aim(1,hand,below(45));tick();ok(Math.abs(line(1).scale.z-far(hand,below(45)))<1e-6,'on the help');said.length=0;rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});eq(said,[]);
+ // ? puts the help away and brings it back: the switches stay where they are, and the browser remembers
+ const stood=[cell(0),cell(3)],press=(i)=>{aim(1,hand,cell(i));tick();rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});tick();};
+ press(4);eq(xr.plate.lay.lines,[]);eq(xr.plate.lay.h,xr.plate.lay.row);eq(localStorage.getItem('corecad.xr.help'),'off');near(cell(0),stood[0],1e-9);near(cell(3),stood[1],1e-9);eq(said,[],'the page is not told: the help is the headset\'s');
+ aim(1,hand,below(45));tick();ok(Math.abs(line(1).scale.z-0.2)<1e-9,'nothing hangs under the switches now: the ray goes on to the model');
+ {const other=createXR({T,renderer,scene:new T.Scene(),world:new T.Group(),hooks:{}});other.menu(items());eq(other.plate.lay.lines,[],'the next headset on this browser starts without it');}
+ press(4);eq(xr.plate.lay.lines.length,HANDS.length);eq(localStorage.getItem('corecad.xr.help'),'on');near(cell(0),stood[0],1e-9);ok(lit(4)>120,'and ? shows that it is on');
+ // A held: the hand is the knife, and says where it cuts; let go: it says nothing, and the cut stays
+ aim(1,hand,[0,1.3,-0.45]);tick();said.length=0;pads[1].buttons[4].pressed=true;tick(100);eq(xr.room.says[1],'','not at once: it may be a tap');tick(400);
+ eq(said.filter(x=>x[0]==='section').at(-1),['section',{plane:'YZ',at:150,flip:true}]);eq(xr.room.says[1],'YZ  x = 150 mm');
+ pads[1].buttons[4].pressed=false;tick(100);eq(xr.room.says[1],'');ok(!said.some(x=>x[0]==='section'&&x[1]===null),'held long: not a tap');
  const wide=xr.plate.mesh.scale.x;aim(1,hand,[0,1.3,-0.45]);rays[0].dispatchEvent({type:'squeezestart'});tick();aim(0,[-0.4,1.2,-1],[-0.4,1.2,-2]);rest();rays[0].dispatchEvent({type:'squeezeend'});rest();
  near(where([50,30,20]),[0,1.3,-1.45],1e-6,'the model, a metre further away');p=at();ok(p[2]>-1.45&&p[2]<-1.3&&p[1]<1.28,'the plate with it: '+p);
  ok(xr.plate.mesh.scale.x>wide*2.5,'and bigger there: '+xr.plate.mesh.scale.x/wide);ok(M.dot(normal(),M.unit(M.sub(head,p)))>0.9999);
@@ -292,7 +307,7 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
  const ringNow=where(ringPoint(j.at,[1,0,0],[0,0,-1],xr.handles[1].size,0));const ringThen=where(ringPoint(j.at,[1,0,0],[0,0,-1],xr.handles[1].size,Math.PI/6));aim(1,hand,ringNow);tick();said.length=0;rays[1].dispatchEvent({type:'selectstart'});aim(1,hand,ringThen);tick(60);xr.joints([]);eq(said.filter(x=>x[0]==='joint'),[['joint','p1',160,false],['joint','p1',160,true]]);eq(xr.handles.length,0);
  // the session ends: neither is on the screen
  rays[1].dispatchEvent({type:'selectend'});session.end();ok(!xr.active&&!xr.plate.mesh.visible&&!world.children.some(c=>c.visible&&c.isGroup));
- xr.menu([]);eq(xr.plate,null,'no switches: no plate');
+ xr.menu([]);eq(xr.plate,null,'no switches: no plate');localStorage.removeItem('corecad.xr.help');
  delete navigator.xr;
 });
 run();

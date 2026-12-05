@@ -1,5 +1,5 @@
 """The model in a headset, on the page itself (src/view/xr.js): the plate under the model with the switches of
-the view's bar, and the joints' handles in the room.
+the view's bar and the help, the joints' handles in the room, and the hand that cuts.
 
 Run with: python tools/e2e_headset.py. A headless browser has no headset. test/headset-standin.js is one that
 is not there: enough of WebXR for three.js to hold a session and to draw it, with one eye, to the page's own
@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
 KEY = 'corecad.autosave.v1'
+HELP = 'corecad.xr.help'                        # where a browser keeps that the help was put away
 STANDIN = (ROOT / 'test' / 'headset-standin.js').read_text(encoding='utf-8')
 RIGHT = [0.22, 1.3, -0.02]                      # where the hand that points is, in the room (metres)
 LEFT = ([-0.3, 1.0, 0], [-0.3, 0, -0.2])        # the other one hangs, pointing at the floor
@@ -57,7 +58,15 @@ class Headset:
 
     def press(self, name):
         """Points at a switch of the plate and sets it with the trigger."""
-        self.point(self.switch(name)['at'])
+        at = self.switch(name)['at']
+        for _ in range(60):
+            # The plate goes with the model, gently, and a hand follows it by eye. Here time only passes with the
+            # frames that are played: the hand waits until the plate stands.
+            self.point(at)
+            now = self.switch(name)['at']
+            if max(abs(a - b) for a, b in zip(at, now)) < 1e-4:
+                break
+            at = now
         self.trigger(True)
         self.trigger(False)
 
@@ -94,7 +103,7 @@ def run(p):
     Headset.wear(p)
     p.goto('index.html?headset=1')
     p.wait('window.corecadReady && window.corecad && !corecad.busy', timeout=120)
-    p.js(f'localStorage.removeItem("{KEY}")')
+    p.js(f'localStorage.removeItem("{KEY}"); localStorage.removeItem("{HELP}")')
     p.goto('index.html?headset=2')
     p.wait('location.search.includes("headset=2") && window.corecadReady && window.corecad && !corecad.busy && corecad.build && corecad.build.bodies.length === 8', timeout=120)
     p.wait('document.querySelector("#save-state").textContent.trim() === "An example"')
@@ -108,8 +117,8 @@ def run(p):
     h.start()
     room = p.js('corecad.headset')
     assert room['scale'] == '1 : 1', room['scale']
-    assert [s['id'] for s in room['switches']] == ['dimensions', 'measure', 'section', 'xray', 'joints'], room['switches']
-    assert all(s['on'] is on(s['id']) for s in room['switches']) and h.switch('section')['on'], 'as the bar: the example is cut open, and the plate says so'
+    assert [s['id'] for s in room['switches']] == ['dimensions', 'measure', 'section', 'xray', 'joints', 'help'], room['switches']
+    assert all(s['on'] is on(s['id']) for s in room['switches'] if s['id'] != 'help') and h.switch('section')['on'], 'as the bar: the example is cut open, and the plate says so'
     plate = [s['at'] for s in room['switches']]
     assert all(1.0 < a[1] < 1.3 and -0.45 < a[2] < -0.2 for a in plate), f'under the model, towards the head: {plate}'
     assert all(a[0] < b[0] for a, b in zip(plate, plate[1:])), 'in the order of the bar, from the left'
@@ -118,6 +127,16 @@ def run(p):
     h.frames()
     p.screenshot(ROOT / '.scratch' / 'e2e_headset.png')
     step('Headset is offered where there is one; in it the model stands in front, with the bar\'s switches on a plate under it')
+
+    # ---- the help: on the plate until it is put away, and the browser remembers that it was
+    assert h.switch('help')['on'] and room['help'] == ['Trigger', 'Grip', 'Grip + trigger', 'Stick', 'A or X', 'B or Y', 'The plate', 'A joint'], room['help']
+    stood = h.switch('joints')['at']
+    h.press('help')
+    assert not h.switch('help')['on'] and p.js('corecad.headset.help') == [] and p.js(f'localStorage.getItem("{HELP}")') == 'off'
+    assert max(abs(a - b) for a, b in zip(stood, h.switch('joints')['at'])) < 1e-6, 'the switches stay where they are'
+    h.press('help')
+    assert h.switch('help')['on'] and len(p.js('corecad.headset.help')) == 8 and p.js(f'localStorage.getItem("{HELP}")') == 'on'
+    step('the plate lists what the hands do; its ? puts the list away and brings it back, and the browser remembers')
 
     # ---- Joints, set on the plate: the handles of every joint stand in the room
     h.press('joints')
@@ -147,6 +166,23 @@ def run(p):
     assert call('undo')['undone'] == 'Turn Crankshaft to 140°', 'and one'
     assert joint('o5') == 50
     step('a ring taken hold of with the trigger turns the crank a quarter turn with the hand, an arrow moves the piston 10 mm: one undo step each')
+
+    # ---- A held: the hand is the knife. Its palm chooses the plane, where it is the depth, and it says both
+    h.frames()
+    p.js('headset.hand(1, [0.03, 1.3, -0.3], [0.03, 1.3, -1])')      # pointing away, upright: the palm faces sideways
+    p.js('headset.button(1, 4, true)')
+    h.frames(20)
+    cut = p.js('corecad.looking.section')
+    assert cut['plane'] == 'YZ' and p.js('corecad.headset.says[1]') == f'YZ  x = {cut["at"]} mm', (cut, p.js('corecad.headset.says'))
+    p.js('headset.hand(1, [0.05, 1.3, -0.3], [0.05, 1.3, -1])')      # 20 mm to the side: the cut goes with it
+    h.frames(6)
+    assert p.js('corecad.looking.section.at') == cut['at'] + 20 and p.js('corecad.headset.says[1]') == f'YZ  x = {cut["at"] + 20} mm'
+    p.screenshot(ROOT / '.scratch' / 'e2e_headset_cut.png')
+    p.js('headset.button(1, 4, false)')
+    h.frames()
+    assert p.js('corecad.headset.says[1]') == '' and p.js('corecad.looking.section.at') == cut['at'] + 20, 'let go: the cut stays, and nothing is said'
+    assert h.switch('section')['on']
+    step('A held cuts the model along the hand: the palm chooses the plane, the hand\'s place the depth, and both are said at the hand')
 
     # ---- the other switches are the bar's own: see-through, the cut, the numbers
     h.frames()
@@ -187,7 +223,7 @@ def run(p):
     step('the headset taken off: the page shows the model as before, with what was set on the plate')
 
     p.click('#joints')
-    p.js(f'localStorage.removeItem("{KEY}")')
+    p.js(f'localStorage.removeItem("{KEY}"); localStorage.removeItem("{HELP}")')
     errors = [e for e in p.errors() if 'favicon' not in e]
     assert not errors, errors
     print('ALL HEADSET CHECKS PASSED')

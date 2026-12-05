@@ -72,9 +72,11 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
 
 - **The headset**: updated 2026-11-29; the owner reports that the in-page
   QR scanner (`view.html`, Scan a code) reads the code there now. Since
-  2026-12-05 the view's switches stand on a plate under the model and the
-  joints have their handles in the room (STATUS.md "The bar and the joints,
-  in the headset"). No headset has seen it: `tools/e2e_headset.py` plays a
+  2026-12-05 the view's switches stand on a plate under the model, with a
+  ? that lists what the hands do, the joints have their handles in the room
+  and a hand that cuts says the plane and the depth (STATUS.md "The bar and
+  the joints, in the headset"). What the hands do is written once, `HANDS`
+  in `src/view/xr.js`. No headset has seen it: `tools/e2e_headset.py` plays a
   session on the real page against `test/headset-standin.js`, which draws
   what one eye would see to the page's canvas. Its pictures are in
   `.scratch/e2e_headset*.png`; the page's own overlay lies over them.
@@ -84,7 +86,7 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
 - **Not tried by hand**: import of a STEP file from another CAD program;
   revolve with a rise (threads) printed; in the headset: numbers on the
   model, the cut, see-through, fine placement (grip + trigger), the plate
-  and the joints' handles.
+  with its help, and the joints' handles.
 - **Drawings** (2026-11-28, STATUS.md "Drawings for the workshop" and
   "Drawings by hand", "Section views"): made by the agent or by hand on the
   sheet, ISO 7200 title block, notes, tolerances, sections, details, angles,

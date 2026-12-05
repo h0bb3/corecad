@@ -10,6 +10,7 @@ import { relayUrl } from './api/bridge.js';
 import { unpackMesh, unpackBodies } from './api/mirror.js';
 import { codeFrom, createScanner } from './view/scan.js';
 import { jointHandle, handleAt, takeHold, dragValue, drawJointHandle } from './view/joint-handle.js';
+import { HANDS } from './view/xr.js';
 
 const id = (x) => document.getElementById(x);
 // The code of the tab that is watched: in the address behind the #, or the one this browser watched last.
@@ -115,6 +116,16 @@ const view = createViewport(id('viewport'), {
   ready: () =>
     view.xr.mode().then((mode) => {
       id('xr').hidden = !mode;
+      // what the hands do there, to read before the headset shows the model (in it, the plate's ? has the same list)
+      id('hands').replaceChildren(
+        ...HANDS.map(([key, text]) => {
+          const line = document.createElement('div'),
+            name = document.createElement('b');
+          name.textContent = key;
+          line.append(name, ' ' + text);
+          return line;
+        })
+      );
       id('hands').hidden = !mode;
       if (mode === 'immersive-ar') id('xr').textContent = 'Enter: the model in your room';
     }),

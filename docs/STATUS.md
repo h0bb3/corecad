@@ -1568,7 +1568,9 @@ sketch on a face.
 ## The bar and the joints, in the headset (2026-12-05)
 
 The owner, of the engine in the headset: it would be good to have the view
-menu there, to choose Joints and the rest.
+menu there, to choose Joints and the rest. And then: how is the cut
+controlled there, its plane and its depth; some help in the interface is
+probably needed too.
 
 - **The plate.** Under the model, on the side of the head and facing it,
   stands a plate with the switches of the view's bar and, at its end, how
@@ -1602,6 +1604,20 @@ menu there, to choose Joints and the rest.
   taken hold of) lets go of the joint.
 - **Which comes first** for a ray: the plate or a handle, whichever it comes
   to first; then the model.
+- **The cut, and where it is.** The plane and the depth of a cut were the
+  hand's from the start (A or X held: the palm chooses the origin plane,
+  the hand's place the depth, the head's side goes), and nothing in the
+  headset said so. Now the hand that cuts says it while it cuts
+  ("YZ  x = 30 mm"), and the help says how. The plate's Section is the
+  quick cut, through the middle; there is no second way to place a cut.
+- **Help.** The plate's last switch, **?**, is the headset's own, not the
+  page's. Under the switches it lists what the hands do: trigger, grip,
+  grip and trigger, stick, A or X, B or Y, the plate, a joint. It is there
+  the first time; put away, it stays away in that browser
+  (`corecad.xr.help`). The switches stand where they stood when it comes or
+  goes; a ray ends on the list too, and chooses nothing through it. The
+  words are written once (`HANDS` in `src/view/xr.js`): the watching page's
+  list, read before the headset shows the model, is made from them.
 - `view.xr.menu(items)` and `view.xr.joints(list)` say what the headset has
   besides the model; `xrButton(id)` and `xrJoint(part, value, done)` come
   back. `corecad.headset` (and `corecadView.view.xr.room`) say where in the
@@ -1610,20 +1626,26 @@ menu there, to choose Joints and the rest.
   WebXR for three.js to hold a session on the real page of a headless
   browser and to draw it, with one eye, to the page's canvas; the head, the
   hands, the triggers and the buttons are played. `tools/e2e_headset.py`
-  opens the page as a visitor does (the engine), enters the headset, sets
-  Joints on the plate, turns the crank a quarter turn by its ring (the rod
-  and the piston follow), pulls the piston 10 mm by its arrow (the crank
-  follows), undoes both, and sets every other switch. `tools/e2e_view.py`
+  opens the page as a visitor does (the engine), enters the headset, puts
+  the help away and brings it back, sets Joints on the plate, turns the
+  crank a quarter turn by its ring (the rod and the piston follow), pulls
+  the piston 10 mm by its arrow (the crank follows), undoes both, cuts with
+  the hand and reads what it says, and sets every other switch.
+  `tools/e2e_view.py`
   does the same on a watching page, through the relay: Joints, the flap
   turned in the tab, X-ray, Section. Unit tests: two new in
   `test/seat.test.html` (the mathematics of a hand on a handle against the
-  screen's; a played session with the plate, a ring and an arrow).
+  screen's; a played session with the plate, its help, the hand that cuts,
+  a ring and an arrow).
 - Looked at in the stand-in's pictures: the plate reads the right way
   round, its lit and set switches, the rings and the arrow on the engine,
-  the dot and the value at the hand's ray.
+  the dot and the value at the hand's ray, the help under the switches, the
+  cut said at the hand.
 - **Not verified: anything of this in a headset.** Whether the plate stands
   where a hand reaches it comfortably, whether its letters are big enough
-  in a Quest, whether 14 mm is the right reach for a ring, whether a handle
+  in a Quest (the help's are 6.5 mm at half a metre, the smallest there),
+  whether the help is in the way, whether 14 mm is the right reach for a
+  ring, whether a handle
   held follows the hand steadily enough (a held joint is not smoothed as a
   held model is): all of that needs a person in a headset.
 - Not done: the numbers on the model cannot be changed from the headset
