@@ -23,7 +23,8 @@ hands them on, plus one of its own, `corecad_status`.
 
 ## For a person
 
-1. Open CoreCAD. An empty project opens on the connection, with the
+1. Open CoreCAD. An empty project (**New**: a first visit opens with an
+   example) opens on the connection, with the
    address of the tab: **Copy for your agent** copies it with a note that
    says what it is and connects the tab (**Connect only** connects without
    copying; or **Connect** in the bar above, then **Connect** in the

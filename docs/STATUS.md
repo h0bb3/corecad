@@ -45,6 +45,9 @@ What it does:
   at and measured like the outside.
 - **Light or dark**: as the device asks, or as chosen with the button in the
   top bar (2026-12-05).
+- **An example to open with** (2026-12-05): a browser that keeps no project
+  opens with an engine an agent made, cut open, to look at, turn and change.
+  **New** starts the person's own project, and offers the example again.
 - **Import**: a STEP file as a part of fixed geometry, and the parts of
   another CoreCAD project with their histories.
 - **Shared folders** (live at vibedit.app since 2026-11-29): projects kept by link in folders that are sealed in the
@@ -83,7 +86,7 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 237 tests in 33 pages (2026-12-05); the kernel pages run
+- `python tools/run_tests.py`: 240 tests in 34 pages (2026-12-05); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -1556,6 +1559,70 @@ The last of the four operations, and with it sketches above the ground.
 
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
+
+## An engine to open with (2026-12-05)
+
+The owner: it would be fun to show the engine example at once, as what the
+page opens with, so that there is something fine to look at.
+
+- **What opens.** A browser that keeps no project (nothing under
+  `corecad.autosave.v1`) fetches `assets/engine.corecad` and opens it: the
+  single-cylinder engine of the film, eight parts, its crankshaft, rod and
+  piston a loop of joints, the crank turned 50°. It is shown cut open along
+  XZ, from the home corner. Until now such a browser opened on the empty
+  project and its start screen; that is one **New** away.
+- **It is a project like any other**, not a picture: the person turns it
+  (Joints), closes the cut, changes a size, exports it, asks an agent about
+  it. But nothing in it is theirs until it is changed (`asItCame` in
+  `src/app.js`), and while that is so:
+  - the browser keeps no project (`store.open(doc, false)`), so the next
+    visit has the newest example, and "An example" stands where "Saved in
+    this browser" does;
+  - **New** leaves it without the dialog that asks about the autosave, and
+    Folders opens a shared file over it without asking;
+  - a note in the corner of the view says what it is, how to close the cut
+    and turn it, and that New starts one's own project (its × puts it away);
+  - the tab keeps the page's own title, for a search engine.
+  Changed, it is the person's project: kept, named in the tab's title, asked
+  about before it is replaced.
+- **The cut goes with it**: the project that comes after the example (New,
+  a file opened, an agent's `new_document`) is whole.
+- **New offers it too** (the owner, the same day: to be able to choose it at
+  New as well). The dialog of New has a fourth button, **The example**: it
+  opens the example as a first visit does, in place of the open project.
+  What the browser kept of that project is forgotten then, as the dialog
+  says of a new project: a reload has the example again. Where the file
+  cannot be fetched the project stays, and the page says so. It is a button
+  of the page, not a command: an agent has `load_document`.
+- **An agent** reads in `get_state` what it is: the project's description
+  says that it is the example CoreCAD opens with, not the user's own work,
+  and that `new_document` starts an empty project; each part says what it
+  is. The instructions the tab sends to a client could not say it too: they
+  are 3952 characters, and the relay keeps 4000.
+- **Where it does not come**: with `?test` in the address (the tests start
+  from the empty project), with a link to a shared file (`#shared=`), where
+  a kept project could not be read, and where the file cannot be fetched
+  (offline): the page then starts as it did.
+- **The file** was made with the commands, as an agent makes a model (the
+  script of the film, 116 commands with the descriptions), and written with
+  the page's own `serialize`. It is 75 kB. To change it: open it in CoreCAD,
+  change it, Save, and put the file back. Each person's copy gets an id of
+  its own when it opens.
+- **A kept project is seen whole when the page opens.** It was shown at the
+  size of the empty view until the first change (an engine filled the view
+  with one corner of its crankcase); `fitNext` now starts true where the
+  browser kept something.
+- It builds in about 2 s on the development computer (4 cores), after
+  the kernel has loaded; the view is empty until then.
+- Tests: `test/example.test.html` (the file is a project that says what it
+  is, its sketches solve, its loop is closed, the kernel builds every part);
+  `tools/e2e_example.py` (the page as a visitor opens it: the engine, the
+  cut, the note, nothing kept; New without asking; the example chosen at
+  New, from the empty project and from a kept one; changed and kept, and
+  seen whole after a reload; an agent's `new_document`; no example in a
+  test, with a link, or without the file). Looked at by eye: light and dark,
+  a phone's width, a laptop's height, the dialog of New.
+- Not looked at: a real phone (how long the engine takes to build there).
 
 ## Light or dark (2026-12-05)
 

@@ -781,6 +781,28 @@ main {
   font-size: 10px;
   margin-top: 23px;
 }
+/* What the example the page opens with is (src/app.js, openExample): a note in the corner, out of the model's way. */
+.example-note {
+  position: absolute;
+  left: 20px;
+  bottom: 46px;
+  width: min(318px, calc(100% - 40px));
+  padding: 13px 34px 12px 16px;
+  border: 1px solid light-dark(#cfdeda, #2d403b);
+  border-radius: 8px;
+  background: light-dark(#f8fbfae8, #1a2222e8);
+  box-shadow: 0 6px 24px light-dark(#2c4d4810, #0000003d);
+  color: light-dark(#4d6662, #a7c2bd);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.example-note p {
+  margin: 7px 0 0;
+}
+.example-note b {
+  color: light-dark(#264d4a, #aed8d4);
+  font-weight: 600;
+}
 .view-help {
   position: absolute;
   bottom: 20px;
@@ -1258,6 +1280,21 @@ main {
   }
   .view-help {
     display: none;
+  }
+  .example-note {
+    left: 8px;
+    bottom: 8px;
+    width: calc(100% - 16px);
+    padding: 9px 34px 9px 12px;
+    background: light-dark(#f8fbfa, #1a2222);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .example-note .eyebrow {
+    display: none;
+  }
+  .example-note p:first-of-type {
+    margin-top: 0;
   }
   .statusbar #metrics {
     display: none;

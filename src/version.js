@@ -1,11 +1,12 @@
 // Written by tools/stamp.py: do not edit. BUILD names exactly this set of files;
 // FILES is what the page is made of (src/update.js reads both from the published copy).
-export const BUILD = '24039ec0d8';
+export const BUILD = '80ae215f7a';
 export const FILES = [
   "index.html",
   "view.html",
   "style.css",
   "assets/corecad.svg",
+  "assets/engine.corecad",
   "assets/og.jpg",
   "src/api/bridge.js",
   "src/api/colors.js",

@@ -13,11 +13,17 @@ Fusion 360 works.
 **[Open CoreCAD](https://h0bb3.github.io/corecad/)**. No account or installation. Projects stay in your browser or in files you download.
 The geometry libraries load from a CDN, so the first visit needs internet access.
 
+A browser that keeps no project of yours opens with an example to look at: a
+single-cylinder engine an agent made, cut open. **Section** closes it,
+**Joints** shows the rings that turn its crank, and every size can be
+changed. **New** starts your own project, and has **The example** when you
+want the engine back.
+
 ## Works best with an agent
 
 CoreCAD is made to be driven by an AI agent (Claude, ChatGPT, Cursor,
 VS Code, Codex, Gemini CLI or any other that speaks MCP), with you watching
-and directing. An empty project opens on the connection:
+and directing. An empty project (**New**) opens on the connection:
 
 1. **Copy for your agent**: the address of this tab, shown there, with a
    note that says what it is (a remote MCP server, no sign-in) and asks the
@@ -39,7 +45,7 @@ More on how it works, and what the address protects, under
 
 ## Make a first part by hand
 
-1. Choose the **XY** plane and press **R** for a rectangle. Click the origin,
+1. On an empty project (**New**), choose the **XY** plane and press **R** for a rectangle. Click the origin,
    then the opposite corner. You can type width and height before placing it.
 2. Press **Esc** to select. Click a line and press **D** to dimension it.
    Blue geometry can move; green geometry is constrained. Shift-click selects
@@ -282,6 +288,7 @@ python tools/e2e_bridge.py   # the MCP bridge; this one needs Node
 python tools/e2e_share.py    # shared folders, with a store on this computer; Node too
 python tools/e2e_joints.py   # joints, gears, a crank and its rod, descriptions: by command and by hand
 python tools/e2e_numbers.py  # named numbers and the sizes worked out from them: by command and by hand
+python tools/e2e_example.py  # the example a first visit opens with
 ```
 
 These need Python 3 and Chrome; `tools/browser.py` uses only Python's standard
@@ -292,6 +299,11 @@ go under ignored `.scratch/`. Tests do not import any scratch prototypes.
 
 - `tools/run_tests.py` runs every `test/*.test.html` and fails with "NOT
   CURRENT" if `tools/stamp.py` was not run after the last change to the page.
+- `assets/engine.corecad` is the example a browser that keeps no project
+  opens with (`openExample` in `src/app.js`). It is a project file like any
+  other: to change it, open it in CoreCAD, change it, **Save**, and put the
+  file there. `test/example.test.html` builds it, so it stays a project this
+  CoreCAD reads.
 - Every colour in `style.css`, `view.html` and `signed-in.html` is a pair,
   `light-dark(light, dark)`. `python tools/pair_colours.py` gives a new
   colour its dark pair (the tests refuse one without); then look at the dark

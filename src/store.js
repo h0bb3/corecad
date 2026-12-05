@@ -1,16 +1,19 @@
 import { createDocument } from './doc/model.js';
 import { createHistory } from './doc/history.js';
 import { createKernel } from './kernel/client.js';
-import { restore, autosave } from './persist.js';
+import { restore, autosave, forget } from './persist.js';
 import { libraryRefusal } from './doc/library.js';
 import { dropStale } from './doc/numbers.js';
 export function createStore() {
   const listeners = new Set(),
     kernel = createKernel();
   let doc = createDocument(),
-    loadError = '';
+    loadError = '',
+    fresh = false; // this browser kept no project: the page may open with its example
   try {
-    doc = restore() ?? doc;
+    const kept = restore();
+    fresh = !kept;
+    doc = kept ?? doc;
   } catch (e) {
     loadError = 'The saved project could not be restored: ' + e.message;
   }
@@ -86,6 +89,7 @@ export function createStore() {
   return {
     state,
     kernel,
+    fresh,
     get history() {
       return history;
     },
@@ -126,13 +130,23 @@ export function createStore() {
       save();
       rebuild();
     },
-    open(next) {
+    /** Makes `next` the project, with a history of its own. `keep` false (the example): the browser keeps no
+     *  project from here on, neither this one nor the one before it, until this one is changed. */
+    open(next, keep = true) {
       preview = null;
       history = createHistory(next);
       state.doc = next;
       state.build = null;
       state.error = '';
-      save();
+      if (keep) save();
+      else {
+        state.saved = false;
+        try {
+          forget();
+        } catch {
+          // a browser that keeps nothing has nothing to forget
+        }
+      }
       rebuild();
     },
     preview(next, options = {}) {

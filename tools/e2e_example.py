@@ -1,0 +1,187 @@
+"""The example a browser that kept no project opens with (assets/engine.corecad; src/app.js, openExample).
+
+Run with: python tools/e2e_example.py. The page is opened as a visitor opens it (without ?test: a test starts
+from the empty project): the engine comes, cut open, with its note, and is not kept in the browser; New leaves
+it without asking, for the empty project and its start screen, and offers it again from there; changed, it is
+the person's project like any other; an agent's new_document leaves it too; and without the file (offline) the
+page starts as it did.
+"""
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from browser import Browser, ROOT  # noqa: E402
+
+KEY = 'corecad.autosave.v1'
+BUILT = '!corecad.busy && corecad.build && corecad.build.bodies.length === 8'
+
+
+def run(p):
+    visits = [0]
+
+    def visit(more='', mark=''):
+        """Opens the page as a new load; an address of its own each time, so that it is known to be this one."""
+        visits[0] += 1
+        v = f'visit={visits[0]}'
+        p.goto(f'index.html?{v}{more}{mark}')
+        p.wait(f'location.search.includes("{v}") && window.corecadReady && window.corecad && !corecad.busy', timeout=120)
+
+    def forget():
+        p.js(f'localStorage.removeItem("{KEY}")')
+
+    def call(command, /, **args):
+        r = p.js(f'corecad.run({json.dumps(command)}, {json.dumps(args)})')
+        if not r['ok']:
+            raise AssertionError(f'{command}{args}: {r["error"]}')
+        return r['result']
+
+    def shown(selector):
+        return p.js(f'!document.querySelector({json.dumps(selector)}).hidden')
+
+    def text(selector):
+        return p.js(f'document.querySelector({json.dumps(selector)}).textContent.trim()')
+
+    def step(text):
+        print('PASS ' + text)
+
+    def settle(seconds=1.2):
+        time.sleep(seconds)
+        p.wait('!corecad.busy', timeout=60)
+
+    def new(choice):
+        """New, and one of the buttons of its dialog: 'new', 'example', 'cancel'."""
+        p.click('[data-action="new"]')
+        p.wait(f'!!document.querySelector("#modal-root [data-modal={choice}]")', timeout=5)
+        p.click(f'[data-modal="{choice}"]')
+        p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
+
+    def as_it_comes():
+        p.wait(BUILT + ' && document.querySelector("#save-state").textContent.trim() === "An example"', timeout=120)
+        assert p.js('corecad.doc.meta.name') == 'Engine'
+        cut = p.js('corecad.looking.section')
+        assert cut and (cut['plane'], cut['at'], cut['flip']) == ('XZ', 0, True), cut
+        assert shown('#example-note') and not shown('#welcome'), 'the note of the example shows, the start screen does not'
+        assert text('#save-state') == 'An example', text('#save-state')
+        assert p.js(f'localStorage.getItem("{KEY}")') is None, 'the browser keeps no project while the example is as it came'
+        crank = next(x for x in p.js('corecad.doc.parts') if x['name'] == 'Crankshaft')
+        assert crank['joint']['value'] == 50, crank['joint']
+
+    # ---- a browser that kept nothing: the engine, cut open, and what it is
+    visit()
+    forget()
+    visit()
+    as_it_comes()
+    doc = p.js('corecad.doc')
+    assert len(doc['parts']) == 8, doc['meta']
+    assert p.js('document.title').startswith('CoreCAD'), p.js('document.title')          # the page's own title, for a search engine
+    state = call('get_state')
+    assert not state.get('problems'), state.get('problems')
+    assert 'new_document' in state['description'], 'an agent reads how to start the user\'s own project'
+    p.screenshot(ROOT / '.scratch' / 'e2e_example.png')
+    step('a browser that kept no project opens with the engine, cut open, and does not keep it')
+
+    first = doc['meta']['id']
+    p.click('[data-action="close-example"]')
+    assert not shown('#example-note')
+    visit()
+    p.wait(BUILT, timeout=120)
+    assert shown('#example-note') and p.js('corecad.doc.meta.id') != first, 'the next visit has it again, as a project of its own'
+    step('its note is put away by its ×; the next visit has the example again')
+
+    # ---- New leaves it without asking: the empty project, whole, with the start screen
+    p.click('[data-action="new"]')
+    settle(0.3)
+    assert p.js('!document.querySelector("#modal-root .modal")'), 'New asks nothing: there is nothing of the person\'s in the example'
+    doc = p.js('corecad.doc')
+    assert doc['meta']['name'] == 'Untitled' and not doc['parts'] and not doc['features'], doc['meta']
+    assert shown('#welcome') and not shown('#example-note')
+    assert p.js('corecad.looking.section') is None, 'the project after the example is not cut'
+    assert p.js(f'localStorage.getItem("{KEY}")'), 'the empty project is the person\'s own, and kept'
+    visit()
+    settle()
+    assert not p.js('corecad.doc.features.length') and shown('#welcome'), 'a browser that keeps a project does not get the example'
+    step('New leaves the example without asking; the empty project is kept, and the example does not come back over it')
+
+    # ---- New offers the example: it takes the place of the open project, and of what the browser kept of it
+    new('example')
+    as_it_comes()
+    visit()
+    as_it_comes()
+    step('New offers the example: it opens as it does at a first visit, and the browser keeps no project then')
+
+    # ---- changed, it is the person's project: kept, named, and asked about
+    forget()
+    visit()
+    p.wait(BUILT, timeout=120)
+    call('edit_joint', part='Crankshaft', value=120)
+    settle(0.3)
+    assert not shown('#example-note') and text('#save-state') == 'Saved in this browser', text('#save-state')
+    assert p.js('document.title') == 'Engine — CoreCAD', p.js('document.title')
+    assert p.js('corecad.looking.section'), 'it stays cut while it is looked at'
+    visit()
+    p.wait(BUILT, timeout=120)
+    crank = next(x for x in p.js('corecad.doc.parts') if x['name'] == 'Crankshaft')
+    assert crank['joint']['value'] == 120 and not shown('#example-note'), crank['joint']
+    settle(0.5)
+    box = [p.js(f'corecad.screen({json.dumps(c)})') for c in ([-75, -45, -55], [75, 45, -47], [0, 0, 151])]     # the base's corners, the plug's tip
+    x0, y0, w, h = p.rect('#viewport')
+    assert all(x0 < x < x0 + w and y0 < y < y0 + h for x, y in box), ('the kept project is seen whole when the page opens', box)
+    new('cancel')
+    assert next(x for x in p.js('corecad.doc.parts') if x['name'] == 'Crankshaft')['joint']['value'] == 120
+    new('example')
+    as_it_comes()
+    step('the example changed is the person\'s project: kept in the browser; New asks before it is replaced, and has the example as it came')
+
+    # ---- an agent that starts the user's own project
+    forget()
+    visit()
+    p.wait(BUILT, timeout=120)
+    got = call('new_document', name='Hook')
+    assert got['project'] == 'Hook' and not got['parts'], got
+    settle(0.3)
+    assert p.js('corecad.looking.section') is None and not shown('#example-note')
+    step('an agent\'s new_document leaves the example for an empty project, whole')
+
+    # ---- where it does not come: a test, a link to a shared file, a browser without the file
+    forget()
+    visit('&test=1')
+    settle()
+    assert not p.js('corecad.doc.features.length') and shown('#welcome'), 'a test starts from the empty project'
+    visit(mark='#shared=nothing')
+    settle()
+    assert not p.js('corecad.doc.features.length'), 'a link to a shared file is not opened over the example'
+    p.console.clear()                                    # the link leads nowhere, and the page says so
+    p.call('Network.enable')
+    p.call('Network.setBlockedURLs', urls=['*engine.corecad*'])
+    visit()
+    settle()
+    assert not p.js('corecad.doc.features.length') and shown('#welcome') and text('#save-state') == 'Local project'
+    new('example')
+    p.wait('document.querySelector("#toast").textContent.includes("could not be opened")', timeout=10)
+    assert not p.js('corecad.doc.features.length') and shown('#welcome'), 'the project stays where the example cannot be had'
+    p.call('Network.setBlockedURLs', urls=[])
+    p.console.clear()                                    # the file that was kept from it
+    step('no example in a test, with a link to a shared file, or without the file: the page starts on the empty project')
+
+    forget()
+    visit()
+    p.wait(BUILT, timeout=120)
+    errors = p.errors()
+    assert not errors, errors
+    print('ALL EXAMPLE CHECKS PASSED')
+
+
+if __name__ == '__main__':
+    with Browser(size=(1400, 900)) as b:
+        try:
+            run(b.page)
+        except Exception as e:
+            b.page.screenshot(ROOT / '.scratch' / 'e2e_example_failure.png')
+            import traceback
+            where = traceback.extract_tb(e.__traceback__)[-1]
+            print(f'FAILED at line {where.lineno}: {type(e).__name__}: {e}')
+            for k, t in b.page.console[-12:]:
+                print(f'   [{k}] {t}')
+            sys.exit(1)

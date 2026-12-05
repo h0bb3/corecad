@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>The example the page opens with</title><script type="module">
+import {test,eq,ok,run} from './harness.js';
+import {parse} from '../src/doc/schema.js';
+import {solveSketch} from '../src/sketch/solver.js';
+import {createKernel} from '../src/kernel/client.js';
+import {pinsOf,pinGap,HELD} from '../src/doc/loops.js';
+// assets/engine.corecad is what a browser that kept no project opens with (src/app.js, openExample): it has to stay
+// a project this CoreCAD reads and builds, and one that tells an agent what it is.
+const doc=parse(await (await fetch('../assets/engine.corecad')).text());
+
+test('The example is a project that says what it is',()=>{
+ eq(doc.meta.name,'Engine');
+ ok(/example/.test(doc.meta.description)&&/new_document/.test(doc.meta.description),'an agent reads that it is the example, and how to start the user\'s own project');
+ eq(doc.parts.map(p=>p.name),['Base','Crankcase','Cylinder','Spark plug','Crankshaft','Flywheel','Piston','Rod']);
+ ok(doc.parts.every(p=>p.description),'every part says what it is');
+ eq(doc.parts.filter(p=>p.joint).map(p=>[p.name,p.joint.type]),[['Crankshaft','revolute'],['Piston','slider'],['Rod','revolute']]);
+});
+test('Its sketches solve, and its loop of joints is closed',()=>{
+ for(const s of doc.features.filter(f=>f.type==='sketch')){const r=solveSketch(s);ok(r.ok,()=>s.name+': '+r.message);}
+ const pins=pinsOf(doc);eq(pins.map(p=>p.name),['Rod']);
+ const g=pinGap(doc,pins[0]);ok(g.gap<=HELD&&g.angle<=0.01,()=>'the rod\'s big end is not on the crank pin: '+JSON.stringify(g));
+});
+test('The kernel builds every part of it',async()=>{
+ const k=createKernel();await k.ready;
+ const r=await k.rebuild(doc,{purpose:'commit'});
+ eq(r.status,'done');ok(!r.features.some(f=>f.status!=='ok'),()=>JSON.stringify(r.features.filter(f=>f.status!=='ok')));
+ eq(r.bodies.map(b=>b.part),doc.parts.map(p=>p.id),'one body for each part');
+ ok(r.bodies.every(b=>b.volume>100),'and each is a solid');
+});
+run();
+</script>

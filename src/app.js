@@ -105,7 +105,7 @@ let editor = null,
   lastBuild = null,
   toastTimer,
   previewTimer,
-  fitNext = false,
+  fitNext = store.state.doc.features.length > 0, // the project this browser kept is seen whole when the page opens
   rolled = false,
   modal = null,
   modelPress = null,
@@ -1764,20 +1764,40 @@ let shownError = '',
 /** Where the project is kept: in this browser, or a shared file it came from. */
 function renderSaveState(state) {
   const from = share?.opened();
+  const shown = asItCame(state);
   id('save-state').textContent = state.saveError
     ? 'Autosave unavailable · Download a copy'
     : from
     ? `Shared file ${from.name} · v${from.base}`
+    : shown
+    ? 'An example'
     : state.saved
     ? 'Saved in this browser'
     : 'Local project';
   id('save-state').title =
-    state.saveError || (from ? `The project came from the shared file ${from.name}, version ${from.version}. Shared saves it there as a new version.` : 'Use Save to keep a portable copy of your project.');
+    state.saveError ||
+    (from
+      ? `The project came from the shared file ${from.name}, version ${from.version}. Shared saves it there as a new version.`
+      : shown
+      ? 'The example CoreCAD opens with. Change it and it is your project, kept in this browser; New starts an empty one.'
+      : 'Use Save to keep a portable copy of your project.');
 }
 // the page's own title (for search engines and bookmarks) until the project has a name of its own
 const PAGE_TITLE = document.title;
 let startAway = false, // the start screen is put away: by its ×, or because an agent came
   startDoc = null;
+// A browser that kept no project opens with one to look at: an engine an agent made with the commands, cut open
+// (assets/engine.corecad). New offers it too. It is a project like any other: the person turns it, changes it,
+// asks an agent about it. But nothing in it is theirs until it is changed: the browser keeps no project until
+// then (the next visit has the newest example), and New leaves it without asking. A test starts from the empty
+// project.
+const EXAMPLE = new URL('../assets/engine.corecad', import.meta.url);
+let example = null, // the example's project as it came, once it is open
+  exampleComing = store.fresh && !new URLSearchParams(location.search).has('test') && !new URLSearchParams(location.hash.slice(1)).has('shared'),
+  exampleCut = false, // it was opened cut, and is still the project
+  exampleAway = false; // its note is put away (its ×)
+/** Whether the open project is the example as it came: there is nothing of the person's in it. */
+const asItCame = (state = store.state) => !!example && state.doc === example;
 /** An MCP client has come to this tab: it listed the tools, or called one. */
 const agentHere = (b) => b.status === 'on' && !!(b.seenAt || b.last);
 /** The start screen shows on an empty project, while nothing is being drawn, until it is put away. A new
@@ -1787,13 +1807,21 @@ function renderWelcome(state = store.state) {
     startDoc = state.doc.meta.id;
     startAway = false;
   }
-  id('welcome').hidden = !!(startAway || editor || draft || mover || state.doc.features.length || state.doc.parts.length);
+  const working = !!(editor || draft || mover);
+  id('welcome').hidden = !!(exampleComing || startAway || working || state.doc.features.length || state.doc.parts.length);
+  // the example says what it is, until it is changed or the note is put away
+  id('example-note').hidden = !asItCame(state) || exampleAway || working;
 }
 store.subscribe((state) => {
   id('project-name').textContent = state.doc.meta.name;
   id('project-name').title = (state.doc.meta.description ? state.doc.meta.description + '\n\n' : '') + 'Click to rename this project and say what it is';
-  document.title = state.doc.meta.name === 'Untitled' ? PAGE_TITLE : state.doc.meta.name + ' — CoreCAD';
+  document.title = state.doc.meta.name === 'Untitled' || asItCame(state) ? PAGE_TITLE : state.doc.meta.name + ' — CoreCAD';
   renderSaveState(state);
+  if (exampleCut && state.doc.meta.id !== example.meta.id) {
+    // the example was opened cut: the project that comes after it is whole
+    exampleCut = false;
+    if (section) setSection(null);
+  }
   if (selectedPart && !partById(viewDoc(), selectedPart)) selectedPart = null;
   renderWelcome(state);
   id('status-dot').className = 'status-dot' + (state.busy ? ' busy' : state.error ? ' error' : '');
@@ -1915,7 +1943,7 @@ function enterSketch(plane, existing = null) {
   view.setFrame(frame, editor.box());
   view.planes(false);
   view.dirty();
-  id('welcome').hidden = true;
+  renderWelcome();
   id('panel').hidden = true;
   id('context-note').textContent = editor.instruction;
   id('view-help').textContent =
@@ -2277,7 +2305,7 @@ function beginFeature(type, existing = null) {
   selection = [];
   view.select([]);
   view.hover(null);
-  id('welcome').hidden = true;
+  renderWelcome();
   renderFeaturePanel();
   schedulePreview(0);
   renderBrowser();
@@ -2797,24 +2825,53 @@ async function openFile(file) {
     return;
   }
   try {
-    const doc = await readProject(file);
-    for (const s of doc.features.filter((f) => f.type === 'sketch')) {
-      const solved = solveSketch(s);
-      if (!solved.ok) throw Error(`${s.name}: ${solved.message}`);
-      Object.assign(s, solved.sketch);
-    }
-    store.open(doc);
-    selectedFeature = null;
-    selectedPart = null;
-    selection = [];
-    fitNext = true;
-    view.setFrame(null);
-    view.standard('home');
-    toast('Opened ' + doc.meta.name);
+    showProject(await readProject(file));
+    toast('Opened ' + store.state.doc.meta.name);
   } catch (e) {
     toast(e.message);
   }
   id('file-input').value = '';
+}
+/** Makes a project that was read the open one, seen from the home corner. `keep` false: see store.open. */
+function showProject(doc, keep = true) {
+  for (const s of doc.features.filter((f) => f.type === 'sketch')) {
+    const solved = solveSketch(s);
+    if (!solved.ok) throw Error(`${s.name}: ${solved.message}`);
+    Object.assign(s, solved.sketch);
+  }
+  store.open(doc, keep);
+  selectedFeature = null;
+  selectedPart = null;
+  selection = [];
+  fitNext = true;
+  view.setFrame(null);
+  view.standard('home');
+}
+/** Opens the example: chosen at New, or `first`, where the browser kept no project and nothing was begun while
+ *  the example came. */
+async function openExample(first = false) {
+  const before = store.state.doc,
+    was = example;
+  try {
+    const r = await fetch(EXAMPLE);
+    if (!r.ok) throw Error(r.statusText || 'it is not there');
+    const doc = parseDoc(await r.text());
+    doc.meta.id = crypto.randomUUID(); // each person's is a project of its own
+    if (!editor && !draft && !mover && (!first || store.state.doc === before)) {
+      example = doc; // before it is opened: what the page says of the project asks asItCame()
+      showProject(doc, false);
+      view.select([]);
+      exampleAway = false;
+      exampleCut = !!setSection({ plane: 'XZ', at: 0, flip: true });
+    }
+  } catch (e) {
+    // without it (the browser is offline) a first visit starts as it does on an empty project
+    if (store.state.doc !== example) example = was;
+    if (!first) toast('The example could not be opened: ' + e.message);
+  }
+  exampleComing = false;
+  renderWelcome();
+  renderSaveState(store.state);
 }
 // ------------------------------------------------------------------ placing a part
 function startMove(pid) {
@@ -2836,7 +2893,7 @@ function startMove(pid) {
   selection = [];
   view.select([]);
   view.hover(null);
-  id('welcome').hidden = true;
+  renderWelcome();
   renderMovePanel();
   refreshScene();
   renderBrowser();
@@ -3102,6 +3159,10 @@ const actions = {
     startAway = true;
     renderWelcome();
   },
+  'close-example': () => {
+    exampleAway = true;
+    renderWelcome();
+  },
   'start-copy-address': () => {
     if (bridge.state.status === 'off') bridge.connect();
     copyAddress();
@@ -3306,27 +3367,37 @@ const actions = {
       toast('Finish or cancel the current edit first.');
       return;
     }
+    const empty = () => {
+      store.open(createDocument());
+      selectedFeature = null;
+      selectedPart = null;
+      selection = [];
+      view.select([]);
+      view.standard('home');
+      view.fit();
+    };
+    if (asItCame()) return empty(); // nothing of the person's is in the example: there is nothing to ask about
     showModal(
       'New project',
-      '<p>Your current project is saved in this browser. Starting a new one replaces that autosave. Download a copy to keep it.</p>',
+      '<p>Your current project is saved in this browser. Starting a new one replaces that autosave. Download a copy to keep it.</p><p>The example is the engine a first visit opens with: an agent made it, and it is there to look at, turn and change.</p>',
       cancelButton +
-        '<button data-modal="save" title="Download this project, then start a new one">Save & new</button><button class="primary" data-modal="new" title="Start a blank project">New project</button>',
+        '<button data-modal="save" title="Download this project, then start a new one">Save & new</button><button data-modal="example" title="Open the example in place of this project: an engine an agent made">The example</button><button class="primary" data-modal="new" title="Start a blank project">New project</button>',
       (a) => {
         if (a === 'cancel') {
           closeModal();
           return;
         }
+        if (a === 'example') {
+          closeModal();
+          openExample();
+          return;
+        }
         if (a === 'save')
           download(projectBlob(store.state.doc), filename(store.state.doc) + '.corecad');
-        store.open(createDocument());
-        selectedFeature = null;
-        selectedPart = null;
-        selection = [];
-        view.select([]);
-        view.standard('home');
-        view.fit();
+        empty();
         closeModal();
-      }
+      },
+      true // room for its four buttons in a row
     );
   },
   save: () => {
@@ -5103,7 +5174,7 @@ const shareDialog = share
       toast,
       run: api.run,
       setKind: (k) => modal && (modal.kind = k),
-      projectEmpty: () => !store.state.doc.parts.length && !store.state.doc.features.length,
+      projectEmpty: () => asItCame() || (!store.state.doc.parts.length && !store.state.doc.features.length),
     })
   : null;
 if (share) {
@@ -5132,6 +5203,7 @@ if (share) {
   window.addEventListener('hashchange', arrived);
   arrived();
 }
+if (exampleComing) openExample(true);
 window.corecad = {
   /** This tab's build (src/version.js). checkUpdate(read) looks what is published: the newer build, or null. */
   version: BUILD,

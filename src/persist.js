@@ -8,6 +8,10 @@ export function restore() {
 export function autosave(doc) {
   localStorage.setItem(KEY, serialize(doc));
 }
+/** The browser keeps no project any more. */
+export function forget() {
+  localStorage.removeItem(KEY);
+}
 export function download(blob, name) {
   const url = URL.createObjectURL(blob),
     a = document.createElement('a');
