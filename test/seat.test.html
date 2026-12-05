@@ -4,6 +4,8 @@ import * as M from '../src/view/camera-math.js';
 import {pack,unpack,packMesh,unpackMesh,packBody,unpackBodies,checkCam,checkInput,createMirror} from '../src/api/mirror.js';
 import {INK,kindOf,between2,beside,line} from '../src/view/annotate.js';
 import {knifeSection,scaleText,twoHands,standing,createXR,xrMode,XR_SCALE,FINE,REWIND_MS,oneEuro,quatEuro,oneHandStep,twoHandsStep} from '../src/view/xr.js';
+import {ringFrame,ringPoint,rayOnHandle,holdJoint,handValue,heldPlace} from '../src/view/joint-hand.js';
+import {jointHandle,takeHold,dragValue} from '../src/view/joint-handle.js';
 import {halfSpace} from '../src/view/section.js';
 import * as T from 'https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js';
 import {codeFrom,qrReader,whyNot} from '../src/view/scan.js';
@@ -193,6 +195,104 @@ test('The headset, with stand-ins for the hands: holding, sizing, pointing, choo
  // hands that are put down are not pointed with; the session ends: the model is where it is on the screen
  rays.forEach(r=>r.dispatchEvent({type:'disconnected'}));said.length=0;tick(600);tick(500);ok(said.some(x=>x[0]==='point'&&x[1]===null),'nothing is pointed at any more');
  session.end();ok(!xr.active&&!renderer.xr.enabled&&loop===null);near(world.matrix.elements,new T.Matrix4().elements,1e-12);eq(said.at(-1),['ended']);
+ delete navigator.xr;
+});
+test('The handle of a joint for a hand: where a ray is on it, and turning or pulling it says what the same drag says on the screen',()=>{
+ const along=M.unit([1,2,3]),at=[40,-20,15],size=30,{e1,e2}=ringFrame(along),j={part:'p1',type:'revolute',at,along,value:10};
+ // the ring's own directions are the screen's: the same angle is the same place, and a turn about the axis is right-handed
+ const view={target:at,quat:M.quatLooking(M.unit([0.5,0.9,2.2]),null),dist:400,fov:30,ortho:false},vp={w:800,h:600},h=jointHandle(view,vp,j);
+ near(e1,h.ring.e1,1e-12);near(e2,h.ring.e2,1e-12);near(M.cross(e1,e2),along,1e-12);
+ // a ray through a place of the ring is on it, and says where; one through its middle, or past it, is not
+ const eye=M.add(at,M.mul(along,300)),to=(p)=>({o:eye,d:M.unit(M.sub(p,eye))}),place=(a,r=size)=>ringPoint(at,e1,e2,r,a);
+ const met=rayOnHandle(to(place(1.03)),j,size,3);ok(met&&met.miss<1e-3&&Math.abs(met.angle-1.03)<1e-3,'between two of the places tried: '+JSON.stringify(met));
+ ok(Math.abs(met.t-M.len(M.sub(place(1.03),eye)))<1e-3);eq(rayOnHandle(to(at),j,size,3),null);eq(rayOnHandle(to(place(1,size+5)),j,size,3),null,'5 mm outside, with 3 to spare');
+ // taken hold of and turned: by the angle the ray goes round the axis, in whole degrees
+ let g=holdJoint(to(place(1)),j,size,rayOnHandle(to(place(1)),j,size,3));eq(g.kind,'ring');eq(handValue(g,to(place(1))),10);
+ eq(handValue(g,to(place(1+Math.PI/2,50))),100,'a quarter turn, however far from the axis the ray is by then');
+ near(heldPlace(g,100,size),place(1+Math.PI/2),1e-3,'where it was taken hold of, turned with it');near(heldPlace(g,40,size),place(1+Math.PI/6),1e-3,'or as far as the joint went');
+ // on round, past where it began: not the short way back
+ for(let a=1+Math.PI/2;a<1+2.5*Math.PI;a+=0.2)handValue(g,to(place(a)));eq(handValue(g,to(place(1+2.5*Math.PI))),460);
+ // the screen, for the rays of two of its pixels, says the same turn
+ const px=(a)=>M.project(view,vp,place(a,h.ring.radius)).slice(0,2),a0=px(0.4),a1=px(1.7),onScreen=takeHold(view,vp,h,...a0);
+ const r0=M.ray(view,vp,...a0),inHand=holdJoint(r0,j,h.ring.radius,rayOnHandle(r0,j,h.ring.radius,3));
+ eq(handValue(inHand,M.ray(view,vp,...a1)),dragValue(view,vp,onScreen,...a1));eq(handValue(inHand,M.ray(view,vp,...a1)),10+Math.round(1.3*180/Math.PI));
+ // seen from the side a ray is on the ring twice: it is on the nearer place, and pulling along the ring there turns it, the radius a radian
+ const side=(s)=>({o:M.add(M.add(place(0),M.mul(e1,200)),M.mul(e2,s)),d:M.mul(e1,-1)}),metSide=rayOnHandle(side(0),j,size,3);
+ ok(Math.abs(metSide.angle)<1e-3&&Math.abs(metSide.t-200)<1e-3,JSON.stringify(metSide));
+ g=holdJoint(side(0),j,size,metSide);ok(g.tangent);eq(handValue(g,side(size*Math.PI/6)),40);eq(handValue(g,side(-size*Math.PI/2)),-80);
+ // a slider's arrow: on it from its foot to its tip, and pulled along it in tenths of a millimetre
+ const s={part:'p2',type:'slider',at:[0,0,0],along:[0,0,1],value:5},from=(z)=>({o:[200,0,z],d:[-1,0,0]}),metS=rayOnHandle(from(20),s,60,3);
+ ok(metS&&metS.miss<1e-9&&Math.abs(metS.t-200)<1e-9);eq(rayOnHandle(from(70),s,60,3),null,'beyond its tip');eq(rayOnHandle(from(-10),s,60,3),null,'behind its foot');
+ g=holdJoint(from(20),s,60,metS);eq(g.kind,'arrow');ok(Math.abs(handValue(g,from(32.34))-17.3)<1e-9);near(heldPlace(g,17.3,60),[0,0,72.3],1e-9,'its tip, gone with the part');
+ eq(holdJoint({o:[0,0,200],d:[0,0,-1]},s,60,metS),null,'a ray along the arrow says nothing');
+});
+test('The headset\'s plate and joints, with stand-ins: a switch is set by pointing at it, and a part is turned and pulled by its handle',async()=>{
+ const rays=[new T.Group(),new T.Group()];rays.forEach(r=>(r.matrixAutoUpdate=false));
+ let loop=null,ended=null;
+ const session={addEventListener:(k,f)=>k==='end'&&(ended=f),end(){ended();}};
+ const renderer={xr:{enabled:false,setReferenceSpaceType(){},async setSession(){},getController:(i)=>rays[i],getReferenceSpace:()=>({})},setAnimationLoop:(f)=>(loop=f),render(){}};
+ Object.defineProperty(navigator,'xr',{configurable:true,value:{isSessionSupported:async(m)=>m==='immersive-ar',requestSession:async()=>session}});
+ const scene=new T.Scene(),world=new T.Group(),said=[];scene.add(world);
+ const xr=createXR({T,renderer,scene,world,hooks:{box:()=>[[0,0,0],[100,60,40]],first:()=>({t:200}),point:(cam)=>said.push(['point',cam]),click:()=>said.push(['click']),
+  section:(s)=>said.push(['section',s]),button:(n)=>said.push(['button',n]),joint:(...a)=>said.push(['joint',...a])}});
+ const items=(on={})=>['dimensions','section','xray','joints'].map(id=>({id,label:id[0].toUpperCase()+id.slice(1),on:!!on[id]}));
+ xr.menu(items());ok(xr.plate&&!xr.plate.mesh.visible,'the plate is the headset\'s: the screen has its bar');eq(xr.plate.lay.cells.length,4);
+ await xr.enter();ok(xr.plate.mesh.visible);
+ const pads=[0,1].map(()=>({buttons:Array.from({length:6},()=>({pressed:false})),axes:[0,0,0,0],hapticActuators:[{pulse(){}}]}));
+ const head=[0,1.6,0],frame=(t)=>loop(t,{getViewerPose:()=>({transform:{position:{x:head[0],y:head[1],z:head[2]},orientation:{x:0,y:0,z:0,w:1}}})});
+ let clock=1000;const tick=(ms=20)=>frame(clock+=ms),rest=(n=100)=>{for(let i=0;i<n;i++)tick();};
+ // a hand at a place of the room whose ray goes to another
+ const aim=(i,from,to)=>rays[i].matrix.compose(new T.Vector3(...from),new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(new T.Vector3(...from),new T.Vector3(...to),new T.Vector3(0,1,0))),new T.Vector3(1,1,1));
+ const where=(p)=>new T.Vector3(...p).applyMatrix4(world.matrixWorld).toArray(),far=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+ const line=(i)=>rays[i].children[0],dots=()=>scene.children.filter(c=>c.geometry?.type==='SphereGeometry'),hand=[0.1,1.4,0];
+ aim(0,[-0.4,1.2,0],[-0.4,1.2,-1]);aim(1,hand,[0,1.3,-0.45]);rays.forEach((r,i)=>r.dispatchEvent({type:'connected',data:{handedness:i?'right':'left',gamepad:pads[i]}}));
+ tick();tick(200);near(where([50,30,20]),[0,1.3,-0.45],1e-9);ok(said.some(x=>x[0]==='point'&&x[1]),'the hand points at the model');
+ // the plate stands under the model, on the side of the head, and faces the head
+ const at=()=>xr.plate.mesh.position.toArray(),normal=()=>new T.Vector3().setFromMatrixColumn(xr.plate.mesh.matrixWorld,2).normalize().toArray();
+ let p=at();ok(p[1]<1.28&&p[1]>1.2,'under the model\'s foot (1.28): '+p[1]);ok(Math.abs(p[0])<1e-9&&p[2]>-0.45&&p[2]<-0.3,'towards the head: '+p[2]);
+ ok(M.dot(normal(),M.unit(M.sub(head,p)))>0.9999,'it faces the head');
+ // pointing at a switch: the ray ends on the plate, the model behind is not pointed at, and the trigger sets the switch, not a choice
+ const spot=(mm)=>new T.Vector3(mm/xr.plate.lay.w-0.5,0,0).applyMatrix4(xr.plate.mesh.matrixWorld).toArray(),cell=(i)=>spot(xr.plate.lay.cells[i].x+xr.plate.lay.cells[i].w/2);
+ const lit=(i)=>{const {lay,canvas}=xr.plate;return canvas.getContext('2d').getImageData(Math.round((lay.cells[i].x+1.5)*canvas.width/lay.w),canvas.height/2,1,1).data[1];};
+ said.length=0;aim(1,hand,cell(2));tick();ok(Math.abs(line(1).scale.z-far(hand,cell(2)))<1e-6,'the ray is drawn as far as the plate');near(dots()[1].position.toArray(),cell(2),1e-6);
+ eq(said.filter(x=>x[0]==='point'),[['point',null]]);ok(lit(2)>40&&lit(2)<100&&lit(0)<40,'the switch pointed at is lit: '+lit(2)+', '+lit(0));
+ rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});eq(said.filter(x=>x[0]!=='point'),[['button','xray']]);
+ xr.menu(items({xray:true}));ok(lit(2)>120,'and shows that it is on: '+lit(2));
+ // Section: the model is cut through its middle, square to the way it is looked at, the side of the head away; set again: whole
+ said.length=0;aim(1,hand,cell(1));tick();rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});eq(said,[['section',{plane:'XZ',at:30,flip:true}]]);
+ xr.menu(items({xray:true,section:true}));said.length=0;rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});eq(said,[['section',null]]);
+ // between the switches the trigger does nothing; the plate goes with the model, and is as big to the eye further away
+ aim(1,hand,spot(xr.plate.lay.cells[1].x-1.25));tick();ok(Math.abs(line(1).scale.z-far(hand,spot(xr.plate.lay.cells[1].x-1.25)))<1e-6,'on the plate');said.length=0;rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});eq(said,[]);
+ const wide=xr.plate.mesh.scale.x;aim(1,hand,[0,1.3,-0.45]);rays[0].dispatchEvent({type:'squeezestart'});tick();aim(0,[-0.4,1.2,-1],[-0.4,1.2,-2]);rest();rays[0].dispatchEvent({type:'squeezeend'});rest();
+ near(where([50,30,20]),[0,1.3,-1.45],1e-6,'the model, a metre further away');p=at();ok(p[2]>-1.45&&p[2]<-1.3&&p[1]<1.28,'the plate with it: '+p);
+ ok(xr.plate.mesh.scale.x>wide*2.5,'and bigger there: '+xr.plate.mesh.scale.x/wide);ok(M.dot(normal(),M.unit(M.sub(head,p)))>0.9999);
+ rays[0].dispatchEvent({type:'squeezestart'});tick();aim(0,[-0.4,1.2,0],[-0.4,1.2,-1]);rest();rays[0].dispatchEvent({type:'squeezeend'});rest();near(where([50,30,20]),[0,1.3,-0.45],1e-6);
+ // a joint the page shows has its handle in the room: a ring of 35 mm round the axis
+ const j={part:'p1',type:'revolute',at:[50,30,20],along:[0,1,0],value:10,own:false},ring=(a)=>where(ringPoint(j.at,[1,0,0],[0,0,-1],35,a));
+ near(ringFrame(j.along).e2,[0,0,-1],1e-12);xr.joints([j]);tick();eq(xr.handles.length,1);near(xr.handles[0].size,35,1e-9);ok(xr.handles[0].object.parent.visible);
+ // a ray that goes through the ring and on to the plate is on the ring: of the two, the one it comes to first
+ {const c=cell(0),r=ring(1),from=M.add(r,M.mul(M.sub(r,c),1.5));aim(1,from,c);tick();ok(Math.abs(line(1).scale.z-far(from,r))<1e-5,'the ring, not the plate behind it: '+line(1).scale.z+', '+far(from,r));}
+ // the trigger on a handle, and let go without the hand having moved: nothing is said, of a joint or of a choice
+ aim(1,hand,ring(2));tick();said.length=0;rays[1].dispatchEvent({type:'selectstart'});tick();tick(80);rays[1].dispatchEvent({type:'selectend'});tick();eq(said.filter(x=>x[0]!=='point'),[]);
+ // pointing at the ring: the ray ends on it; the trigger takes hold, not a choice; the part goes with the ray, and where it got to is kept when the trigger is let go
+ said.length=0;aim(1,hand,ring(0));tick();ok(Math.abs(line(1).scale.z-far(hand,ring(0)))<1e-5,'the ray ends on the ring');
+ rays[1].dispatchEvent({type:'selectstart'});eq(said.filter(x=>x[0]!=='point'),[]);
+ aim(1,hand,ring(Math.PI/2));tick(60);eq(said.filter(x=>x[0]==='joint'),[['joint','p1',100,false]]);
+ xr.joints([{...j,value:100}]);tick(60);near(dots()[1].position.toArray(),ring(Math.PI/2),1e-6,'the ray ends where the ring was taken hold of, turned with the part');
+ // the page keeps the part inside its limits: the ray ends where the part got to
+ aim(1,hand,ring(Math.PI));tick(60);eq(said.at(-1),['joint','p1',190,false]);xr.joints([{...j,value:130}]);tick(60);near(dots()[1].position.toArray(),ring(2*Math.PI/3),1e-6);
+ rays[1].dispatchEvent({type:'selectend'});eq(said.at(-1),['joint','p1',190,true]);eq(said.filter(x=>x[0]==='click'),[]);
+ // a slider's arrow, the chosen part's own: 78 mm long; pulled 12.34 mm along it; a grip (the model is taken hold of) lets go of it
+ const s={part:'p2',type:'slider',at:[50,30,20],along:[0,0,1],value:5,own:true};xr.joints([s,{...j,value:130}]);tick();eq(xr.handles.length,2);near(xr.handles[0].size,78,1e-9);
+ said.length=0;aim(1,hand,where([50,30,60]));tick();ok(Math.abs(line(1).scale.z-far(hand,where([50,30,60])))<1e-6);rays[1].dispatchEvent({type:'selectstart'});
+ aim(1,[hand[0],hand[1]+0.01234,hand[2]],where([50,30,72.34]));tick(60);eq(said.filter(x=>x[0]==='joint').map(x=>[x[1],+x[2].toFixed(6),x[3]]),[['p2',17.3,false]]);
+ rays[1].dispatchEvent({type:'squeezestart'});tick();eq(said.filter(x=>x[0]==='joint').map(x=>x[3]),[false,true]);rays[1].dispatchEvent({type:'squeezeend'});rays[1].dispatchEvent({type:'selectend'});tick();
+ // a handle is as big in the room whatever size the model stands at; a joint that is not shown any more is let go of
+ pads[1].axes[3]=-1;tick(100);tick(100);pads[1].axes[3]=0;tick(200);const k=new T.Vector3().setFromMatrixColumn(world.matrix,0).length();ok(k>0.00105);near(xr.handles[1].size*k,0.035,1e-12);
+ const ringNow=where(ringPoint(j.at,[1,0,0],[0,0,-1],xr.handles[1].size,0));const ringThen=where(ringPoint(j.at,[1,0,0],[0,0,-1],xr.handles[1].size,Math.PI/6));aim(1,hand,ringNow);tick();said.length=0;rays[1].dispatchEvent({type:'selectstart'});aim(1,hand,ringThen);tick(60);xr.joints([]);eq(said.filter(x=>x[0]==='joint'),[['joint','p1',160,false],['joint','p1',160,true]]);eq(xr.handles.length,0);
+ // the session ends: neither is on the screen
+ rays[1].dispatchEvent({type:'selectend'});session.end();ok(!xr.active&&!xr.plate.mesh.visible&&!world.children.some(c=>c.visible&&c.isGroup));
+ xr.menu([]);eq(xr.plate,null,'no switches: no plate');
  delete navigator.xr;
 });
 run();

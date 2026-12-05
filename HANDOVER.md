@@ -32,10 +32,10 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   `python tools/pair_colours.py` after adding one, then look at the dark page
   (`tools/shot.py ... --dark`). What a script draws asks `shade()`
   (`src/theme.js`). STATUS.md "Light or dark".
-- Tests: `python tools/run_tests.py` (240 tests in 34 pages), then
+- Tests: `python tools/run_tests.py` (242 tests in 34 pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`,
   `e2e_api.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
-  `e2e_bridge.py`, `e2e_view.py` and `e2e_share.py`; `e2e_joints.py`, `e2e_numbers.py`, `e2e_example.py`. Set `PYTHONIOENCODING=utf-8`.
+  `e2e_bridge.py`, `e2e_view.py` and `e2e_share.py`; `e2e_joints.py`, `e2e_numbers.py`, `e2e_example.py`, `e2e_headset.py`. Set `PYTHONIOENCODING=utf-8`.
 - The tests open the page with `?test`: it then starts from the empty
   project. Without it, a browser that keeps no project opens with the
   example, `assets/engine.corecad` (STATUS.md "An engine to open with").
@@ -56,7 +56,7 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   rack, a screw) and **loops that close** (2026-11-29, `pin_part`: a crank,
   its rod and piston): done and tested. Not done: mates that pull parts
   together, a ball joint, cams, a button that springs back, an animation
-  through a joint's range, joints in the headset.
+  through a joint's range.
 
 - **Folders, signing in** (2026-12-03, STATUS.md "Folders: a file
   explorer, and signing in"): live, with vibedit pull request #4 (the key
@@ -71,13 +71,20 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   owner signed in there.
 
 - **The headset**: updated 2026-11-29; the owner reports that the in-page
-  QR scanner (`view.html`, Scan a code) reads the code there now.
+  QR scanner (`view.html`, Scan a code) reads the code there now. Since
+  2026-12-05 the view's switches stand on a plate under the model and the
+  joints have their handles in the room (STATUS.md "The bar and the joints,
+  in the headset"). No headset has seen it: `tools/e2e_headset.py` plays a
+  session on the real page against `test/headset-standin.js`, which draws
+  what one eye would see to the page's canvas. Its pictures are in
+  `.scratch/e2e_headset*.png`; the page's own overlay lies over them.
 - **Named numbers** (2026-11-29, `set_number`, formulas wherever a size is
   given; STATUS.md "Named numbers"): done and tested. Not done: placements
   and joints from them, functions, making one in the page by hand.
 - **Not tried by hand**: import of a STEP file from another CAD program;
   revolve with a rise (threads) printed; in the headset: numbers on the
-  model, the cut, see-through, fine placement (grip + trigger).
+  model, the cut, see-through, fine placement (grip + trigger), the plate
+  and the joints' handles.
 - **Drawings** (2026-11-28, STATUS.md "Drawings for the workshop" and
   "Drawings by hand", "Section views"): made by the agent or by hand on the
   sheet, ISO 7200 title block, notes, tolerances, sections, details, angles,

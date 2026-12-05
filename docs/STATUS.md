@@ -78,7 +78,10 @@ What it does:
 - **In a headset, and on another device**: the Headset button shows the
   model in the room at its real size (WebXR); a headset or a phone that scans
   the QR code of the Connect dialog watches the tab's model live and points
-  at it. The owner has tried it in the headset: see below. Since the
+  at it. In the headset the switches of the view's bar stand on a plate
+  under the model, and joints are moved by their handles there (since
+  2026-12-05; no headset has seen that yet). The owner has tried the rest
+  in the headset: see below. Since the
   headset's system was updated (2026-11-29) the watching page reads the QR
   code there itself, by the owner's word.
 - A tab notices a newer published build and reloads into it (the **Update**
@@ -121,7 +124,9 @@ Not verified:
   Section, X-ray or the signs of an agent at work: they rest on the scripts.
 - **A headset, in detail.** No test here has a headset: a headless Chrome
   has no WebXR, and `src/view/xr.js` runs in the tests against stand-ins for
-  the session, the poses and the buttons. The owner tried it in a Quest 3 on
+  the session, the poses and the buttons; since 2026-12-05 the whole page
+  does too (`test/headset-standin.js`, `tools/e2e_headset.py`), drawn with
+  one eye to its own canvas. The owner tried it in a Quest 3 on
   2026-11-26 and reported: "the controls work I think". It was the Headset
   button on the page itself, with a box made there: so the kernel runs in
   the Quest's browser, for a box at least. What of it was tried (holding,
@@ -134,8 +139,8 @@ Not verified:
   person, with its edges and its painted faces, and an edge under the hand's
   ray is lit with the ray's dot on it. Not seen in them: a number on the
   model, a cut, see-through, or how big the model stood against its real
-  size. The ray is thin and hard to see, and nothing in the headset says how
-  big the model stands ("1 : 4"): `xr.scale` knows it and nothing shows it.
+  size. The ray is thin and hard to see. How big the model stands
+  ("1 : 4") is on the plate under it since 2026-12-05.
 - **A printed thread.** Bolt and nut come out of the kernel as valid solids
   with the volumes they must have. Whether a thread made this way screws
   together when printed, and with what clearance, nobody has tried.
@@ -1559,6 +1564,73 @@ The last of the four operations, and with it sketches above the ground.
 
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
+
+## The bar and the joints, in the headset (2026-12-05)
+
+The owner, of the engine in the headset: it would be good to have the view
+menu there, to choose Joints and the rest.
+
+- **The plate.** Under the model, on the side of the head and facing it,
+  stands a plate with the switches of the view's bar and, at its end, how
+  big the model stands ("1 : 1"). On the page itself: Dimensions, Measure,
+  Section, X-ray and, where the model has joints, Joints. On the watching
+  page: Section, X-ray, Joints, as its bar has. A hand's ray that meets the
+  plate ends there with its dot, the switch under it is lit, and the trigger
+  sets it: the model behind is neither pointed at nor chosen. A switch is
+  the button of the bar (`xrButton(id)` runs the same action), so the plate
+  and the bar always agree, and B or Y and the plate's X-ray are one
+  switch. Section cuts the model through its middle along the origin plane
+  most square to the way it is looked at, the head's side away
+  (`knifeSection`), and makes it whole again; A or X held still cuts along
+  the hand. The plate goes with the model, gently, and is as big to the eye
+  wherever the model stands: 20 mm high at half a metre.
+- **The joints.** The joints whose handles the page shows (those of the
+  chosen part, or all with Joints) have them in the room: a ring round the
+  axis, 35 mm in radius, or an arrow along it, 60 mm long, the chosen
+  part's own a third bigger; the same size whatever size the model stands
+  at, and drawn over the model. A ray within 14 mm of one ends on it, the
+  handle is lit and a small plate says where the joint stands. With the
+  trigger held the part goes with the ray: round a ring by the angle the
+  ray goes round the axis, in whole degrees (seen from the side: pulled
+  along the ring, its radius a radian), along an arrow in tenths of a
+  millimetre. That is `view/joint-hand.js`, which is for a ray what
+  `view/joint-handle.js` is for a pixel: the same turn for the same rays
+  (tested). The value goes the way a drag on the watching page goes
+  (`seat.joint`, or the `joint` input through the relay), so limits, loops
+  and the one undo step are the tab's. The ray ends where the handle was
+  taken hold of, moved as far as the part really went. A grip (the model is
+  taken hold of) lets go of the joint.
+- **Which comes first** for a ray: the plate or a handle, whichever it comes
+  to first; then the model.
+- `view.xr.menu(items)` and `view.xr.joints(list)` say what the headset has
+  besides the model; `xrButton(id)` and `xrJoint(part, value, done)` come
+  back. `corecad.headset` (and `corecadView.view.xr.room`) say where in the
+  room a hand has to point, for the tests.
+- **A headset that is not there** (`test/headset-standin.js`): enough of
+  WebXR for three.js to hold a session on the real page of a headless
+  browser and to draw it, with one eye, to the page's canvas; the head, the
+  hands, the triggers and the buttons are played. `tools/e2e_headset.py`
+  opens the page as a visitor does (the engine), enters the headset, sets
+  Joints on the plate, turns the crank a quarter turn by its ring (the rod
+  and the piston follow), pulls the piston 10 mm by its arrow (the crank
+  follows), undoes both, and sets every other switch. `tools/e2e_view.py`
+  does the same on a watching page, through the relay: Joints, the flap
+  turned in the tab, X-ray, Section. Unit tests: two new in
+  `test/seat.test.html` (the mathematics of a hand on a handle against the
+  screen's; a played session with the plate, a ring and an arrow).
+- Looked at in the stand-in's pictures: the plate reads the right way
+  round, its lit and set switches, the rings and the arrow on the engine,
+  the dot and the value at the hand's ray.
+- **Not verified: anything of this in a headset.** Whether the plate stands
+  where a hand reaches it comfortably, whether its letters are big enough
+  in a Quest, whether 14 mm is the right reach for a ring, whether a handle
+  held follows the hand steadily enough (a held joint is not smoothed as a
+  held model is): all of that needs a person in a headset.
+- Not done: the numbers on the model cannot be changed from the headset
+  (Dimensions shows them); Fit and the standard views have no meaning
+  there. Hands without controllers pinch for a trigger, so the plate and
+  the handles should answer to a pinch; they have no grip, A or B, and
+  nothing of it is tried.
 
 ## An engine to open with (2026-12-05)
 

@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 from e2e_bridge import node_path  # noqa: E402
+from e2e_headset import Headset  # noqa: E402
 
 
 def run(b, port):
@@ -181,9 +182,51 @@ def run(b, port):
     v.screenshot(ROOT / '.scratch' / 'e2e_view_joints.png')
     v.click('#joints')
     assert v.js('corecadView.jointHandles.length') == 0
+    step('joints on the watching page: the handle the tab shows, dragged there, moves the part in the tab (one undo step); Joints there shows every one')
+
+    # ---- the watching page in a headset (one that is not there: test/headset-standin.js): its plate, and the flap's ring
+    hv = b.new_page()
+    Headset.wear(hv)
+    hv.goto(address.split('/', 3)[3].replace('view.html?', 'view.html?headset=1&'))
+    hv.wait('window.corecadView && corecadView.on && corecadView.bodies === 2 && !document.getElementById("xr").hidden', timeout=40)
+    hs = Headset(hv, 'corecadView.view.xr.room', hand=[0.1, 1.8, -0.4])      # a hand held high: the flap's ring lies flat under it
+    hv.click('#xr')
+    hv.wait('corecadView.view.xr.active && document.getElementById("xr").classList.contains("active")', timeout=20)
+    hs.start()
+    assert [x['id'] for x in hv.js('corecadView.view.xr.room.switches')] == ['section', 'xray', 'joints'], 'the switches of this page\'s bar'
+    assert hv.js('corecadView.view.xr.room.handles') == [], 'the tab shows no handle, and Joints is not set there'
+    hs.press('joints')
+    assert hs.switch('joints')['on'] and hs.handle(flap)['type'] == 'revolute' and hs.handle(flap)['value'] == 0
+    hs.pull(flap)                                   # a quarter turn: as far as the flap goes
+    p.wait('corecad.doc.parts.find(x => x.id === "%s").joint.value === 90' % flap, timeout=20)
+    hv.wait('corecadView.seen.joints[0].value === 90')
+    hs.frames()
+    assert hs.handle(flap)['value'] == 90, 'the handle says where the tab put the part'
+    hv.screenshot(ROOT / '.scratch' / 'e2e_view_headset.png')
+    assert call('undo')['undone'] == 'Turn Flap to 90°', 'one step in the tab'
+    hs.press('xray')
+    p.wait('corecad.looking.xray === true')
+    hv.wait('corecadView.seen.xray === true')
+    assert hs.switch('xray')['on'], 'the plate says what the tab did'
+    hs.press('xray')
+    p.wait('corecad.looking.xray === false')
+    hv.wait('corecadView.seen.xray === false')
+    hs.press('section')
+    p.wait('corecad.looking.section && Number.isFinite(corecad.looking.section.at)')
+    hv.wait('!!corecadView.seen.half')
+    assert hs.switch('section')['on']
+    hs.press('section')
+    p.wait('corecad.looking.section === null')
+    hv.wait('corecadView.seen.half === null')
+    hv.js('headset.end()')
+    hv.wait('!corecadView.view.xr.active && !document.getElementById("xr").classList.contains("active")')
+    errors = [e for e in hv.errors() if 'favicon' not in e]
+    assert not errors, errors
+    hv.call('Page.navigate', url='about:blank')
+    p.wait('document.getElementById("bridge-viewers") === null || !document.getElementById("bridge-viewers").textContent.includes("2 devices")', timeout=20)
+    step('in a headset the watching page has its bar\'s switches on a plate: Joints there shows the ring, a hand turns the flap in the tab, and X-ray and Section are the tab\'s')
     call('delete_part', part=flap)
     v.wait('corecadView.seen.joints.length === 0 && document.getElementById("joints").hidden')
-    step('joints on the watching page: the handle the tab shows, dragged there, moves the part in the tab (one undo step); Joints there shows every one')
 
     # ---- the watching page comes back after a reload; the tab going away is said, and its coming back seen
     v.goto(address.split('/', 3)[3].replace('view.html?', 'view.html?again=1&'))             # another address: the page is loaded afresh

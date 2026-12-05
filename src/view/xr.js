@@ -11,10 +11,74 @@
 //   stick pressed    back to its real size, in front of you
 //   A or X held      cut the model open along the hand; tapped: whole again
 //   B or Y           see-through, and back
+//
+// Under the model stands a plate with the switches the view's bar has on the screen (the page says which:
+// menu()), and how big the model stands: a hand points at one and its trigger sets it. The joints the page
+// shows (joints()) have handles in the room, a ring round the axis or an arrow along it: a hand points at
+// one, and with its trigger held the part goes with the ray (view/joint-hand.js).
 import * as M from './camera-math.js';
+import { rayOnHandle, holdJoint, handValue, heldPlace, ringFrame, ringPoint } from './joint-hand.js';
 
 /** A millimetre of the model is a millimetre of the room. */
 export const XR_SCALE = 0.001;
+/** The handles of joints, in metres of the room whatever size the model stands at: a ring's radius, an arrow's
+ *  length (the chosen part's own: `own` times that), and how near a hand's ray has to pass to be on one. */
+export const HANDLE = { ring: 0.035, arrow: 0.06, own: 1.3, reach: 0.014 };
+const HANDLE_INK = 0xc27a1f,
+  HANDLE_HOT = 0xffb24a;
+
+// The plate: a row of switches and, at its end, how big the model stands. Measured in mm; its picture has
+// PLATE.px pixels to the mm, so that it is sharp from an arm's length.
+const PLATE = { h: 20, pad: 2.5, gap: 2, inner: 5, font: 7.5, small: 6.5, px: 5 };
+const plateFont = (c, size) => (c.font = `600 ${size}px system-ui, "Segoe UI", sans-serif`);
+function rounded(c, x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+/** Where the switches stand on the plate: { w, h, cells: [{ x, w }], scaleAt } in mm. `c`: a canvas's 2D context,
+ *  to measure the words with. items: [{ id, label, on }]. */
+export function layPlate(c, items) {
+  plateFont(c, PLATE.font);
+  let x = PLATE.pad;
+  const cells = items.map((item) => {
+    const cell = { x, w: c.measureText(item.label).width + 2 * PLATE.inner };
+    x += cell.w + PLATE.gap;
+    return cell;
+  });
+  plateFont(c, PLATE.small);
+  return { w: x + PLATE.inner + c.measureText('1 : 12.5').width + PLATE.pad, h: PLATE.h, cells, scaleAt: x + PLATE.inner - PLATE.gap };
+}
+/** Paints the plate (layPlate's `lay`) into a canvas of lay.w x lay.h mm at PLATE.px pixels to the mm. `hot`: the
+ *  switch a hand points at, or -1; `scale`: how big the model stands ("1 : 1"). */
+export function paintPlate(c, lay, items, hot, scale) {
+  c.setTransform(PLATE.px, 0, 0, PLATE.px, 0, 0);
+  c.clearRect(0, 0, lay.w, lay.h);
+  rounded(c, 0, 0, lay.w, lay.h, 5);
+  c.fillStyle = 'rgba(18, 26, 26, 0.9)';
+  c.fill();
+  c.textBaseline = 'middle';
+  c.textAlign = 'center';
+  plateFont(c, PLATE.font);
+  items.forEach((item, i) => {
+    const cell = lay.cells[i];
+    if (item.on || i === hot) {
+      rounded(c, cell.x, PLATE.pad, cell.w, lay.h - 2 * PLATE.pad, 3.5);
+      c.fillStyle = item.on ? (i === hot ? '#2aa893' : '#1f8f7d') : 'rgba(255, 255, 255, 0.16)';
+      c.fill();
+    }
+    c.fillStyle = item.on ? '#ffffff' : '#d3e6e1';
+    c.fillText(item.label, cell.x + cell.w / 2, lay.h / 2 + 0.4);
+  });
+  plateFont(c, PLATE.small);
+  c.textAlign = 'left';
+  c.fillStyle = '#8fa9a4';
+  c.fillText(scale, lay.scaleAt, lay.h / 2 + 0.4);
+}
 /** Fine: with the trigger of a hand that holds, the model moves and turns this much of what the hand does. */
 export const FINE = 0.2;
 /** Letting go of a button moves the hand. What was held is put back where it was this long before (ms). */
@@ -171,7 +235,9 @@ export function scaleText(factor) {
  * @param {object} o.hooks     box(): the model's box in mm or null; first(ray): what a ray of the model's space meets
  *                             ({ t } in mm) or null; frame(head, factor): every frame, after the model is placed;
  *                             point(cam | null), click(cam, { shiftKey }), section(section | null), button(name),
- *                             ended(): what the hands do, for the page
+ *                             joint(part, value, done), ended(): what the hands do, for the page. button: B or
+ *                             Y ('xray'), or a switch of the plate by its id; the switch 'section' is not told
+ *                             so: it cuts the model through its middle, or makes it whole (section)
  */
 export function createXR({ T, renderer, scene, world, hooks }) {
   let session = null,
@@ -181,12 +247,26 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     lastCut = 0,
     lastTime = 0,
     pointedAt = null, // where the ray of the pointing hand was, a metre along it, when it was last told
-    hold = null; // while the model is held: { hands: [i] | [i, j], filters, prev: the smoothed hands a frame ago, history: [{ t, m }] }
+    hold = null, // while the model is held: { hands: [i] | [i, j], filters, prev: the smoothed hands a frame ago, history: [{ t, m }] }
+    items = [], // the plate's switches: [{ id, label, on }]
+    plate = null, // the plate: { canvas, c, texture, mesh, lay, at: where it stands, big: how many times its size, and what is painted on it: stale, hot, scale }
+    box = null, // the model's box, as it was last asked for
+    boxAt = -1e9,
+    lastHead = null,
+    handles = []; // the handles of the joints: [{ j, at, size (in the model's mm), object, ink }]
   const camera = new T.PerspectiveCamera(60, 1, 0.02, 60),
     hands = [],
-    tmp = new T.Vector3();
+    tmp = new T.Vector3(),
+    handleGroup = new T.Group(); // in the model's space
+  handleGroup.visible = false;
+  world.add(handleGroup);
 
   const factor = () => tmp.setFromMatrixColumn(world.matrix, 0).length();
+  /** The plate and the handles are of the headset: the screen has its own bar and its own handles. */
+  function extras(on) {
+    handleGroup.visible = on;
+    if (plate) plate.mesh.visible = on;
+  }
   const setWorld = (m) => {
     world.matrix.copy(m);
     world.matrixWorldNeedsUpdate = true;
@@ -256,6 +336,249 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     while (hold.history.length > 2 && hold.history[1].t < time - 400) hold.history.shift();
   }
 
+  // ---- the plate under the model
+  /** The switches the plate has, as the page says them: [{ id, label, on }]. None: no plate. */
+  function menu(list) {
+    const next = (list ?? []).map((x) => ({ id: String(x.id), label: String(x.label), on: !!x.on })),
+      same = next.length === items.length && next.every((x, i) => x.id === items[i].id && x.label === items[i].label);
+    items = next;
+    if (!same) makePlate();
+    if (plate) plate.stale = true;
+    paint();
+  }
+  function makePlate() {
+    if (plate) {
+      scene.remove(plate.mesh);
+      plate.mesh.geometry.dispose();
+      plate.mesh.material.dispose();
+      plate.texture.dispose();
+      plate = null;
+    }
+    if (!items.length) return;
+    const canvas = document.createElement('canvas'),
+      c = canvas.getContext('2d'),
+      lay = layPlate(c, items);
+    canvas.width = Math.ceil(lay.w * PLATE.px);
+    canvas.height = Math.ceil(lay.h * PLATE.px);
+    const texture = new T.CanvasTexture(canvas),
+      mesh = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false, side: T.DoubleSide }));
+    texture.colorSpace = T.SRGBColorSpace;
+    mesh.scale.set(lay.w / 1000, lay.h / 1000, 1);
+    mesh.renderOrder = 28;
+    mesh.visible = !!session;
+    scene.add(mesh);
+    plate = { canvas, c, texture, mesh, lay, at: null, big: 1, stale: true, hot: -1, scale: '' };
+  }
+  /** Paints the plate when what it says has changed: a switch, the one a hand points at, how big the model stands. */
+  function paint() {
+    if (!plate) return;
+    const hot = Math.max(-1, ...hands.map((h) => (h.over?.kind === 'plate' ? h.over.index : -1))),
+      scale = scaleText(factor());
+    if (!plate.stale && hot === plate.hot && scale === plate.scale) return;
+    Object.assign(plate, { stale: false, hot, scale });
+    paintPlate(plate.c, plate.lay, items, hot, scale);
+    plate.texture.needsUpdate = true;
+  }
+  /** Once a frame: the plate stands at the model's foot, on the side of the head, and faces the head. It goes
+   *  with the model, gently, and is as big to the eye wherever the model stands: its real size at half a metre. */
+  function standPlate(head, time, dt) {
+    if (!plate) return;
+    if (time - boxAt > 250) {
+      box = hooks.box?.() ?? null;
+      boxAt = time;
+    }
+    const lo = box?.[0] ?? [-10, -10, 0],
+      hi = box?.[1] ?? [10, 10, 10],
+      mid = new T.Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2).applyMatrix4(world.matrixWorld);
+    let low = Infinity,
+      reach = 0;
+    for (let i = 0; i < 8; i++) {
+      tmp.set(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]).applyMatrix4(world.matrixWorld);
+      low = Math.min(low, tmp.y);
+      reach = Math.max(reach, Math.hypot(tmp.x - mid.x, tmp.z - mid.z));
+    }
+    const to = new T.Vector3(head.x - mid.x, 0, head.z - mid.z),
+      far = to.length();
+    if (far < 1e-6) to.set(0, 0, 1);
+    else to.divideScalar(far);
+    // in front of the model, but not nearer the head than an arm bent; under it, but not above the chin
+    const out = Math.max(0, Math.min(reach + 0.03, far - 0.3)),
+      foot = new T.Vector3(mid.x + to.x * out, low, mid.z + to.z * out),
+      big = Math.min(12, Math.max(0.6, foot.distanceTo(head) / 0.5)),
+      want = foot.setY(Math.max(head.y - 1.2, Math.min(low - (0.03 + plate.lay.h / 2000) * big, head.y - 0.1)));
+    if (!plate.at) Object.assign(plate, { at: want, big });
+    else {
+      const k = 1 - Math.exp(-dt / 0.1);
+      plate.at.lerp(want, k);
+      plate.big += (big - plate.big) * k;
+    }
+    plate.mesh.position.copy(plate.at);
+    plate.mesh.scale.set((plate.lay.w / 1000) * plate.big, (plate.lay.h / 1000) * plate.big, 1);
+    plate.mesh.lookAt(head);
+    plate.mesh.updateMatrixWorld(true);
+  }
+  /** Where a hand's ray (in the room) meets the plate: { kind: 'plate', index: the switch there or -1, reach }, or null. */
+  function onPlate(from, d) {
+    if (!plate?.at) return null;
+    const e = plate.mesh.matrixWorld.elements,
+      w = plate.mesh.scale.x,
+      h = plate.mesh.scale.y,
+      right = new T.Vector3(e[0], e[1], e[2]).divideScalar(w),
+      up = new T.Vector3(e[4], e[5], e[6]).divideScalar(h),
+      normal = new T.Vector3(e[8], e[9], e[10]),
+      facing = d.dot(normal);
+    if (Math.abs(facing) < 1e-6) return null;
+    const t = tmp.copy(plate.at).sub(from).dot(normal) / facing;
+    if (t <= 0 || t > 3) return null;
+    const hit = from.clone().addScaledVector(d, t).sub(plate.at),
+      x = hit.dot(right),
+      y = hit.dot(up);
+    if (Math.abs(x) > w / 2 + 0.004 || Math.abs(y) > h / 2 + 0.004) return null;
+    const mm = (x / w + 0.5) * plate.lay.w;
+    return { kind: 'plate', index: plate.lay.cells.findIndex((c) => mm >= c.x && mm <= c.x + c.w), reach: t };
+  }
+  /** A switch of the plate is set. */
+  function press(index) {
+    const item = items[index];
+    if (!item) return;
+    if (item.id !== 'section') return hooks.button?.(item.id);
+    if (item.on) return hooks.section?.(null);
+    // cut through the middle of the model, along the plane that is most square to the way the person looks at it
+    const inverse = new T.Matrix4().copy(world.matrixWorld).invert(),
+      lo = box?.[0] ?? [-10, -10, 0],
+      hi = box?.[1] ?? [10, 10, 10],
+      mid = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2),
+      eye = (lastHead ?? new T.Vector3()).clone().applyMatrix4(inverse).toArray();
+    hooks.section?.(knifeSection(M.sub(eye, mid), mid, eye));
+  }
+
+  // ---- the handles of the joints
+  let ringShape = null,
+    shaftShape = null,
+    headShape = null;
+  /** A handle of the size 1, standing at the origin along z: a ring of that radius, or an arrow of that length. */
+  function handleFor(j) {
+    ringShape ??= new T.TorusGeometry(1, 0.045, 8, 72);
+    shaftShape ??= new T.CylinderGeometry(0.035, 0.035, 0.78, 10).rotateX(Math.PI / 2).translate(0, 0, 0.39);
+    headShape ??= new T.ConeGeometry(0.09, 0.22, 14).rotateX(Math.PI / 2).translate(0, 0, 0.89);
+    const turn = j.type === 'revolute',
+      ink = new T.MeshBasicMaterial({ color: HANDLE_INK, depthTest: false, transparent: true, opacity: 0.85 }),
+      object = new T.Group(),
+      axis = new T.Line(
+        new T.BufferGeometry().setFromPoints([new T.Vector3(0, 0, turn ? -1.7 : -0.35), new T.Vector3(0, 0, turn ? 1.7 : 1.35)]),
+        new T.LineBasicMaterial({ color: HANDLE_INK, depthTest: false, transparent: true, opacity: 0.6 })
+      );
+    for (const shape of turn ? [ringShape] : [shaftShape, headShape]) {
+      const part = new T.Mesh(shape, ink);
+      part.renderOrder = 25;
+      object.add(part);
+    }
+    axis.renderOrder = 24;
+    object.add(axis);
+    handleGroup.add(object);
+    return { j, at: j.at, size: 1, object, ink, axis };
+  }
+  /** The joints whose handles stand in the room, as the page says them: [{ part, type, at, along, value, own }] in
+   *  the model's space (view/joint-handle.js). */
+  function joints(list) {
+    const next = (list ?? []).filter((j) => typeof j?.part === 'string' && Array.isArray(j.at) && Array.isArray(j.along) && Number.isFinite(j.value));
+    if (next.length !== handles.length || next.some((j, i) => handles[i].j.part !== j.part || handles[i].j.type !== j.type)) {
+      for (const h of handles) {
+        handleGroup.remove(h.object);
+        h.ink.dispose();
+        h.axis.geometry.dispose();
+        h.axis.material.dispose();
+      }
+      handles = next.map(handleFor);
+    }
+    next.forEach((j, i) => {
+      const h = handles[i],
+        held = hands.find((x) => x.turn?.part === j.part)?.turn;
+      h.j = j;
+      h.at = held?.kind === 'ring' ? held.at : j.at; // a ring stays where it was taken hold of
+      h.object.position.set(...h.at);
+      h.object.quaternion.setFromUnitVectors(tmp.set(0, 0, 1), new T.Vector3(...j.along).normalize());
+    });
+    // a joint that is not shown any more is let go of
+    for (const hand of hands) if (hand.turn && !next.some((j) => j.part === hand.turn.part)) letGo(hand);
+  }
+  /** The handle a ray of the model's space is on: { kind: 'joint', h, met, reach }, or null. size: metres to a mm of the model. */
+  function onHandle(r, size) {
+    let best = null;
+    for (const h of handles) {
+      const met = rayOnHandle(r, { ...h.j, at: h.at }, h.size, HANDLE.reach / size);
+      if (met && (!best || met.miss < best.met.miss)) best = { kind: 'joint', h, met, reach: met.t * size };
+    }
+    return best;
+  }
+  /** Once a frame: a handle is as big in the room whatever size the model stands at, and the one a hand is on is lit. */
+  function sizeHandles(size) {
+    for (const h of handles) {
+      h.size = ((h.j.type === 'revolute' ? HANDLE.ring : HANDLE.arrow) * (h.j.own ? HANDLE.own : 1)) / size;
+      h.object.scale.setScalar(h.size);
+      const hot = hands.some((x) => (x.turn ?? (x.over?.kind === 'joint' ? x.over.h.j : null))?.part === h.j.part);
+      h.ink.color.setHex(hot ? HANDLE_HOT : HANDLE_INK);
+      h.ink.opacity = hot ? 1 : 0.85;
+    }
+  }
+  const valueText = (type, value) => `${+value.toFixed(2)}${type === 'revolute' ? '°' : ' mm'}`;
+  /** What a hand's label says, over a point of the room: where the joint stands whose handle the hand is on. '': nothing. */
+  function say(hand, text, at, head) {
+    const l = hand.label;
+    l.sprite.visible = !!text;
+    if (!text) return;
+    if (text !== l.text) {
+      l.text = text;
+      const c = l.c;
+      c.setTransform(4, 0, 0, 4, 0, 0);
+      c.clearRect(0, 0, 80, 22);
+      plateFont(c, 11);
+      const w = Math.min(78, c.measureText(text).width + 14);
+      rounded(c, 40 - w / 2, 1, w, 20, 10);
+      c.fillStyle = 'rgba(45, 35, 16, 0.92)';
+      c.fill();
+      c.fillStyle = '#f2bb84';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(text, 40, 11.5);
+      l.texture.needsUpdate = true;
+    }
+    // as big to the eye wherever it stands, as the numbers on the model are
+    const h = Math.min(0.2, Math.max(0.004, at.distanceTo(head) * 0.03));
+    l.sprite.position.copy(at);
+    l.sprite.scale.set((h * 80) / 22, h, 1);
+  }
+  /** Once a frame while a hand holds a joint: the joint goes where the ray takes it, and the page is told (not
+   *  more than twenty times a second). */
+  function turning(hand, r, time, head) {
+    const g = hand.turn,
+      v = handValue(g, r),
+      h = handles.find((x) => x.j.part === g.part);
+    if (v !== null) g.value = v;
+    if (g.value !== g.sent && time - g.said > 50) {
+      g.said = time;
+      g.sent = g.value;
+      g.told = true;
+      hooks.joint?.(g.part, g.value, false);
+    }
+    // the ray ends where the handle was taken hold of; that place goes as far as the joint goes (it has limits)
+    const stands = h?.j.value ?? g.value,
+      place = new T.Vector3(...heldPlace(g, stands, h?.size ?? 0)).applyMatrix4(world.matrixWorld);
+    hand.line.scale.z = Math.min(3, place.distanceTo(tmp.setFromMatrixPosition(hand.ray.matrixWorld)));
+    hand.dot.position.copy(place);
+    hand.dot.visible = true;
+    say(hand, valueText(g.type, stands), place, head);
+  }
+  /** The hand lets go of the joint it holds: the part stays where it got to. A handle that was only touched
+   *  (the trigger, and nothing moved) is not told of at all, as a click on one on the screen is not. */
+  function letGo(hand) {
+    const g = hand.turn;
+    if (!g) return;
+    hand.turn = null;
+    if (g.told || g.value !== g.value0) hooks.joint?.(g.part, g.value, true);
+    pulse(hand, 0.25, 15);
+  }
+
   function makeHands() {
     for (let i = 0; i < 2; i++) {
       const ray = renderer.xr.getController(i),
@@ -263,12 +586,22 @@ export function createXR({ T, renderer, scene, world, hooks }) {
           new T.BufferGeometry().setFromPoints([new T.Vector3(0, 0, 0), new T.Vector3(0, 0, -1)]),
           new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 })
         ),
-        dot = new T.Mesh(new T.SphereGeometry(0.0035, 12, 8), new T.MeshBasicMaterial({ color: 0xf1a449, depthTest: false })),
-        hand = { i, ray, line, dot, source: null, trigger: false, grip: false, was: {}, cutFrom: 0, reach: 1.5, hit: false, met: 0 };
+        dot = new T.Mesh(new T.SphereGeometry(0.0035, 12, 8), new T.MeshBasicMaterial({ color: 0xf1a449, depthTest: false, transparent: true })), // transparent: drawn in its order, over the plate
+        plaque = document.createElement('canvas'),
+        hand = { i, ray, line, dot, source: null, trigger: false, grip: false, was: {}, cutFrom: 0, reach: 1.5, hit: false, met: 0, over: null, turn: null, label: null };
+      plaque.width = 320;
+      plaque.height = 88;
+      const texture = new T.CanvasTexture(plaque),
+        sprite = new T.Sprite(new T.SpriteMaterial({ map: texture, depthTest: false, transparent: true }));
+      texture.colorSpace = T.SRGBColorSpace;
+      sprite.center.set(0.5, -0.7); // above the point it is said of
+      sprite.renderOrder = 31;
+      sprite.visible = false;
+      hand.label = { c: plaque.getContext('2d'), texture, sprite, text: '' };
       dot.renderOrder = 30;
       dot.visible = false;
       ray.add(line);
-      scene.add(ray, dot);
+      scene.add(ray, dot, sprite);
       ray.addEventListener('connected', (e) => {
         hand.source = e.data;
         if (e.data?.handedness === 'right') pointer = i;
@@ -276,16 +609,34 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       ray.addEventListener('disconnected', () => {
         hand.source = null;
         hand.trigger = hand.grip = false;
+        letGo(hand);
+        hand.over = null;
         grab();
       });
       ray.addEventListener('selectstart', () => {
         hand.trigger = true;
         if (hand.grip) return pulse(hand, 0.25, 15); // the trigger of a hand that holds: fine, not a choice
         pointer = i;
+        if (hand.over?.kind === 'plate') {
+          // on the plate: a switch, and nothing of the model behind it
+          press(hand.over.index);
+          return pulse(hand);
+        }
+        if (hand.over?.kind === 'joint') {
+          // on a joint's handle: the hand takes hold of it, until the trigger is let go
+          const cam = camOf(hand),
+            h = hand.over.h;
+          hand.turn = holdJoint(M.ray(cam.view, cam.vp, ...cam.p), { ...h.j, at: h.at }, h.size, hand.over.met);
+          if (hand.turn) Object.assign(hand.turn, { said: 0, sent: hand.turn.value, told: false });
+          return pulse(hand);
+        }
         hooks.click?.(camOf(hand), { shiftKey: hands.some((h) => h !== hand && h.trigger && !h.grip) });
         pulse(hand);
       });
-      ray.addEventListener('selectend', () => (hand.trigger = false));
+      ray.addEventListener('selectend', () => {
+        hand.trigger = false;
+        letGo(hand);
+      });
       ray.addEventListener('squeezestart', () => {
         hand.grip = true;
         grab();
@@ -346,21 +697,53 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       setWorld(standing(T, hooks.box?.(), head, new T.Vector3(0, 0, -1).applyQuaternion(new T.Quaternion(o.x, o.y, o.z, o.w))));
       placed = true;
       hold = null;
+      if (plate) plate.at = null; // the plate is stood there with it, at once
     }
     for (const hand of hands) hand.ray.updateMatrixWorld(true);
     for (const hand of hands) controls(hand, time, dt, head);
     if (hold) carry(time);
     world.updateMatrixWorld(true);
     const size = factor();
+    lastHead = head;
+    standPlate(head, time, dt);
+    sizeHandles(size);
     hooks.frame?.(head, size);
     // what each hand's ray meets, and what the pointing hand points at
     for (const hand of hands) {
       const seen = !!hand.source && !hand.grip;
       hand.line.visible = seen;
       hand.dot.visible = false;
-      if (!seen) continue;
+      if (!seen) {
+        letGo(hand); // a hand that takes hold of the model lets go of a joint
+        hand.over = null;
+        say(hand, '');
+        continue;
+      }
       const cam = camOf(hand),
         { o: from, d } = rayOf(hand);
+      if (hand.turn) {
+        turning(hand, M.ray(cam.view, cam.vp, ...cam.p), time, head);
+        continue;
+      }
+      // The plate and the handles of the joints come before the model: a ray ends on them, and what is behind is
+      // not pointed at. Of the two, the one the ray comes to first.
+      const onSwitch = onPlate(from, d),
+        onJoint = handles.length ? onHandle(M.ray(cam.view, cam.vp, ...cam.p), size) : null;
+      hand.over = onSwitch && onJoint ? (onJoint.reach <= onSwitch.reach ? onJoint : onSwitch) : onSwitch ?? onJoint;
+      if (hand.over) {
+        hand.line.scale.z = Math.min(3, hand.over.reach);
+        hand.dot.position.copy(from).addScaledVector(d, hand.over.reach);
+        hand.dot.visible = true;
+        const j = hand.over.kind === 'joint' ? hand.over.h.j : null;
+        say(hand, j ? valueText(j.type, j.value) : '', hand.dot.position, head);
+        if (hand.i === pointer && pointedAt) {
+          lastPoint = time;
+          pointedAt = null;
+          hooks.point?.(null);
+        }
+        continue;
+      }
+      say(hand, '');
       // A headset has a small processor and many frames to draw: what the ray meets is looked for twenty
       // times a second, and what is pointed at eight times, and then only when the hand has moved.
       if (time - hand.met > 50) {
@@ -389,6 +772,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       pointedAt = null;
       hooks.point?.(null);
     }
+    paint();
     renderer.render(scene, camera);
   }
 
@@ -405,7 +789,12 @@ export function createXR({ T, renderer, scene, world, hooks }) {
       renderer.xr.enabled = false;
       world.matrix.identity();
       world.matrixWorldNeedsUpdate = true;
-      for (const hand of hands) hand.dot.visible = hand.line.visible = false;
+      for (const hand of hands) {
+        letGo(hand);
+        hand.over = null;
+        hand.dot.visible = hand.line.visible = hand.label.sprite.visible = false;
+      }
+      extras(false);
       hooks.ended?.();
     });
     // The loop is given before the session: three.js stops the screen's own frames when a session starts,
@@ -416,6 +805,8 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     session = made;
     placed = false;
     pointedAt = null;
+    boxAt = -1e9;
+    extras(true);
     world.matrixAutoUpdate = false;
     try {
       await renderer.xr.setSession(made);
@@ -429,6 +820,7 @@ export function createXR({ T, renderer, scene, world, hooks }) {
         session = null;
         renderer.setAnimationLoop(null);
         renderer.xr.enabled = false;
+        extras(false);
       }
       throw e;
     }
@@ -444,6 +836,30 @@ export function createXR({ T, renderer, scene, world, hooks }) {
     /** How big the model stands in the room: 'in "2 : 1"' words. */
     get scale() {
       return scaleText(factor());
+    },
+    menu,
+    joints,
+    /** For the tests: the plate as it stands ({ mesh, lay }, or null), and the handles ([{ j, at, size, object }]). */
+    get plate() {
+      return plate && { mesh: plate.mesh, lay: plate.lay, canvas: plate.canvas };
+    },
+    get handles() {
+      return handles;
+    },
+    /** For the tests of a whole page: where in the room a hand has to point. switches: [{ id, on, at }], the middle
+     *  of each of the plate's; handles: [{ part, type, value, at, ahead }], a place on each joint's handle and one a
+     *  quarter turn further round a ring (the way a positive turn goes) or 10 mm of the model along an arrow. */
+    get room() {
+      const out = (p) => new T.Vector3(...p).applyMatrix4(world.matrixWorld).toArray(),
+        on = (lay, i) => new T.Vector3((lay.cells[i].x + lay.cells[i].w / 2) / lay.w - 0.5, 0, 0).applyMatrix4(plate.mesh.matrixWorld).toArray();
+      return {
+        switches: plate?.at ? items.map((item, i) => ({ id: item.id, on: item.on, at: on(plate.lay, i) })) : [],
+        handles: handles.map((h) => {
+          const { e1, e2 } = ringFrame(h.j.along),
+            place = (more) => (h.j.type === 'revolute' ? ringPoint(h.at, e1, e2, h.size, 0.5 + (more * Math.PI) / 2) : M.add(h.at, M.mul(h.j.along, h.size / 2 + more * 10)));
+          return { part: h.j.part, type: h.j.type, value: h.j.value, at: out(place(0)), ahead: out(place(1)) };
+        }),
+      };
     },
   };
 }

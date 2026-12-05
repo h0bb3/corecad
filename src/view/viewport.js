@@ -47,6 +47,8 @@ export function createViewport(host, callbacks = {}) {
     queued = false;
   // world: everything of the model, in mm. On the screen it stands where it is; in a headset it is stood in the room.
   let T, renderer, scene, camera, solids, highlights, toolGroup, cuts, clipPlane, modelClip, world, marks, xr;
+  let xrMenu = [], // what the headset has besides the model, as the page says it: the switches of its plate,
+    xrJoints = []; // and the joints that have handles there
   /** How the model is looked into. Neither while a sketch is drawn: there the plane of the sketch is what is looked at. */
   const active = () => (frame ? null : cut),
     through = () => seeThrough && !frame,
@@ -790,6 +792,22 @@ export function createViewport(host, callbacks = {}) {
       get scale() {
         return xr?.scale ?? '1 : 1';
       },
+      /** The switches of the plate that stands under the model in the headset: [{ id, label, on }]. One that is set
+       *  there is told to xrButton(id); 'section' cuts the model open or makes it whole (xrSection). */
+      menu(items) {
+        xrMenu = items ?? [];
+        xr?.menu(xrMenu);
+      },
+      /** The joints that have handles in the headset: [{ part, type, at, along, value, own }] (view/joint-handle.js).
+       *  One that a hand moves is told to xrJoint(part, value, done). */
+      joints(list) {
+        xrJoints = list ?? [];
+        xr?.joints(xrJoints);
+      },
+      /** For the tests: where in the room a hand has to point (view/xr.js, room). */
+      get room() {
+        return xr?.room ?? { switches: [], handles: [] };
+      },
     },
     planes(on) {
       planes = on;
@@ -931,6 +949,7 @@ export function createViewport(host, callbacks = {}) {
           click: (cam, e) => callbacks.xrClick?.(cam, e),
           section: (s) => callbacks.xrSection?.(s),
           button: (name) => callbacks.xrButton?.(name),
+          joint: (part, value, done) => callbacks.xrJoint?.(part, value, done),
           ended() {
             for (const light of sun) light.visible = true;
             lamp.visible = false;
@@ -941,6 +960,8 @@ export function createViewport(host, callbacks = {}) {
           },
         },
       });
+      xr.menu(xrMenu);
+      xr.joints(xrJoints);
       resize();
       buildSolids();
       highlightsNow();

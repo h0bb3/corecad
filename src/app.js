@@ -292,7 +292,14 @@ const view = createViewport(id('viewport'), {
   xrPoint: (cam) => seat.point(cam),
   xrClick: (cam, e) => seat.click(cam, e),
   xrSection: (s) => seat.section(s),
-  xrButton: (name) => name === 'xray' && seat.xray(),
+  // B or Y, or a switch of the plate under the model: what the same button of the view's bar does
+  xrButton: (name) => {
+    if (name === 'xray') return seat.xray();
+    if (!['dimensions', 'measure', 'joints'].includes(name)) return;
+    actions[name]();
+    seatDone();
+  },
+  xrJoint: (part, value, done) => seat.joint(part, value, done),
   xrEnded: () => {
     id('xr').classList.remove('active');
     view.dirty();
@@ -300,6 +307,7 @@ const view = createViewport(id('viewport'), {
 });
 view.overlay((ctx) => {
   if (mirror.viewers.size) mirror.set('joints', jointsForSeat());
+  if (view.xr.active) view.xr.joints(jointsShown()); // their handles in the room
   if (editor) editor.draw(ctx);
   else {
     drawProfiles(ctx);
@@ -661,6 +669,14 @@ function renderToggles() {
   id('section').classList.toggle('on', !!section);
   id('xray').classList.toggle('on', xray);
   id('joints').classList.toggle('on', jointsAll);
+  // the same switches on the plate under the model in a headset (view/xr.js); Joints where there are joints
+  view.xr.menu([
+    { id: 'dimensions', label: 'Dimensions', on: dimsOn },
+    { id: 'measure', label: 'Measure', on: measureOn },
+    { id: 'section', label: 'Section', on: !!section },
+    { id: 'xray', label: 'X-ray', on: xray },
+    ...(store.state.doc.parts.some((p) => p.joint) ? [{ id: 'joints', label: 'Joints', on: jointsAll }] : []),
+  ]);
 }
 // ------------------------------------------------------------------ looking inside
 /** The boxes of what is in the picture, where it stands. */
@@ -4888,7 +4904,13 @@ const bridge = createBridge({
   onInput: seatInput,
 });
 store.subscribe(() => bridge.docChanged());
-store.subscribe((state) => (id('joints').hidden = !state.doc.parts.some((p) => p.joint))); // Joints, where there are joints
+// Joints, where there are joints: in the view's bar, and on the plate in a headset
+store.subscribe((state) => {
+  const none = !state.doc.parts.some((p) => p.joint);
+  if (none === id('joints').hidden) return;
+  id('joints').hidden = none;
+  renderToggles();
+});
 // the cloud stands in for a signed-in person only: a sign-in or a sign-out is told to the relay
 let cloudToken = share?.cloudToken() ?? null;
 share?.on(() => {
@@ -5311,6 +5333,11 @@ window.corecad = {
     return view.view;
   },
   /** How the model is looked at: { camera, section, xray }. */
+  /** The headset on this page, for the tests: whether it is on, how big the model stands, and where in the room a
+   *  hand has to point at the plate's switches and the joints' handles (view/xr.js, room). */
+  get headset() {
+    return { on: view.xr.active, scale: view.xr.scale, ...view.xr.room };
+  },
   get looking() {
     return structuredClone(looking());
   },

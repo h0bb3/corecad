@@ -89,8 +89,13 @@ and its own place.
   against the trembling of the hand, and stays where it was held when the
   grip is let go; a trigger points and chooses, and the
   other trigger held with it gives the distance between two things; A or X
-  held cuts it open along the hand; B or Y makes it see-through. What is
-  pointed at there is what an agent takes "this" to mean.
+  held cuts it open along the hand; B or Y makes it see-through. Under the
+  model stands a plate with the switches of the view's bar (Dimensions,
+  Measure, Section, X-ray, Joints) and the size the model stands at: point
+  at one and pull the trigger. A joint that shows its handle has it in the
+  room, a ring or an arrow: point at it, hold the trigger, and the part goes
+  with the hand. What is pointed at there is what an agent takes "this" to
+  mean.
 - **On another device**: when the tab is connected (**Connect**), the dialog
   shows a QR code. A headset or a phone that opens it shows this tab's model,
   live, points at it and moves parts on their joints (a headset that cannot scan opens `view.html` and
@@ -289,6 +294,7 @@ python tools/e2e_share.py    # shared folders, with a store on this computer; No
 python tools/e2e_joints.py   # joints, gears, a crank and its rod, descriptions: by command and by hand
 python tools/e2e_numbers.py  # named numbers and the sizes worked out from them: by command and by hand
 python tools/e2e_example.py  # the example a first visit opens with
+python tools/e2e_headset.py  # the page in a headset that is not there (test/headset-standin.js): its plate, the joints
 ```
 
 These need Python 3 and Chrome; `tools/browser.py` uses only Python's standard

@@ -124,7 +124,9 @@ const view = createViewport(id('viewport'), {
   },
   xrClick: (cam, e) => send({ kind: 'click', cam, shift: !!e.shiftKey }),
   xrSection: (section) => send({ kind: 'section', section }),
-  xrButton: (name) => name === 'xray' && send({ kind: 'xray' }),
+  // B or Y, or a switch of the plate under the model
+  xrButton: (name) => (name === 'xray' ? send({ kind: 'xray' }) : name === 'joints' && allJoints(!jointsAll)),
+  xrJoint: (part, value, done) => send({ kind: 'joint', part, value, done }),
   xrEnded: () => {
     id('xr').classList.remove('active');
     id('xr').textContent = 'Enter headset view';
@@ -184,14 +186,18 @@ function show(d) {
         fitted = true;
       }
     } else if (d.kind === 'select') view.select((seen.select = Array.isArray(d.hits) ? d.hits : []));
-    else if (d.kind === 'section') view.section((seen.half = d.half ?? null));
-    else if (d.kind === 'xray') {
+    else if (d.kind === 'section') {
+      view.section((seen.half = d.half ?? null));
+      plate();
+    } else if (d.kind === 'xray') {
       view.xray((seen.xray = !!d.on));
       id('xray').classList.toggle('active', !!d.on);
+      plate();
     } else if (d.kind === 'labels') view.labels((seen.labels = Array.isArray(d.list) ? d.list : []));
     else if (d.kind === 'joints') {
       joints = seen.joints = (Array.isArray(d.list) ? d.list : []).filter((j) => typeof j?.part === 'string' && Array.isArray(j.at) && Array.isArray(j.along) && Number.isFinite(j.value));
       id('joints').hidden = !joints.length;
+      plate();
       view.dirty();
     }
     else if (d.kind === 'name') {
@@ -248,11 +254,25 @@ function open() {
 id('fit').onclick = () => view.fit();
 id('xray').onclick = () => send({ kind: 'xray' });
 id('whole').onclick = () => send({ kind: 'section', section: null });
-id('joints').onclick = () => {
-  jointsAll = !jointsAll;
+/** Joints: the handle of every joint, or of those the tab shows only. */
+function allJoints(on) {
+  jointsAll = on;
   id('joints').classList.toggle('active', jointsAll);
+  plate();
   view.dirty();
-};
+}
+id('joints').onclick = () => allJoints(!jointsAll);
+/** What a headset has besides the model (view/xr.js): the plate's switches, as this page's bar has them, and the
+ *  handles of the joints that are shown. */
+function plate() {
+  view.xr.menu([
+    { id: 'section', label: 'Section', on: !!seen.half },
+    { id: 'xray', label: 'X-ray', on: seen.xray },
+    ...(joints.length ? [{ id: 'joints', label: 'Joints', on: jointsAll }] : []),
+  ]);
+  view.xr.joints(joints.filter((j) => j.shown || jointsAll));
+}
+plate();
 id('xr').onclick = () => {
   if (view.xr.active) return view.xr.exit();
   view.xr.enter().then(
@@ -285,6 +305,7 @@ function watch(next) {
   hold = null;
   id('joints').hidden = true;
   id('ask').hidden = true;
+  plate();
   open();
 }
 const scanner = createScanner({
