@@ -787,6 +787,48 @@ count is not nothing); the outline from the triangles that cross the plane.
 stretch of a ray in it, the outline); `countHits` in `src/view/pick3d.js`
 tells whether a ray comes in inside a solid.
 
+**A cut that lies on a face** (2026-12-06; the owner, in the headset: there
+is z-fighting when a surface is in the plane of the cut). A cut moves in
+whole millimetres and models are made in them, so a face often lies exactly
+in the plane. Whether a point in the plane is drawn was then left to the
+last bit of the graphics card's sum, pixel by pixel: the face was speckled
+with the cut surface and with what lies behind it, and a solid that only
+touched the plane left a film. Now a surface is where its solid is:
+
+- *Drawn* (`sharp` in `src/view/viewport.js`, a few lines put into three.js's
+  shaders). The plane is asked about a hair away from the point: for a
+  face, the material just under it (against its normal, a hundred
+  thousandth of how far away the eye is: far less than a pixel). A face in
+  the plane stays whole when its solid lies in the half that stays, and
+  goes with a solid that is taken away. The faces that are counted for the
+  cut surfaces are asked the same way, so no cut is filled in over a face
+  that stays. Edges in the plane are not drawn as edges; the outline has
+  those that stay. And the question is asked inside what a face covers of a
+  pixel (`centroid`): with the middle of a partly covered pixel, which may
+  lie past the face's edge, a face that ended on the plane left a thin
+  dotted line.
+- *The outline* (`cutOutline`): where a triangle goes through the plane, the
+  side in the plane of a triangle that comes up to it from the half that
+  stays, and the rim of every face that lies in the plane and stays. A
+  solid that touches the plane from the half that is taken away leaves no
+  line.
+- *Pointed at* (`SKIN` in `src/view/pick3d.js`): a ray meets a face a
+  thousandth of a micrometre further on where it goes into the solid, and
+  as much sooner where it comes out, so a face in the plane is in the half
+  its solid is in for the mouse and for a hand too. An edge in the plane
+  that is not part of the outline is gone with its solid (`edgesGone`): it
+  is not drawn when it is chosen, and cannot be pointed at.
+
+Looked at before and after in nine pictures of a block with a block and a
+pin on it, cut along each of their faces; two more tests in
+`test/section.test.html` (the outline and the ray for a box in the plane
+from either side, and a step cut at the height of its tread), and in
+`tools/e2e_api.py` the colours and the faces under the mouse for the
+housing cut along its top and along the floor of its pocket, both halves.
+**Not verified in a headset**: it has another graphics card than the one
+this was looked at with; the rule does not depend on the card, but the
+pictures are from a desktop one.
+
 Verification: `test/section.test.html` (8 tests of the pure part);
 `tools/e2e_api.py` with the real mouse: the Section button, the colours of
 the cuts in the picture, a wall inside saying its size, the depth of a pocket
@@ -1704,14 +1746,15 @@ there should be a quick reset of the size in the menu, too.
   way, whether 14 mm is the right reach for a ring, whether a joint that
   is held follows the hand steadily enough (it is not smoothed as a held
   model is).
-- **Not verified: the stick for the cut, in a headset.** The row on the
-  plate has been in one (better, the owner says). The stick has not:
+- **The stick for the cut and 1 : 1, in a headset** (2026-12-06): it works
+  quite well, the owner finds. What that said nothing of, one by one:
   whether 80 mm a second and the slow start suit a thumb, whether a push
-  to the right goes the way one expects (above all for a cut that faces
-  the person, where it is deeper), and whether a stick pushed for the size
-  strays into the cut, or the other way. Nor has the plate's 1 : 1:
-  whether the model should stay where it stands (as it does) or come in
-  front of the head, as it does for the stick pressed.
+  to the right goes the way one expects for a cut that faces the person
+  (deeper), whether a stick pushed for the size strays into the cut or the
+  other way, and whether 1 : 1 should leave the model where it stands (as
+  it does) or bring it in front of the head, as the stick pressed does.
+  What was seen there: a face that lies in the plane of the cut flickered
+  ("Looking inside", "A cut that lies on a face").
 - Not done: the numbers on the model cannot be changed from the headset
   (Dimensions shows them); Fit and the standard views have no meaning
   there. Hands without controllers pinch for a trigger, so the plate and

@@ -36,7 +36,13 @@ export function buildPickData(mesh) {
   return { triFace, box };
 }
 
-/** The first face a ray meets: { face, t, point } or null. Both sides of a triangle count. */
+/** A face is met where the material under it is: this much (mm) further along a ray that goes into the solid by it,
+ *  this much sooner along one that comes out by it. Triangles are wound so that they are seen anticlockwise from
+ *  outside the solid. It only matters at the ends of what is asked for: a face that lies exactly in the plane of
+ *  a cut is in the half its solid is in, as it is drawn (view/viewport.js, sharp), whichever way the sum falls. */
+const SKIN = 1e-6;
+
+/** The first face a ray meets before tMax: { face, t, point } or null. Both sides of a triangle count. */
 export function pickFace(mesh, pd, ray, tMax = Infinity) {
   const P = mesh.positions,
     I = mesh.indices,
@@ -51,7 +57,7 @@ export function pickFace(mesh, pd, ray, tMax = Infinity) {
     iy = 1 / dy,
     iz = 1 / dz,
     PAD = 1e-6;
-  let best = tMax,
+  let best = tMax + SKIN,
     bestFace = -1;
   const nFace = mesh.faceTris.length / 2;
   for (let f = 0; f < nFace; f++) {
@@ -108,8 +114,9 @@ export function pickFace(mesh, pd, ray, tMax = Infinity) {
         qz = tx * e1y - ty * e1x;
       const v = (dx * qx + dy * qy + dz * qz) * inv;
       if (v < 0 || u + v > 1) continue;
-      const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
-      if (t > 1e-9 && t < best) {
+      const t = (e2x * qx + e2y * qy + e2z * qz) * inv,
+        under = det > 0 ? t + SKIN : t - SKIN;
+      if (under > 1e-9 && under < tMax && t < best) {
         best = t;
         bestFace = f;
       }
@@ -142,13 +149,15 @@ export function projectEdges(mesh, view, vp, m = null) {
 }
 
 /** The edge nearest to a pixel within tolPx: { edge, distPx, point: [x,y,z], depth } or null. No occlusion test here.
- *  half: a half space in the mesh's frame ({ n, d }, see section.js); what is outside it cannot be taken. */
-export function pickEdge(mesh, proj, sx, sy, tolPx, half = null) {
+ *  half: a half space in the mesh's frame ({ n, d }, see section.js); what is outside it cannot be taken, nor an
+ *  edge in its plane that is gone with its solid (gone: their numbers; section.js, edgesGone). */
+export function pickEdge(mesh, proj, sx, sy, tolPx, half = null, gone = null) {
   let best = tolPx * tolPx,
     hit = null;
   const nEdge = mesh.edgeSegs.length / 2,
     L = mesh.edgeLines;
   for (let e = 0; e < nEdge; e++) {
+    if (gone?.has(e)) continue;
     const start = mesh.edgeSegs[2 * e],
       count = mesh.edgeSegs[2 * e + 1];
     for (let p = start; p < start + count; p += 2) {
@@ -248,8 +257,9 @@ export function countHits(mesh, pd, ray, t0 = 0, t1 = Infinity) {
         qz = tx * e1y - ty * e1x;
       const v = (dx * qx + dy * qy + dz * qz) * inv;
       if (v < 0 || u + v > 1) continue;
-      const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
-      if (t > t0 && t < t1) count++;
+      const t = (e2x * qx + e2y * qy + e2z * qz) * inv,
+        under = det > 0 ? t + SKIN : t - SKIN;
+      if (under > t0 && under < t1) count++;
     }
   }
   return count;

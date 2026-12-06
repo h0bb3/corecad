@@ -1,18 +1,38 @@
 <!doctype html><meta charset="utf-8"><title>Looking inside</title><script type="module">
 import {test,eq,ok,near,throws,run} from './harness.js';
-import {checkSection,halfSpace,halfSpaceIn,rayRange,cutOutline,reachAlong,sectionText,sectionAxis,sectionOf} from '../src/view/section.js';
+import {checkSection,halfSpace,halfSpaceIn,rayRange,cutOutline,edgesGone,reachAlong,sectionText,sectionAxis,sectionOf} from '../src/view/section.js';
 import {buildPickData,pickFace,pickEdge,countHits} from '../src/view/pick3d.js';
 import * as Mat from '../src/core/mat.js';
 
-// A box from lo to hi as the kernel hands a mesh over: six faces of two triangles, each with vertices of its own.
+// A box from lo to hi as the kernel hands a mesh over: six faces of two triangles, each with vertices of its own,
+// its triangles seen anticlockwise from outside. Face 4 is its bottom, face 5 its top.
 function box(lo,hi){
- const c=(i)=>[i&1?hi[0]:lo[0],i&2?hi[1]:lo[1],i&4?hi[2]:lo[2]],positions=[],indices=[],faceTris=[],edgeLines=[],edgeSegs=[];
- for(const q of [[0,2,6,4],[1,5,7,3],[0,4,5,1],[2,3,7,6],[0,1,3,2],[4,6,7,5]]){
-  const at=positions.length/3;for(const i of q)positions.push(...c(i));
+ const c=(i)=>[i&1?hi[0]:lo[0],i&2?hi[1]:lo[1],i&4?hi[2]:lo[2]],positions=[],normals=[],indices=[],faceTris=[],edgeLines=[],edgeSegs=[];
+ for(const [q,n] of [[[0,4,6,2],[-1,0,0]],[[1,3,7,5],[1,0,0]],[[0,1,5,4],[0,-1,0]],[[2,6,7,3],[0,1,0]],[[0,2,3,1],[0,0,-1]],[[4,5,7,6],[0,0,1]]]){
+  const at=positions.length/3;for(const i of q){positions.push(...c(i));normals.push(...n);}
   faceTris.push(indices.length,6);indices.push(at,at+1,at+2,at,at+2,at+3);
  }
  for(const [a,b] of [[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]]){edgeSegs.push(edgeLines.length/3,2);edgeLines.push(...c(a),...c(b));}
- return {positions:new Float32Array(positions),indices:new Uint32Array(indices),faceTris:new Uint32Array(faceTris),edgeLines:new Float32Array(edgeLines),edgeSegs:new Uint32Array(edgeSegs)};
+ return {positions:new Float32Array(positions),normals:new Float32Array(normals),indices:new Uint32Array(indices),faceTris:new Uint32Array(faceTris),edgeLines:new Float32Array(edgeLines),edgeSegs:new Uint32Array(edgeSegs)};
+}
+// A solid from its flat faces, each a ring of corners as seen anticlockwise from outside; a face's triangles fan from its first corner.
+function solid(faces){
+ const positions=[],normals=[],indices=[],faceTris=[];
+ for(const ring of faces){
+  const at=positions.length/3,[a,b,c]=ring,u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],w=[c[0]-a[0],c[1]-a[1],c[2]-a[2]],n=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]],l=Math.hypot(...n);
+  for(const p of ring){positions.push(...p);normals.push(n[0]/l,n[1]/l,n[2]/l);}
+  faceTris.push(indices.length,(ring.length-2)*3);for(let i=1;i<ring.length-1;i++)indices.push(at,at+i,at+i+1);
+ }
+ return {positions:new Float32Array(positions),normals:new Float32Array(normals),indices:new Uint32Array(indices),faceTris:new Uint32Array(faceTris),edgeLines:new Float32Array(0),edgeSegs:new Uint32Array(0)};
+}
+// The segments of an outline, each counted once: how many, and how long they are together.
+function once(o){
+ const seen=new Set();let length=0;
+ for(let i=0;i<o.length;i+=6){
+  const key=[[o[i],o[i+1],o[i+2]],[o[i+3],o[i+4],o[i+5]]].map(p=>p.map(v=>Math.round(v*1e4)).join(',')).sort().join(' ');
+  if(!seen.has(key)){seen.add(key);length+=Math.hypot(o[i+3]-o[i],o[i+4]-o[i+1],o[i+5]-o[i+2]);}
+ }
+ return {n:seen.size,length:+length.toFixed(6)};
 }
 
 test('A section is a plane square to an axis, a place along it and the side that is taken away',async()=>{
@@ -65,6 +85,46 @@ test('The outline of a cut through a box is the rectangle it is cut in',()=>{
  near(length,200,1e-4,'all the way round, once: 2 (60 + 40)');
  eq(cutOutline(mesh,{n:[0,0,1],d:31}).length,0,'beside the box: nothing');
  near([...cutOutline(mesh,{n:[1,0,0],d:10})].filter((v,i)=>i%3===0),new Array(16).fill(10),1e-5,'along YZ: every point at x = 10');
+});
+test('A face that lies in the plane of a cut stays with a solid that stays, and leaves no line with one that is taken away',()=>{
+ const mesh=box([0,0,0],[60,40,30]);
+ // the box under the plane, its top in it: the top stays, and its rim is the outline
+ const top=cutOutline(mesh,{n:[0,0,1],d:30});eq(once(top),{n:4,length:200});ok([...top].every((v,i)=>i%3!==2||v===30),'in the plane');
+ // the other half: the box is taken away, and nothing is left of it
+ eq(cutOutline(mesh,{n:[0,0,-1],d:-30}).length,0);
+ // the box standing on the plane: gone with what is above it, there with what is above it kept
+ eq(cutOutline(mesh,{n:[0,0,1],d:0}).length,0);eq(once(cutOutline(mesh,{n:[0,0,-1],d:0})),{n:4,length:200});
+ // a hair off the plane is in it: a mesh's numbers are not exact
+ eq(once(cutOutline(mesh,{n:[0,0,1],d:30+1e-7})),{n:4,length:200});eq(cutOutline(mesh,{n:[0,0,-1],d:-30+1e-7}).length,0);eq(cutOutline(mesh,{n:[0,0,1],d:30.01}).length,0,'a hundredth of a mm over it: beside the box');
+ // A step: 60 long and 20 high, with a second 20 on its left half (x up to 30); 40 deep. Cut at the height of the
+ // step, the tread stays as it is and the riser is cut: the outline goes round the whole, and along the foot of the riser
+ const y0=0,y1=40,L=(y)=>[[0,y,0],[60,y,0],[60,y,20],[30,y,20],[30,y,40],[0,y,40]],
+  step=solid([[[0,0,0],[0,40,0],[60,40,0],[60,0,0]],[[60,0,0],[60,40,0],[60,40,20],[60,0,20]],[[30,0,20],[60,0,20],[60,40,20],[30,40,20]],[[30,0,20],[30,40,20],[30,40,40],[30,0,40]],
+   [[0,0,40],[30,0,40],[30,40,40],[0,40,40]],[[0,0,0],[0,0,40],[0,40,40],[0,40,0]],L(y0),[L(y1)[0],...L(y1).slice(1).reverse()]]);
+ const low=cutOutline(step,{n:[0,0,1],d:20});eq(once(low).length,240,'round it (200), and the foot of the riser (40)');
+ ok([...Array(low.length/6).keys()].some(i=>[low[i*6],low[i*6+3]].every(x=>x===30)&&Math.abs(low[i*6+1]-low[i*6+4])===40),'the foot of the riser is a line');
+ // the other half: what is cut is the higher part alone, 30 by 40; the tread is gone with what was under it
+ eq(once(cutOutline(step,{n:[0,0,-1],d:-20})).length,140);
+ // The edges of the box that lie in the plane (its four upper ones are 2, 3, 6 and 7) are there with the box, and
+ // gone with it: then they cannot be pointed at either
+ eq([...edgesGone(mesh,{n:[0,0,1],d:30})],[]);eq([...edgesGone(mesh,{n:[0,0,-1],d:-30})].sort(),[2,3,6,7]);eq([...edgesGone(mesh,{n:[0,0,1],d:20})],[],'none lies in this plane');
+ eq([...edgesGone(mesh,{n:[0,0,1],d:0})].sort(),[0,1,4,5],'the lower four, when the box stands on the plane and is taken away');eq([...edgesGone(mesh,{n:[0,0,-1],d:0})],[]);
+ const P=mesh.edgeLines,proj=new Float32Array(P.length);for(let i=0;i<P.length;i+=3){proj[i]=P[i];proj[i+1]=P[i+1];proj[i+2]=-P[i+2];} // seen from above
+ const flip={n:[0,0,-1],d:-30};eq(pickEdge(mesh,proj,30,40.5,8,flip).edge,3,'in the plane it is not outside the half');eq(pickEdge(mesh,proj,30,40.5,8,flip,edgesGone(mesh,flip)),null,'but it is gone with the box');
+ ok([1,3].includes(pickEdge(mesh,proj,30,40.5,8,{n:[0,0,1],d:30},edgesGone(mesh,{n:[0,0,1],d:30})).edge),'and there with it (the lower one lies under it on the screen)');
+});
+test('A ray and a face that lies in the plane of a cut: met with a solid that stays, passed with one that is taken away',()=>{
+ const mesh=box([0,0,0],[60,40,30]),pd=buildPickData(mesh),ray={o:[20.3,10.7,100.1],d:[0,0,-1]},enter=(half,r)=>{const [t0,t1]=rayRange(half,r);return {t0,far:t1-t0,from:{o:r.o.map((v,i)=>v+r.d[i]*t0),d:r.d}};};
+ // the box under the plane, its top in it: the ray comes in at the top, which is a face and no cut
+ {const {t0,far,from}=enter({n:[0,0,1],d:30},ray);eq(countHits(mesh,pd,ray,t0)%2,0,'not inside the solid');eq(pickFace(mesh,pd,from,far).face,5,'its top');}
+ // the other half: the box is gone, top and all
+ {const [t0,t1]=rayRange({n:[0,0,-1],d:-30},ray);eq(t0,0);eq(pickFace(mesh,pd,ray,t1),null);}
+ // the box standing on the plane, in the half that is taken away: gone, bottom and all
+ {const {t0,far,from}=enter({n:[0,0,1],d:0},ray);eq(countHits(mesh,pd,ray,t0)%2,0);eq(pickFace(mesh,pd,from,far),null);}
+ // and kept: from below, its bottom is met
+ {const up={o:[20.3,10.7,-50.1],d:[0,0,1]},{t0,far,from}=enter({n:[0,0,-1],d:0},up);eq(countHits(mesh,pd,up,t0)%2,0);eq(pickFace(mesh,pd,from,far).face,4,'its bottom');}
+ // away from the ends of what is asked for nothing is different
+ eq(pickFace(mesh,pd,ray).face,5);near(pickFace(mesh,pd,ray).t,70.1,1e-9);eq(countHits(mesh,pd,ray),2);
 });
 test('A ray passes the surface of a closed solid an odd number of times from inside it',()=>{
  const mesh=box([0,0,0],[60,40,30]),pd=buildPickData(mesh),down={o:[20.3,10.7,100],d:[0,0,-1]};

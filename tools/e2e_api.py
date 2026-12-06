@@ -1207,6 +1207,51 @@ def run(p, url='index.html?test=1'):
     fails('set_section', '"XY", "XZ" or "YZ"', plane='top')
     fails('set_section', '"at" is a number', plane='XY', at='high')
     fails('set_section', 'needs "plane"')
+    # A cut that lies exactly on a face, as a cut in whole millimetres often does: the face is all there with a solid
+    # that stays and all gone with one that is taken away, in the picture and under the mouse. (It was speckled.)
+    def colours_at(points):
+        """The colours of the picture where points of space are seen."""
+        shot = call('screenshot', max=4000)
+        return p.js("""(async () => {
+            const img = new Image(); img.src = %s; await img.decode();
+            const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+            const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+            const r = document.querySelector('canvas.overlay').getBoundingClientRect(), k = img.width / r.width;
+            return %s.map((q) => { const at = corecad.screen(q); return [...g.getImageData(Math.round((at[0] - r.left) * k), Math.round((at[1] - r.top) * k), 1, 1).data].slice(0, 3); });
+        })()""" % (json.dumps(shot['png']), json.dumps(points)))
+
+    def face_at(point):
+        """The face that is met where a point of space is seen: [body, z], or None."""
+        return p.js('(() => { const h = corecad.pick(%s); return h && h.type === "face" ? [h.body, +h.world[2].toFixed(3)] : null; })()' % json.dumps(page(point)))
+
+    call('set_view', view='top')
+    rim = [[-25.3, 3.1, 30], [25.2, 14.7, 30], [8.4, -16.3, 30], [-24.6, -15.7, 30], [26.8, -17.1, 30], [-12.3, 16.9, 30]]     # the top of the housing
+    floor = [[-10.2, 5.3, 10], [-15.4, -6.1, 10], [3.3, 7.2, 10], [17.1, -7.6, 10]]                     # the floor of its pocket
+    foot = [[11.7, 1.2, 10], [8.6, -1.1, 10], [10.4, 1.9, 10]]                                          # and where the pin stands on it
+    rim_of_foot = [13.95, 0.4, 10]                                                                      # where the pin's lower edge is
+    call('set_section', plane=None)
+    lit = colours_at(rim)
+    assert len({tuple(c) for c in lit}) == 1, lit
+    call('set_section', plane='XY', at=200, flip=True)                                  # nothing is left: what is behind the model
+    behind = colours_at(rim + floor)
+    assert lit[0] not in behind, behind
+    call('set_section', plane='XY', at=30)                                              # the top of the housing lies in the plane; the pin stands through it
+    assert colours_at(rim) == lit, 'the top of the housing is as it is in the whole model: %s' % colours_at(rim)
+    assert all(face_at(q) == [housing, 30] for q in rim) and not any(p.js('corecad.cutAt(%s)' % json.dumps(page(q))) for q in rim), 'and it is a face, not a cut'
+    assert p.js('corecad.cutAt(%s)' % json.dumps(page([11.7, 1.2, 30]))) == pin, 'the pin is cut'
+    call('set_section', plane='XY', at=30, flip=True)                                   # the other half: the housing is gone, top and all
+    assert colours_at(rim) == behind[:len(rim)] and not any(face_at(q) for q in rim), 'nothing of the housing is left: %s' % colours_at(rim)
+    assert face_at([11.7, 1.2, 32]) == [pin, 32], 'the end of the pin is'
+    call('set_section', plane='XY', at=10)                                              # the floor of the pocket lies in the plane, and the pin stands on it
+    assert colours_at(floor + foot) == [lit[0]] * 7, 'the floor is whole, where the pin stood too: %s' % colours_at(floor + foot)
+    assert all(face_at(q) == [housing, 10] for q in floor + foot)
+    assert face_at(rim_of_foot) == [housing, 10], 'the edge the pin stood on is gone with the pin: the floor is what is met there'
+    assert p.js('corecad.cutAt(%s)' % json.dumps(page([-25.3, 3.1, 10]))) == housing, 'the walls are cut'
+    call('set_section', plane='XY', at=10, flip=True)                                   # the other half: the floor is gone, and the pin stands
+    assert colours_at(floor) == behind[len(rim):] and not any(face_at(q) for q in floor), 'nothing of the floor is left: %s' % colours_at(floor)
+    assert all(face_at(q) == [pin, 32] for q in foot)
+    assert p.js('(() => { const h = corecad.pick(%s); return h && [h.type, h.body]; })()' % json.dumps(page(rim_of_foot))) == ['edge', pin], 'the pin has its edges, the one in the plane too'
+    call('set_view', view='home')
     # while a sketch is drawn the model is whole: there the plane of the sketch is what is looked at
     cut = call('set_section', plane='XY', at=16)['section']
     p.click('[data-plane="XY"]')
@@ -1219,7 +1264,7 @@ def run(p, url='index.html?test=1'):
     fails('set_xray', 'true or false', on='yes')
     assert call('set_xray', on=False) == {'xray': False}
     assert content(call('get_document')) == content(before), 'looking inside changes nothing in the model'
-    step('set_section and set_xray: the cut and the see-through for an agent; the model is untouched')
+    step('set_section and set_xray: the cut and the see-through for an agent; a cut that lies on a face leaves it whole or takes it away; the model is untouched')
 
     # ---- drawings: a sheet with views of a part, dimensions measured from the model, a PDF
     was = call('get_document')

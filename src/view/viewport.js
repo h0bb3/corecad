@@ -1,6 +1,6 @@
 import * as M from './camera-math.js';
 import { buildPickData, pickFace, pickEdge, projectEdges, countHits } from './pick3d.js';
-import { halfSpaceIn, rayRange, cutOutline } from './section.js';
+import { halfSpaceIn, rayRange, cutOutline, edgesGone } from './section.js';
 import { basePlane, canonicalFrame, toWorld } from '../core/plane.js';
 import * as Mat from '../core/mat.js';
 import { INK, pill, pillWidth, line as inkLine } from './annotate.js';
@@ -61,6 +61,51 @@ export function createViewport(host, callbacks = {}) {
     clipPlane.copy(modelClip);
     if (xr?.active) clipPlane.applyMatrix4(world.matrixWorld);
   }
+  /**
+   * What lies exactly in the plane of the cut is all there or all gone. For a point in the plane the graphics
+   * card's sum falls a hair to one side or the other, pixel by pixel: a face there was speckled with what lies
+   * behind it, and with the cut surface. So the plane is asked about a hair away from the point: a hundred
+   * thousandth of how far the point is from the eye, much less than a pixel.
+   *   'solid': the material just under a surface, against its normal (which points out of the solid). A face in
+   *            the plane stays when its solid lies in the half that stays, and goes with a solid that is taken away;
+   *   'gone':  a line in the plane is not drawn: the outline of the cut has those that stay (section.js, cutOutline);
+   *   'kept':  a line in the plane is drawn: what is chosen or pointed at.
+   * A ray is asked the same way (pick3d.js, SKIN).
+   */
+  function sharp(material, how) {
+    const hair = '( length( mvPosition.xyz ) * 1e-5 )',
+      off = {
+        solid: `vec3 cutOut = normalMatrix * normal; float cutLong = length( cutOut ); if ( cutLong > 0.0 ) vClipPosition += cutOut * ( ${hair} / cutLong );`,
+        gone: `vClipPosition += clippingPlanes[ 0 ].xyz * ${hair};`,
+        kept: `vClipPosition -= clippingPlanes[ 0 ].xyz * ${hair};`,
+      }[how];
+    material.onBeforeCompile = (shader) => {
+      // Where a face ends on the plane, a pixel that it only partly covers is asked about at its middle, which may
+      // lie past the face's edge and so on the other side of the plane: such pixels drew a thin line of a face
+      // that is gone. 'centroid': asked about inside what the face covers. And the plane is the fragment shader's;
+      // a line, which has no normal, needs it in the vertex shader too.
+      const pars = '#if NUM_CLIPPING_PLANES > 0\n\tcentroid varying vec3 vClipPosition;\n\tuniform vec4 clippingPlanes[ NUM_CLIPPING_PLANES ];\n#endif';
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <clipping_planes_pars_vertex>', pars)
+        .replace('#include <clipping_planes_vertex>', `#include <clipping_planes_vertex>\n#if NUM_CLIPPING_PLANES > 0\n\t${off}\n#endif`);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <clipping_planes_pars_fragment>', pars);
+    };
+    material.customProgramCacheKey = () => 'sharp ' + how;
+    return material;
+  }
+  const cutsOf = new WeakMap(); // a body -> what cutOf last said of it
+  /** Of a body where the model is cut along half: the outline of the cut through it, and those of its edges that
+   *  lie in the plane and are gone with it. Worked out once for a cut. */
+  function cutOf(b, half) {
+    const own = halfSpaceIn(half, b.matrix),
+      key = [...own.n, own.d].join(),
+      had = cutsOf.get(b);
+    if (had?.key === key && had.mesh === b.mesh) return had;
+    const outline = cutOutline(b.mesh, own),
+      made = { key, mesh: b.mesh, outline, gone: edgesGone(b.mesh, own, outline) };
+    cutsOf.set(b, made);
+    return made;
+  }
   const cache = new Map();
   const dirty = () => {
     if (!queued) {
@@ -120,20 +165,23 @@ export function createViewport(host, callbacks = {}) {
       }
       const mesh = new T.Mesh(
         g0,
-        new T.MeshStandardMaterial({
-          color: painted ? 0xffffff : base,
-          vertexColors: painted,
-          metalness: 0.15,
-          roughness: 0.55,
-          side: T.DoubleSide,
-          polygonOffset: true,
-          polygonOffsetFactor: 1,
-          polygonOffsetUnits: 1,
-          clippingPlanes: clips(),
-          transparent: xr,
-          opacity: xr ? 0.3 : 1,
-          depthWrite: !xr,
-        })
+        sharp(
+          new T.MeshStandardMaterial({
+            color: painted ? 0xffffff : base,
+            vertexColors: painted,
+            metalness: 0.15,
+            roughness: 0.55,
+            side: T.DoubleSide,
+            polygonOffset: true,
+            polygonOffsetFactor: 1,
+            polygonOffsetUnits: 1,
+            clippingPlanes: clips(),
+            transparent: xr,
+            opacity: xr ? 0.3 : 1,
+            depthWrite: !xr,
+          }),
+          'solid'
+        )
       );
       geometries.push(g0);
       solids.add(place(mesh, b.matrix));
@@ -151,7 +199,7 @@ export function createViewport(host, callbacks = {}) {
         place(
           new T.LineSegments(
             g,
-            new T.LineBasicMaterial({ color: b.chosen ? 0x0b7f6e : xr ? shade(0x41585d, 0x9fb5ba) : 0x41585d, transparent: true, opacity: b.chosen || xr ? 0.95 : 0.72, clippingPlanes: clips() })
+            sharp(new T.LineBasicMaterial({ color: b.chosen ? 0x0b7f6e : xr ? shade(0x41585d, 0x9fb5ba) : 0x41585d, transparent: true, opacity: b.chosen || xr ? 0.95 : 0.72, clippingPlanes: clips() }), 'gone')
           ),
           b.matrix
         )
@@ -163,7 +211,7 @@ export function createViewport(host, callbacks = {}) {
         place(
           new T.Mesh(
             geometry(b.mesh),
-            new T.MeshBasicMaterial({ color: 0x5b83b8, transparent: true, opacity: 0.2, depthWrite: false, side: T.DoubleSide, clippingPlanes: clips() })
+            sharp(new T.MeshBasicMaterial({ color: 0x5b83b8, transparent: true, opacity: 0.2, depthWrite: false, side: T.DoubleSide, clippingPlanes: clips() }), 'solid')
           ),
           b.matrix
         )
@@ -171,14 +219,17 @@ export function createViewport(host, callbacks = {}) {
     if (preview) {
       const mesh = new T.Mesh(
         geometry(preview),
-        new T.MeshBasicMaterial({
-          color: preview.op === 'cut' ? 0xe78a59 : 0x25ad91,
-          transparent: true,
-          opacity: 0.22,
-          depthWrite: false,
-          side: T.DoubleSide,
-          clippingPlanes: clips(),
-        })
+        sharp(
+          new T.MeshBasicMaterial({
+            color: preview.op === 'cut' ? 0xe78a59 : 0x25ad91,
+            transparent: true,
+            opacity: 0.22,
+            depthWrite: false,
+            side: T.DoubleSide,
+            clippingPlanes: clips(),
+          }),
+          'solid'
+        )
       );
       toolGroup.add(place(mesh, preview.matrix));
     }
@@ -213,18 +264,21 @@ export function createViewport(host, callbacks = {}) {
       ]) {
         const counted = new T.Mesh(
           geometries[i],
-          new T.MeshBasicMaterial({
-            side,
-            clippingPlanes: [clipPlane],
-            depthWrite: false,
-            depthTest: false,
-            colorWrite: false,
-            stencilWrite: true,
-            stencilFunc: T.AlwaysStencilFunc,
-            stencilFail: op,
-            stencilZFail: op,
-            stencilZPass: op,
-          })
+          sharp(
+            new T.MeshBasicMaterial({
+              side,
+              clippingPlanes: [clipPlane],
+              depthWrite: false,
+              depthTest: false,
+              colorWrite: false,
+              stencilWrite: true,
+              stencilFunc: T.AlwaysStencilFunc,
+              stencilFail: op,
+              stencilZFail: op,
+              stencilZPass: op,
+            }),
+            'solid' // the faces that are left are the ones that are drawn
+          )
         );
         counted.renderOrder = order;
         cuts.add(place(counted, b.matrix));
@@ -252,7 +306,7 @@ export function createViewport(host, callbacks = {}) {
       sheet.renderOrder = order + 0.5;
       sheet.onAfterRender = (r) => r.clearStencil();
       cuts.add(sheet);
-      const outline = cutOutline(b.mesh, halfSpaceIn(half, b.matrix));
+      const outline = cutOf(b, half).outline;
       if (outline.length) {
         const g = new T.BufferGeometry();
         g.setAttribute('position', new T.BufferAttribute(outline, 3));
@@ -275,28 +329,33 @@ export function createViewport(host, callbacks = {}) {
         object;
       if (h.type === 'face') {
         g.setAttribute('position', new T.BufferAttribute(m.positions, 3));
+        g.setAttribute('normal', new T.BufferAttribute(m.normals, 3)); // for the cut: a face is there where its solid is
         const a = m.faceTris[2 * h.face],
           n = m.faceTris[2 * h.face + 1];
         g.setIndex(new T.BufferAttribute(m.indices.slice(a, a + n), 1));
         object = new T.Mesh(
           g,
-          new T.MeshBasicMaterial({
-            color,
-            transparent: true,
-            opacity: 0.35,
-            side: T.DoubleSide,
-            depthWrite: false,
-            polygonOffset: true,
-            polygonOffsetFactor: -2,
-            polygonOffsetUnits: -2,
-            clippingPlanes: clips(),
-          })
+          sharp(
+            new T.MeshBasicMaterial({
+              color,
+              transparent: true,
+              opacity: 0.35,
+              side: T.DoubleSide,
+              depthWrite: false,
+              polygonOffset: true,
+              polygonOffsetFactor: -2,
+              polygonOffsetUnits: -2,
+              clippingPlanes: clips(),
+            }),
+            'solid'
+          )
         );
       } else if (h.type === 'edge') {
         const a = m.edgeSegs[2 * h.edge] * 3,
           n = m.edgeSegs[2 * h.edge + 1] * 3;
         g.setAttribute('position', new T.BufferAttribute(m.edgeLines.slice(a, a + n), 3));
-        object = new T.LineSegments(g, new T.LineBasicMaterial({ color, depthTest: false, clippingPlanes: clips() }));
+        // in the plane of the cut it is there, unless its solid is taken away
+        object = new T.LineSegments(g, sharp(new T.LineBasicMaterial({ color, depthTest: false, clippingPlanes: clips() }), active() && cutOf(b, active()).gone.has(h.edge) ? 'gone' : 'kept'));
       }
       if (object) {
         object.renderOrder = 5;
@@ -505,7 +564,7 @@ export function createViewport(host, callbacks = {}) {
     if (filter !== 'face')
       for (let i = 0; i < pickBodies.length; i++) {
         const b = pickBodies[i],
-          hit = pickEdge(b.mesh, projectEdges(b.mesh, view, vp, b.matrix), x, y, 8, half && halfSpaceIn(half, b.matrix));
+          hit = pickEdge(b.mesh, projectEdges(b.mesh, view, vp, b.matrix), x, y, 8, half && halfSpaceIn(half, b.matrix), half && cutOf(b, half).gone);
         if (!hit) continue;
         const world = b.matrix ? Mat.point(b.matrix, hit.point) : hit.point,
           depth = M.dot(M.sub(world, ray.o), ray.d),
@@ -735,7 +794,7 @@ export function createViewport(host, callbacks = {}) {
     section(half) {
       const was = !!cut;
       cut = half;
-      xr?.cut(cut); // in the headset the plate has the cut's plane, and the cut its arrow
+      xr?.cut(cut); // in the headset the plate has the cut's plane, and a stick moves it
       aim();
       if (was !== !!cut) buildSolids();
       else buildCut();
