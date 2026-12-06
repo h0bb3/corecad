@@ -103,9 +103,10 @@
     /** A trigger or a grip, pressed or let go. */
     trigger: (i, down) => fire(down ? 'selectstart' : 'selectend', { inputSource: sources[i], frame: frame() }),
     grip: (i, down) => fire(down ? 'squeezestart' : 'squeezeend', { inputSource: sources[i], frame: frame() }),
-    /** A button (3: the stick pressed, 4: A or X, 5: B or Y), and the stick pushed away (-1) or pulled (1). */
+    /** A button (3: the stick pressed, 4: A or X, 5: B or Y), and the stick pushed away (y: -1) or pulled (1), to
+     *  the right (x: 1) or to the left (-1). */
     button: (i, n, down) => void (pads[i].buttons[n].pressed = down),
-    stick: (i, y) => void (pads[i].axes[3] = y),
+    stick: (i, y, x = 0) => void ((pads[i].axes[3] = y), (pads[i].axes[2] = x)),
     /** How wide the eye sees, in degrees: narrow, for a picture of the model from where the head is. */
     zoom: (degrees) => void (fov = degrees),
     /** The person takes the headset off. */

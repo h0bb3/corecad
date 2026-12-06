@@ -1,5 +1,5 @@
 """The model in a headset, on the page itself (src/view/xr.js): the plate under the model with the switches of
-the view's bar and the help, the joints' handles in the room, and the cut: its plane on the plate, its arrow.
+the view's bar and the help, the joints' handles in the room, and the cut: its plane on the plate, its depth the stick's.
 
 Run with: python tools/e2e_headset.py. A headless browser has no headset. test/headset-standin.js is one that
 is not there: enough of WebXR for three.js to hold a session and to draw it, with one eye, to the page's own
@@ -82,7 +82,7 @@ class Headset:
         self.trigger(False)
 
     def cut(self):
-        """The cut as the headset has it: { plane, at, flip, switches, arrow, ahead }, or None when the model is whole."""
+        """The cut as the headset has it: { plane, at, flip, switches, says }, or None when the model is whole."""
         return self.p.js(self.room)['cut']
 
     def cut_press(self, name):
@@ -91,19 +91,12 @@ class Headset:
         self.trigger(True)
         self.trigger(False)
 
-    def cut_hold(self):
-        """Points at the arrow on the cut and takes hold of it. Gives what the hand says there."""
-        self.point(self.cut()['arrow'])
-        said = self.p.js(self.room)['says'][1]
-        self.trigger(True)
-        return said
-
-    def cut_move(self, mm):
-        """With the cut held: the hand goes `mm` of the model along the cut's axis from where it points from."""
-        c = self.cut()
-        step = [(b - a) * mm / 10 for a, b in zip(c['arrow'], c['ahead'])]
-        self.p.js(f'headset.hand(1, {json.dumps([a + d for a, d in zip(self.hand, step)])}, {json.dumps([a + d for a, d in zip(c["arrow"], step)])})')
-        self.frames(80)                                 # a hand is smoothed: it has arrived after a second and a half
+    def cut_slide(self, x, frames):
+        """The right stick pushed sideways (1: all the way to the right) for so many frames of 20 ms, then let go."""
+        self.p.js(f'headset.stick(1, 0, {x})')
+        self.frames(frames)
+        self.p.js('headset.stick(1, 0, 0)')
+        self.frames(1)
 
     def handle(self, part):
         found = [h for h in self.p.js(self.room)['handles'] if h['part'] == part]
@@ -152,8 +145,9 @@ def run(p):
     h.start()
     room = p.js('corecad.headset')
     assert room['scale'] == '1 : 1', room['scale']
-    assert [s['id'] for s in room['switches']] == ['dimensions', 'measure', 'section', 'xray', 'joints', 'help'], room['switches']
-    assert all(s['on'] is on(s['id']) for s in room['switches'] if s['id'] != 'help') and h.switch('section')['on'], 'as the bar: the example is cut open, and the plate says so'
+    assert [s['id'] for s in room['switches']] == ['dimensions', 'measure', 'section', 'xray', 'joints', 'help', 'real'], room['switches']
+    assert all(s['on'] is on(s['id']) for s in room['switches'] if s['id'] not in ('help', 'real')) and h.switch('section')['on'], 'as the bar: the example is cut open, and the plate says so'
+    assert h.switch('real')['on'], 'the model stands at its real size, and 1 : 1 on the plate says so'
     plate = [s['at'] for s in room['switches']]
     assert all(1.0 < a[1] < 1.3 and -0.45 < a[2] < -0.2 for a in plate), f'under the model, towards the head: {plate}'
     assert all(a[0] < b[0] for a, b in zip(plate, plate[1:])), 'in the order of the bar, from the left'
@@ -212,8 +206,6 @@ def run(p):
         return p.js(f'document.querySelector(\'#sectionbar [data-on="{name}"]\').classList.contains("on")')
 
     h.frames()
-    h.press('joints')                                   # the joints' handles away: they stand where the arrow does
-    assert not on('joints') and p.js('corecad.headset.handles') == []
     was = p.js('corecad.looking.section')
     assert was and h.cut()['plane'] == was['plane'] and h.cut()['at'] == was['at'], 'the example is cut open, and the headset has that cut'
     p.js('headset.button(1, 4, true)')
@@ -237,24 +229,24 @@ def run(p):
     assert (now['plane'], now['at'], now['flip']) == ('XY', cut['at'], True) and bar('flip') and h.cut()['flip'] is True, f'the other half, where the cut is: {now}'
     h.cut_press('flip')
     assert p.js('corecad.looking.section.flip') is False and not bar('flip')
-    # its depth: the arrow on the cut, held, goes with the hand
-    assert h.cut_hold() == f'z = {cut["at"]} mm', p.js('corecad.headset.says')
-    h.cut_move(-12)
-    assert p.js('corecad.looking.section.at') == cut['at'] - 12 and p.js('corecad.headset.says[1]') == f'z = {cut["at"] - 12} mm', (p.js('corecad.looking.section'), p.js('corecad.headset.says'))
-    assert p.js('+document.getElementById("section-at").value') == cut['at'] - 12, 'the bar on the screen says the same'
-    p.screenshot(ROOT / '.scratch' / 'e2e_headset_cut.png')
-    h.cut_move(-500)                                    # further than the model reaches: the cut stays inside it
-    low = p.js('corecad.looking.section.at')
-    assert cut['at'] - 500 < low < cut['at'] - 12, low
-    h.trigger(False)
+    # its depth: the stick, pushed sideways. A level cut seen from above: to the right is deeper, down
     h.point([0, 1.3, -0.45])
-    assert p.js('corecad.looking.section.at') == low and p.js('corecad.headset.says[1]') == '', 'let go: the cut stays, and nothing is said'
+    h.cut_slide(1, 10)                                  # all the way, for a fifth of a second: 16 mm
+    assert p.js('corecad.looking.section.at') == cut['at'] - 16 and h.cut()['says'] == f'z = {cut["at"] - 16} mm', (p.js('corecad.looking.section'), h.cut())
+    assert p.js('+document.getElementById("section-at").value') == cut['at'] - 16, 'the bar on the screen says the same'
+    assert p.js('corecad.headset.scale') == '1 : 1', 'the size is the stick up and down'
+    p.screenshot(ROOT / '.scratch' / 'e2e_headset_cut.png')
+    h.cut_slide(-0.65, 25)                              # gently, to the left: a quarter as fast, back up
+    assert p.js('corecad.looking.section.at') == cut['at'] - 6, p.js('corecad.looking.section')
+    h.cut_slide(1, 200)                                 # further than the model reaches: the cut stays inside it
+    low = p.js('corecad.looking.section.at')
+    assert cut['at'] - 200 < low < cut['at'] - 16, low
+    h.frames(60)
+    assert h.cut()['says'] == '' and p.js('corecad.looking.section.at') == low, 'a moment later the cut says nothing more, and stays'
     h.cut_press('XZ')
     cut = p.js('corecad.looking.section')
     assert cut['plane'] == 'XZ' and cut['flip'] is True and h.switch('section')['on']
-    h.press('joints')
-    assert on('joints') and len(p.js('corecad.headset.handles')) == 3
-    step('the cut in the headset: A makes the model whole and cuts it again; the plate has its plane and Flip, as the bar; the arrow on the cut, held, takes it as far as the hand goes')
+    step('the cut in the headset: A makes the model whole and cuts it again; the plate has its plane and Flip, as the bar; the stick pushed sideways moves it, inside the model')
 
     # ---- the other switches are the bar's own: see-through, the cut, the numbers
     h.frames()
@@ -281,13 +273,26 @@ def run(p):
         assert on(name) is was, name
     step('X-ray, Section, Dimensions and Measure on the plate are the bar\'s; B and the plate agree')
 
-    # ---- the plate says how big the model stands; the headset taken off: the page is as it was, with Joints still on
+    # ---- the plate says how big the model stands, and its 1 : 1 puts the model back at its real size, where it stands
     p.js('headset.hand(1, [0.22, 1.3, -0.02], [0.22, 1.3, -1])')
     p.js('headset.stick(1, -1)')
     h.frames(10, 50)
     p.js('headset.stick(1, 0)')
     h.frames(10, 50)
-    assert p.js('corecad.headset.scale') != '1 : 1', p.js('corecad.headset.scale')
+    assert p.js('corecad.headset.scale') != '1 : 1' and not h.switch('real')['on'], p.js('corecad.headset.scale')
+    h.frames(80)
+    p.screenshot(ROOT / '.scratch' / 'e2e_headset_size.png')
+    h.press('real')
+    h.frames()
+    assert p.js('corecad.headset.scale') == '1 : 1' and h.switch('real')['on'], p.js('corecad.headset.scale')
+    assert on('joints') and len(p.js('corecad.headset.handles')) == 3 and p.js('corecad.looking.section.plane') == 'XZ', 'nothing else is changed'
+    step('the stick sizes the model and the plate says how big it stands; 1 : 1 on the plate is its real size again')
+
+    # ---- the headset taken off: the page is as it was, with Joints still on
+    p.js('headset.stick(1, -1)')
+    h.frames(10, 50)
+    p.js('headset.stick(1, 0)')
+    h.frames(10, 50)
     p.js('headset.end()')
     p.wait('!corecad.headset.on && !document.getElementById("xr").classList.contains("active")')
     assert on('joints') and len(p.js('corecad.jointHandles')) == 3, 'the screen has its own handles again'

@@ -795,7 +795,7 @@ export function createViewport(host, callbacks = {}) {
       },
       /** The switches of the plate that stands under the model in the headset: [{ id, label, on }]. One that is set
        *  there is told to xrButton(id); 'section' cuts the model open or makes it whole (xrSection), and so do the
-       *  plane and the other half in the row the plate has while the model is cut, and the arrow on the cut. */
+       *  plane and the other half in the row the plate has while the model is cut, and a stick pushed sideways. */
       menu(items) {
         xrMenu = items ?? [];
         xr?.menu(xrMenu);

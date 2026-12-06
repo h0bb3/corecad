@@ -91,13 +91,15 @@ and its own place.
   other trigger held with it gives the distance between two things; A or X
   cuts the model open through its middle, and makes it whole again; B or Y
   makes it see-through. Under the model stands a plate with the switches of
-  the view's bar (Dimensions, Measure, Section, X-ray, Joints) and the size
-  the model stands at: point at one and pull the trigger. While the model
+  the view's bar (Dimensions, Measure, Section, X-ray, Joints): point at
+  one and pull the trigger. Its **1 : 1** puts the model back at its real
+  size where it stands, and beside it the plate says how big the model
+  stands when it is not that. While the model
   is cut open the plate has a second row, as the bar on the screen has: the
-  plane the cut lies along (XY, XZ, YZ) and **Flip**, the other half.
-  Beside the model, on the plane of the cut, stands a small arrow: point at
-  it, hold the trigger, and the cut goes as far as the hand does. The
-  plate's **?** lists what the hands do, there
+  plane the cut lies along (XY, XZ, YZ) and **Flip**, the other half. The
+  stick, pushed sideways, moves the cut along its axis, gently for slowly
+  (up and down it makes the model bigger and smaller), and the cut says
+  where it is meanwhile. The plate's **?** lists what the hands do, there
   in the headset, until the list's **×** puts it away. A joint that shows
   its handle has it in the room, a ring or an arrow: point at it, hold the
   trigger, and the part goes with the hand. What is pointed at there is

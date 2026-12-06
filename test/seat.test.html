@@ -3,7 +3,7 @@ import {test,eq,ok,near,run} from './harness.js';
 import * as M from '../src/view/camera-math.js';
 import {pack,unpack,packMesh,unpackMesh,packBody,unpackBodies,checkCam,checkInput,createMirror} from '../src/api/mirror.js';
 import {INK,kindOf,between2,beside,line} from '../src/view/annotate.js';
-import {cutThrough,pulledCut,cutHandlePlace,scaleText,twoHands,standing,createXR,xrMode,XR_SCALE,FINE,REWIND_MS,oneEuro,quatEuro,oneHandStep,twoHandsStep,HANDS} from '../src/view/xr.js';
+import {cutThrough,stickSpeed,stickWay,besideCut,scaleText,twoHands,standing,createXR,xrMode,XR_SCALE,FINE,REWIND_MS,oneEuro,quatEuro,oneHandStep,twoHandsStep,HANDS} from '../src/view/xr.js';
 import {ringFrame,ringPoint,rayOnHandle,holdJoint,handValue,heldPlace} from '../src/view/joint-hand.js';
 import {jointHandle,takeHold,dragValue} from '../src/view/joint-handle.js';
 import {halfSpace} from '../src/view/section.js';
@@ -70,7 +70,7 @@ test('What is drawn over the view remembers where it is in space',()=>{
  line(ctx,[a,p(4,4)],INK.measure);line(ctx,[a,beside(a,0,10)],INK.driving);eq(ctx.rec.length,1,'a line with an end that is only on the screen, or with no length in space, is not put into space');
  const plain={};line(new Proxy(plain,{get:(t,k)=>k in t?t[k]:k==='rec'?undefined:()=>{},set:(t,k,v)=>((t[k]=v),true)}),[a,b]);ok(!('rec' in plain),'nothing is kept unless it is asked for');
 });
-test('A cut in the headset: through the middle, the side of the head away; pulled by a hand, in whole millimetres',()=>{
+test('A cut in the headset: through the middle, the side of the head away; moved by a stick pushed sideways',()=>{
  eq(cutThrough([3,12.4,7],[0,100,0]),{plane:'XZ',at:12,flip:false},'no plane asked for: the one most square to the way the head looks');
  eq(cutThrough([3,12.6,7],[0,-100,0]),{plane:'XZ',at:13,flip:true});
  eq(cutThrough([-4.2,0,0],[50,0,0]).plane,'YZ');eq(cutThrough([0,0,8],[0,1,-9]),{plane:'XY',at:8,flip:true});
@@ -79,19 +79,23 @@ test('A cut in the headset: through the middle, the side of the head away; pulle
  // what is left is what the tab's own rule leaves: the head's side is the one taken away
  for(const [mid,eye,plane] of [[[0,5,0],[0,90,0]],[[0,5,0],[0,-90,0]],[[0,0,-3],[0,0,40]],[[7,0,0],[-40,0,0]],[[7,2,1],[-40,30,9],'XZ'],[[7,2,1],[-40,30,9],'XY']]){
   const h=halfSpace(cutThrough(mid,eye,plane));ok(h.n[0]*eye[0]+h.n[1]*eye[1]+h.n[2]*eye[2]>h.d,'the head is on the side that is not drawn');}
- // pulled: as far as the hand goes, in whole mm; a hand that trembles across a half does not move it; it stays inside the model
- eq(pulledCut(30,0,30),30);eq(pulledCut(30,12.4,30),42);eq(pulledCut(30,-7.6,30),22);eq(pulledCut(12.5,0.3,12.5),12.5,'it stands where it stood until the hand has moved');eq(pulledCut(12.5,0.9,12.5),13);
- eq(pulledCut(30,12.6,42),42,'a hand at 42.6 leaves a cut at 42 there');eq(pulledCut(30,12.8,42),43);eq(pulledCut(30,12.4,43),43,'and back at 42.4, one at 43');eq(pulledCut(30,12.2,43),42);
- eq(pulledCut(30,100,30,0,60),60);eq(pulledCut(30,-100,30,0.4,60),0);eq(pulledCut(30,100,30,0,59.2),60,'to the end of the model, in whole mm');
- // its arrow stands in the plane of the cut, beside the model: on the side that is liked best (here: +x, then +z)
+ // a stick pushed sideways moves it: not near its middle, nor when it is pushed more up or down (that is the size); slowly at first
+ eq(stickSpeed(0),0);eq(stickSpeed(0.3),0);eq(stickSpeed(-0.25),0);eq(stickSpeed(1),0.08);eq(stickSpeed(-1),-0.08);near([stickSpeed(0.65)],[0.02],1e-12,'half way from rest to the end: a quarter as fast');
+ eq(stickSpeed(0.5,-0.8),0,'more up than sideways: the size');ok(stickSpeed(0.8,0.5)>0&&stickSpeed(-0.8,0.5)<0);eq(stickSpeed(3),0.08,'not faster than all the way');
+ // which way a push to the right takes it: to the right in the room where its axis goes across as the head sees it; else away from the head, deeper
+ {const right=[1,0,0],away=M.unit([0,-0.3,-1]);
+  eq(stickWay([1,0,0],right,away),1);eq(stickWay([-1,0,0],right,away),-1,'an axis that goes to the left: against it');eq(stickWay(M.unit([0.5,0,-1]),right,away),1,'seen a little from the side: to the right');
+  eq(stickWay([0,0,-1],right,away),1,'a cut that faces the head: deeper');eq(stickWay([0,0,1],right,away),-1);eq(stickWay([0,1,0],right,away),-1,'a level cut seen from above: down');eq(stickWay([0,-1,0],right,away),1);
+  eq(stickWay(M.unit([0.3,0,-1]),right,away),1,'nearly facing: deeper');eq(stickWay(M.unit([-0.3,0,-1]),right,away),1);}
+ // what it says of itself stands in the plane of the cut, beside the model: on the side that is liked best (here: +x, then +z)
  {const box=[[0,0,0],[100,60,40]],likes=(out)=>out[0]+0.5*out[2];
-  eq(cutHandlePlace({n:[0,-1,0],d:-30},box,30,likes),{at:[130,30,20],out:[1,0,0]},'30 mm outside the box, in the plane y = 30');
-  eq(cutHandlePlace({n:[0,1,0],d:12},box,30,likes).at,[130,12,20],'it goes with the cut');eq(cutHandlePlace({n:[0,0,1],d:20},box,5,likes),{at:[105,30,20],out:[1,0,0]});
-  eq(cutHandlePlace({n:[1,0,0],d:50},box,30,likes),{at:[50,30,70],out:[0,0,1]},'a plane that has no +x: above');
+  eq(besideCut({n:[0,-1,0],d:-30},box,30,likes),{at:[130,30,20],out:[1,0,0]},'30 mm outside the box, in the plane y = 30');
+  eq(besideCut({n:[0,1,0],d:12},box,30,likes).at,[130,12,20],'it goes with the cut');eq(besideCut({n:[0,0,1],d:20},box,5,likes),{at:[105,30,20],out:[1,0,0]});
+  eq(besideCut({n:[1,0,0],d:50},box,30,likes),{at:[50,30,70],out:[0,0,1]},'a plane that has no +x: above');
   // the side it stands on is kept until another is clearly better
-  const nearly=(out)=>0.6*out[0]+0.5*out[2];eq(cutHandlePlace({n:[0,1,0],d:30},box,30,nearly).out,[1,0,0]);eq(cutHandlePlace({n:[0,1,0],d:30},box,30,nearly,[0,0,1]).out,[0,0,1],'a tenth better is not enough');
-  eq(cutHandlePlace({n:[0,1,0],d:30},box,30,likes,[0,0,1]).out,[1,0,0]);eq(cutHandlePlace({n:[0,1,0],d:30},box,30,likes,[0,0,-1],Infinity).out,[0,0,-1],'held: it stays');
-  eq(cutHandlePlace({n:[1,0,0],d:50},box,30,likes,[1,0,0]).out,[0,0,1],'a side the new plane does not have is not kept');}
+  const nearly=(out)=>0.6*out[0]+0.5*out[2];eq(besideCut({n:[0,1,0],d:30},box,30,nearly).out,[1,0,0]);eq(besideCut({n:[0,1,0],d:30},box,30,nearly,[0,0,1]).out,[0,0,1],'a tenth better is not enough');
+  eq(besideCut({n:[0,1,0],d:30},box,30,likes,[0,0,1]).out,[1,0,0]);eq(besideCut({n:[0,1,0],d:30},box,30,likes,[0,0,-1],Infinity).out,[0,0,-1],'kept, whatever the others are');
+  eq(besideCut({n:[1,0,0],d:50},box,30,likes,[1,0,0]).out,[0,0,1],'a side the new plane does not have is not kept');}
  eq(scaleText(XR_SCALE),'1 : 1');eq(scaleText(2*XR_SCALE),'2 : 1');eq(scaleText(XR_SCALE/4),'1 : 4');eq(scaleText(2.5*XR_SCALE),'2.5 : 1');eq(scaleText(25*XR_SCALE),'25 : 1');
 });
 test('Two hands move, turn and size the model; it first stands in front of the head, upright, at its real size',()=>{
@@ -252,7 +256,7 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
   section:(s)=>{said.push(['section',s]);if(follow)xr.cut(s&&halfSpace(s));},button:(n)=>said.push(['button',n]),joint:(...a)=>said.push(['joint',...a])}});
  let follow=false; // the view tells the headset of the cut it shows: here, when this is set
  const items=(on={})=>['dimensions','section','xray','joints'].map(id=>({id,label:id[0].toUpperCase()+id.slice(1),on:!!on[id]}));
- xr.menu(items());ok(xr.plate&&!xr.plate.mesh.visible,'the plate is the headset\'s: the screen has its bar');eq(xr.plate.lay.cells.length,5,'the four of the page, and the headset\'s own ?');
+ xr.menu(items());ok(xr.plate&&!xr.plate.mesh.visible,'the plate is the headset\'s: the screen has its bar');eq(xr.plate.lay.cells.length,6,'the four of the page, and the headset\'s own two: ? and 1 : 1');
  // the help is on the plate until it is put away: under the switches, every thing the hands do
  eq(xr.plate.lay.lines.map(l=>l.key),HANDS.map(h=>h[0]));ok(xr.plate.lay.h>xr.plate.lay.row+60&&xr.plate.lay.lines.every(l=>l.rows.length>=1&&l.rows.every(r=>r)),'each has its words: '+xr.plate.lay.h);
  await xr.enter();ok(xr.plate.mesh.visible);
@@ -307,28 +311,28 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
   said.length=0;tap(xr.room.cut.switches[3].at);eq(told(),[['section',{plane:'XZ',at:30,flip:true}]]);
   // another plane: through the middle of the model again, the side of the head away (the head is above it)
   said.length=0;tap(xr.room.cut.switches[0].at);eq(told(),[['section',{plane:'XY',at:20,flip:false}]]);away();ok(litCut(0)>120&&litCut(1)<40&&litCut(3)<40,'XY is set, and nothing else: '+[0,1,2,3].map(litCut));
-  // its arrow stands in the plane of the cut, 30 mm beside the model, on the right as the head sees it; it points to
-  // what is taken away and is 45 mm of the room long. The cut itself is clear of it
-  near(xr.room.cut.arrow,where([130,30,20+22.5]),1e-9,'up, from the plane of the cut');
-  // a cut that is seen from its edge has it above the model
-  {said.length=0;tap(xr.room.cut.switches[2].at);const yz=told()[0][1];eq([told().length,yz.plane,yz.at],[1,'YZ',50]);near(xr.room.cut.arrow,where([50+(yz.flip?-22.5:22.5),30,70]),1e-9,'above the model');}
-  said.length=0;tap(xr.room.cut.switches[1].at);eq(told(),[['section',{plane:'XZ',at:30,flip:true}]]);c=xr.room.cut;near(c.arrow,where([130,30-22.5,20]),1e-9,'towards the head, from the plane of the cut');near(c.ahead,where([130,40-22.5,20]),1e-9);
   // between the cut's switches the trigger does nothing
-  said.length=0;tap(M.mul(M.add(c.switches[2].at,c.switches[3].at),0.5));eq(told(),[]);
-  // pointing at the arrow: the ray ends on it and the cut says where it is; the trigger alone moves nothing and chooses nothing
-  said.length=0;aim(1,hand,c.arrow);tick();ok(Math.abs(line(1).scale.z-far(hand,c.arrow))<1e-6,'the ray ends on the arrow: '+line(1).scale.z+', '+far(hand,c.arrow));eq(xr.room.says[1],'y = 30 mm');
-  rays[1].dispatchEvent({type:'selectstart'});tick();tick(80);rays[1].dispatchEvent({type:'selectend'});tick();eq(told(),[]);
-  // held, and the hand goes 20 mm along the cut's axis: the cut goes with the hand, wherever the ray points
-  const step=M.mul(M.sub(c.ahead,c.arrow),2);rays[1].dispatchEvent({type:'selectstart'});tick();aim(1,M.add(hand,step),[0.3,1.5,-1]);rest();
-  eq(said.filter(x=>x[0]==='section').at(-1),['section',{plane:'XZ',at:50,flip:true}]);ok(said.filter(x=>x[0]==='section').every(x=>Number.isInteger(x[1].at)&&x[1].plane==='XZ'&&x[1].flip),'in whole mm, the same cut');
-  eq(xr.room.says[1],'y = 50 mm');near(xr.room.cut.arrow,where([130,50-22.5,20]),1e-9,'the arrow goes with the cut');ok(!told().some(x=>x[0]==='click'),'nothing is chosen');
-  // a hand that trembles does not move it
-  said.length=0;for(let i=0;i<60;i++){aim(1,M.add(M.add(hand,step),M.mul(step,0.03*Math.sin(i*2*Math.PI*8*0.02))),[0.3,1.5,-1]);tick();}eq(told(),[],'a tremble of 1.2 mm, eight times a second');
-  // further than the model reaches: the cut stays inside it (y from 0 to 60); let go: it stays where it is
-  aim(1,M.add(hand,M.mul(step,10)),[0.3,1.5,-1]);rest();eq(xr.room.cut.at,60);said.length=0;rays[1].dispatchEvent({type:'selectend'});tick();eq(told(),[]);eq(xr.room.says[1],'');
-  aim(1,hand,[0,1.3,-0.45]);rest(10);eq(xr.room.cut.at,60,'the hand goes back without it');
-  // whole again: the row and the arrow are gone, and the switches stand where they stood
-  xr.cut(null);tick();eq(xr.plate.lay.cuts,[]);eq(xr.room.cut,null);ok(Math.abs(xr.plate.lay.h-tall)<1e-9);near(cell(0),keep,1e-9);follow=false;}
+  said.length=0;tap(M.mul(M.add(xr.room.cut.switches[2].at,xr.room.cut.switches[3].at),0.5));eq(told(),[]);
+  // A stick pushed sideways moves the cut along its axis. A level cut seen from above (XY, at 20): to the right is deeper, down
+  const push=(x,frames,y=0)=>{pads[1].axes[2]=x;pads[1].axes[3]=y;for(let i=0;i<frames;i++)tick();pads[1].axes[2]=pads[1].axes[3]=0;tick();},cutAt=()=>xr.room.cut.at;
+  away();said.length=0;push(1,5);eq(told().at(-1),['section',{plane:'XY',at:12,flip:false}],'80 mm a second for a tenth of a second: 8 mm down');eq(cutAt(),12);
+  // a cut whose axis goes across (YZ, x to the right): the way the stick is pushed
+  {tap(xr.room.cut.switches[2].at);away();const flip=xr.room.cut.flip;eq(cutAt(),50);said.length=0;push(1,10);eq(told().at(-1),['section',{plane:'YZ',at:66,flip}],'16 mm to the right');push(-1,20);eq(cutAt(),34,'and 32 mm to the left');}
+  // a cut that faces the head (XZ, y goes away from it): to the right is deeper. In whole mm, told not more than twenty times a second
+  tap(xr.room.cut.switches[1].at);away();eq([xr.room.cut.plane,cutAt(),xr.room.cut.flip],['XZ',30,true]);said.length=0;push(1,10);
+  eq(told().at(-1),['section',{plane:'XZ',at:46,flip:true}]);ok(told().every(x=>x[0]==='section'&&Number.isInteger(x[1].at)&&x[1].plane==='XZ'&&x[1].flip)&&told().length<=6,'whole mm, the same cut, '+told().length+' times in 220 ms');
+  // while it moves, and a moment after, the cut says where it is, beside the model; then nothing
+  eq(xr.room.cut.says,'y = 46 mm');rest(40);eq(xr.room.cut.says,'y = 46 mm');rest(20);eq(xr.room.cut.says,'');
+  // to the left: back; pushed gently: slowly (half way between rest and the end, a quarter as fast)
+  push(-1,5);eq(cutAt(),38);push(0.65,50);eq(cutAt(),58,'20 mm in a second');
+  // near its middle the stick does nothing; a push that goes more sideways than up does not size the model
+  said.length=0;push(0.25,20);eq(told(),[]);push(1,3,0.4);ok(cutAt()>58,'it moves the cut: '+cutAt());eq(xr.scale,'1 : 1');near(where([50,30,20]),[0,1.3,-0.45],1e-9,'the size is the stick up and down');
+  // further than the model reaches: the cut stays inside it (y from 0 to 60), and nothing more is said
+  push(1,60);eq(cutAt(),60);said.length=0;push(1,10);eq(told(),[]);push(-1,60);eq(cutAt(),0);
+  // nothing stands on the cut: the trigger chooses in the model
+  aim(1,hand,[0,1.3,-0.45]);tick();said.length=0;rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});tick();eq(told().map(x=>x[0]),['click']);
+  // whole again: the row is gone, the switches stand where they stood, and the stick sideways moves nothing
+  xr.cut(null);tick();eq(xr.plate.lay.cuts,[]);eq(xr.room.cut,null);ok(Math.abs(xr.plate.lay.h-tall)<1e-9);near(cell(0),keep,1e-9);said.length=0;push(1,10);eq(told(),[],'no cut');follow=false;}
  const wide=xr.plate.mesh.scale.x;aim(1,hand,[0,1.3,-0.45]);rays[0].dispatchEvent({type:'squeezestart'});tick();aim(0,[-0.4,1.2,-1],[-0.4,1.2,-2]);rest();rays[0].dispatchEvent({type:'squeezeend'});rest();
  near(where([50,30,20]),[0,1.3,-1.45],1e-6,'the model, a metre further away');p=at();ok(p[2]>-1.45&&p[2]<-1.3&&p[1]<1.28,'the plate with it: '+p);
  ok(xr.plate.mesh.scale.x>wide*2.5,'and bigger there: '+xr.plate.mesh.scale.x/wide);ok(M.dot(normal(),M.unit(M.sub(head,p)))>0.9999);
@@ -356,8 +360,20 @@ test('The headset\'s plate and joints, with stand-ins: a switch is set by pointi
  // a handle is as big in the room whatever size the model stands at; a joint that is not shown any more is let go of
  pads[1].axes[3]=-1;tick(100);tick(100);pads[1].axes[3]=0;tick(200);const k=new T.Vector3().setFromMatrixColumn(world.matrix,0).length();ok(k>0.00105);near(xr.handles[1].size*k,0.035,1e-12);
  const ringNow=where(ringPoint(j.at,[1,0,0],[0,0,-1],xr.handles[1].size,0));const ringThen=where(ringPoint(j.at,[1,0,0],[0,0,-1],xr.handles[1].size,Math.PI/6));aim(1,hand,ringNow);tick();said.length=0;rays[1].dispatchEvent({type:'selectstart'});aim(1,hand,ringThen);tick(60);xr.joints([]);eq(said.filter(x=>x[0]==='joint'),[['joint','p1',160,false],['joint','p1',160,true]]);eq(xr.handles.length,0);
+ rays[1].dispatchEvent({type:'selectend'});rest();
+ // 1 : 1 on the plate, the headset's own: the model at its real size again, where it stands. It is set while the model has that size
+ {const real=()=>xr.room.switches[5],big=()=>new T.Vector3().setFromMatrixColumn(world.matrix,0).length()/XR_SCALE,stands=where([50,30,20]),way=()=>[0,1,2].flatMap(i=>new T.Vector3().setFromMatrixColumn(world.matrix,i).normalize().toArray()),turned=way();
+  eq([real().id,real().on],['real',false]);ok(big()>1.05&&xr.scale!=='1 : 1'&&lit(5)<40,'bigger than it is, and the switch is not set: '+xr.scale+', '+lit(5));
+  said.length=0;press(5);near([big()],[1],1e-12,'its real size');eq(xr.scale,'1 : 1');near(where([50,30,20]),stands,1e-9,'its middle stays where it stood');near(way(),turned,1e-9,'turned as it was');
+  ok(real().on&&lit(5)>120,'and the switch shows it: '+lit(5));eq(said.filter(x=>x[0]!=='point'),[],'the page is not told: the size is the headset\'s');
+  // again: nothing more
+  rest();const m=world.matrix.clone();press(5);ok(world.matrix.equals(m)&&real().on,'it is its real size already');
+  // sized by the stick it is not set any more; a hand that holds the model keeps it as it is
+  pads[1].axes[3]=1;tick(100);tick(100);pads[1].axes[3]=0;tick(200);aim(1,hand,[0,2.5,-1]);rest();ok(!real().on&&xr.scale!=='1 : 1'&&lit(5)<40,'smaller: '+xr.scale+', '+lit(5));
+  const small=big();aim(1,hand,cell(5));tick();rays[0].dispatchEvent({type:'squeezestart'});tick();rays[1].dispatchEvent({type:'selectstart'});rays[1].dispatchEvent({type:'selectend'});tick();near([big()],[small],1e-12,'held: not sized');
+  rays[0].dispatchEvent({type:'squeezeend'});rest();press(5);near([big()],[1],1e-12);eq(xr.scale,'1 : 1');}
  // the session ends: neither is on the screen
- rays[1].dispatchEvent({type:'selectend'});session.end();ok(!xr.active&&!xr.plate.mesh.visible&&!world.children.some(c=>c.visible&&c.isGroup));
+ session.end();ok(!xr.active&&!xr.plate.mesh.visible&&!world.children.some(c=>c.visible&&c.isGroup));
  xr.menu([]);eq(xr.plate,null,'no switches: no plate');localStorage.removeItem('corecad.xr.help');
  delete navigator.xr;
 });
