@@ -6,6 +6,7 @@ import { PART_ID, COLOR } from './parts.js';
 import { validateDrawings } from '../drawing/model.js';
 import { validateSource } from './library.js';
 import { validateNumbers } from './numbers.js';
+import { validateNotes } from './notes.js';
 
 const vec3 = (v) => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 
@@ -135,6 +136,7 @@ export function validateDocument(doc) {
   }
   if (!errors.length) errors.push(...validateNumbers(doc));
   errors.push(...validateDrawings(doc));
+  errors.push(...validateNotes(doc));
   return errors;
 }
 

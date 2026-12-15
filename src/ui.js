@@ -26,6 +26,7 @@ export const icons = {
   'new-part': 'm4 9 7-3.5L18 9l-7 3.5zm0 0v8l7 3.5v-8M18 9v4m1 3v6m-3-3h6',
   colour: 'M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11zm-3 11a3 3 0 0 0 3 3',
   'new-group': 'M3 6h6l2 2h10v11H3zm9 5v5m-2.5-2.5h5',
+  note: 'M4 4h16v11H10l-5 4v-4H4zM8 8h8m-8 3h5',
 };
 export const icon = (name) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name] ?? icons.sketch}"/></svg>`;

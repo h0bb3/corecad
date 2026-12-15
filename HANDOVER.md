@@ -7,7 +7,7 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
 
 - [docs/STATUS.md](docs/STATUS.md): where it stands, what is decided, what
   is open for the owner, what is next, and the log of all work.
-- [docs/COMMANDS.md](docs/COMMANDS.md): the 67 commands (75 with shared
+- [docs/COMMANDS.md](docs/COMMANDS.md): the 71 commands (79 with shared
   folders), and the rule of one way to do each thing.
 - [docs/KERNEL_NOTES.md](docs/KERNEL_NOTES.md) before touching the kernel:
   OpenCascade gets several things wrong without saying so (threads, see
@@ -32,10 +32,10 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   `python tools/pair_colours.py` after adding one, then look at the dark page
   (`tools/shot.py ... --dark`). What a script draws asks `shade()`
   (`src/theme.js`). STATUS.md "Light or dark".
-- Tests: `python tools/run_tests.py` (244 tests in 34 pages), then
+- Tests: `python tools/run_tests.py` (251 tests in 35 pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`,
   `e2e_api.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
-  `e2e_bridge.py`, `e2e_view.py` and `e2e_share.py`; `e2e_joints.py`, `e2e_numbers.py`, `e2e_example.py`, `e2e_headset.py`. Set `PYTHONIOENCODING=utf-8`.
+  `e2e_bridge.py`, `e2e_view.py` and `e2e_share.py`; `e2e_joints.py`, `e2e_numbers.py`, `e2e_example.py`, `e2e_headset.py`, `e2e_notes.py` (Node for its shared-folder part). Set `PYTHONIOENCODING=utf-8`; where headless Chrome gets no WebGL (a Linux machine without a GPU for it), also `CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader'`.
 - The tests open the page with `?test`: it then starts from the empty
   project. Without it, a browser that keeps no project opens with the
   example, `assets/engine.corecad` (STATUS.md "An engine to open with").
@@ -50,6 +50,16 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   break backslashes.
 
 ## Open threads
+
+- **Notes on the model** (2026-12-15, STATUS.md "Notes on the model"):
+  marked by hand or by `add_note`, read with `list_notes`, answered and
+  resolved with `edit_note`. Decided: a note lives in the project (not in the
+  store or the relay), so it is saved, undone and shared with the model; it
+  follows its part by id and its face or edge by feature labels, and says
+  `lost` / `part_gone` rather than being dropped; the person's name is their
+  sign-in name, else "person". Not done: notes in the headset and on the
+  watching page (view.html), a note's own camera turned to when an agent
+  calls for it, notes on a drawing's sheet.
 
 - **Joints and descriptions** (2026-11-28, STATUS.md "Joints and
   descriptions"), **linked joints** (2026-11-29, `follow_joint`: gears, a

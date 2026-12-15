@@ -15,7 +15,9 @@ server, lets Chrome choose its own debugging port, and claims a profile
 folder of its own from a small pool (so the browser cache is kept between
 runs, which matters for the 6 MB geometry kernel).
 
-Set CHROME to the browser to use if it is not in a usual place.
+Set CHROME to the browser to use if it is not in a usual place, and CHROME_FLAGS
+to more flags for it (on a machine whose headless Chrome gets no WebGL:
+CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader').
 """
 import base64, ctypes, json, os, select, socket, struct, subprocess, sys, tempfile, threading, time, urllib.request
 from functools import partial
@@ -357,7 +359,8 @@ class Browser:
         self.chrome = subprocess.Popen(
             [chrome_path(), '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={profile}',
              f'--window-size={w},{h}', '--hide-scrollbars', '--no-first-run', '--mute-audio', '--disable-extensions',
-             '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'],
+             '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+             *os.environ.get('CHROME_FLAGS', '').split(), 'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             end = time.time() + 30

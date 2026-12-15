@@ -139,6 +139,27 @@ takes the body's place (keeping its id). Each face of the image is labelled
 image that does not touch its body is a second lump, with a warning.
 Placements stay rigid: a mirror is a feature, never a placement.
 
+Notes: `notes: [{ id: 'nN', text, author, created, modified?, status, resolved?,
+target, camera?, model, replies }]` and `nseq` (the last number given) at the
+top of the project (`doc/notes.js`). A note marks something of a part:
+`target: { kind: 'part' | 'face' | 'edge' | 'point', part, part_name, body?,
+face?, edge?, index?, local, world }`, `local` the point in the part's own
+frame and `world` where it stood in space when it was made, in mm; `face` is a
+reference to any face (`anyFaceRefFrom`) and `edge` to an edge
+(`edgeRefFrom`), so that the note finds them again after a rebuild (`index`
+is their number then). Where a note is now is worked out, never kept
+(`whereNow`): the part's place now times `local`, moved onto its face (flat)
+or its edge (straight) when that has moved; `lost` when the face or edge is
+gone, `part_gone` when the part is. `author` and each reply's author are
+`{ kind: 'person' | 'agent', name }`, times are ISO 8601, `status` is `open`
+or `resolved` (with `resolved: { by, at }`), `camera` is the view
+(`{ target, quat, dist, fov, ortho }`) and `model: { key, features, shared? }`
+the version of the model it was made on (`modelVersion`: a hash of the
+features' geometry keys and the parts' places). Text is at most 4000
+characters; a project keeps at most 500 notes of at most 200 replies. A
+project without notes has neither field, and is written as before. A note is
+no part of any geometry key: adding one rebuilds nothing.
+
 `shell` hollows a body out: `{faces, thickness}`. `faces` are references to
 any face (`{body, labels, of, hint: {center, area}}`, `refs.js`,
 `anyFaceRefFrom`), all on one body, at least one: those faces are opened, and

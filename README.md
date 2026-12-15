@@ -270,6 +270,13 @@ and the Connect button reads **Agent working**; twenty seconds after its last
 command they go away. The Connect dialog lists its latest commands. How it
 works and what the code protects: [bridge/README.md](bridge/README.md).
 
+**Notes for the agent.** **Note** (N) in the toolbar, a click on a face, an
+edge or a part, and a few words: a speech bubble stays on the model at that
+point, and the list has it under NOTES. Claude reads them with the part, the
+face or edge and the point (in space and in the part's own frame), so "fix
+what I marked" is enough; it answers in the note's thread and marks it
+resolved. Notes are saved with the project and travel with shared files.
+
 CoreCAD is updated often. A tab that has been open for a while shows an
 **Update** button when a newer version is published (the agent can do the
 same with `reload_app`); your project is kept. If the agent does not see a
@@ -305,11 +312,13 @@ python tools/e2e_joints.py   # joints, gears, a crank and its rod, descriptions:
 python tools/e2e_numbers.py  # named numbers and the sizes worked out from them: by command and by hand
 python tools/e2e_example.py  # the example a first visit opens with
 python tools/e2e_headset.py  # the page in a headset that is not there (test/headset-standin.js): its plate, the joints
+python tools/e2e_notes.py    # notes on the model: by hand at 1440 and 390 px, by the agent, in a shared folder (Node)
 ```
 
 These need Python 3 and Chrome; `tools/browser.py` uses only Python's standard
 library to drive headless Chrome. Set `CHROME` if Chrome is in a nonstandard
-location. The end-to-end scripts edit with actual mouse and keyboard events.
+location, and extra flags for it in `CHROME_FLAGS` (where headless Chrome gets
+no WebGL: `CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader'`). The end-to-end scripts edit with actual mouse and keyboard events.
 Their test autosave is separate from normal projects; screenshots and downloads
 go under ignored `.scratch/`. Tests do not import any scratch prototypes.
 

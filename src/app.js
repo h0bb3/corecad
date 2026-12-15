@@ -74,6 +74,8 @@ import { createExplorer } from './share/explorer.js';
 import { importOf, copyBeside } from './doc/library.js';
 import { driveJoint, clampValue, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followersOf } from './doc/joints.js';
 import { moveJoint, closeLoops, pinGap, pinHolds, loopsThrough, loopOf } from './doc/loops.js';
+import { notesOf, noteById, addNote, updateNote, removeNote, replyTo, setStatus, targetOf, whereNow, modelVersion, MAX_NOTE } from './doc/notes.js';
+import { BUBBLE, excerpt, layoutBubbles, bubbleWidth, drawBubble } from './view/bubbles.js';
 
 const $ = (s) => document.querySelector(s),
   id = (s) => document.getElementById(s),
@@ -124,6 +126,10 @@ let editor = null,
   numbersFor = null, // the feature that was clicked in the history: its numbers are shown on the model
   hotDim = null, // { feature, key }: the number the mouse is on
   colouring = false, // the Colour panel is open
+  selectedNote = null, // the note whose bubble or row was clicked: "this" to edit_note
+  noting = false, // Note was pressed: the next click on the model says where the note goes
+  noteBoxes = [], // the bubbles drawn in the last frame: [{ id, box }]
+  notesSeen = { doc: null, build: null, rows: [] }, // notesNow(), for the document and build it was worked out for
   quietShown = false; // a change made from the view itself: the camera stays as it is
 // Whether sizes are shown where the mouse rests is kept between visits. Dimensions is not: its numbers
 // take the clicks that land on them, and a view that was left that way would be a surprise the next day.
@@ -143,6 +149,8 @@ function setPref(name, on) {
     /* it is only remembered when it can be */
   }
 }
+/** The bubbles of resolved notes are shown in the view too (Notes, ✓ in the list). */
+let notesResolved = pref('notesResolved', false);
 let measureOn = pref('measure', true), // sizes where the mouse rests or clicks
   dimsOn = false; // every driving number of the selected part
 // Looking inside. Neither is part of the model, and neither is kept: a tab that is opened shows the model whole.
@@ -237,6 +245,12 @@ const view = createViewport(id('viewport'), {
         sectionHot = onArrow;
         view.dirty();
       }
+      if (!draft && !onArrow && noteAt(p)) {
+        // a bubble is clicked to open its note, not what lies under it
+        if (view.canvas.style.cursor !== 'pointer') view.canvas.style.cursor = 'pointer';
+        view.hover(null);
+        return;
+      }
       // A number on the model is clicked, not what lies under it; the arrow on a cut is taken hold of.
       const label = draft || onArrow ? null : labelAt(p),
         hit = label || onArrow ? null : view.pick(...p, pickFilter(), e.altKey),
@@ -324,6 +338,7 @@ view.overlay((ctx) => {
       drawJoint(ctx);
       drawPins(ctx);
     }
+    drawNotes(ctx);
   }
 });
 // ------------------------------------------------------------------ a second seat
@@ -1310,6 +1325,23 @@ function drawProfiles(ctx) {
 }
 function modelClick(p, e) {
   if (modal) return;
+  const bubble = draft || replaneId || seatCam ? null : noteAt(p);
+  if (bubble) {
+    noting = false;
+    openNote(bubble.id);
+    return;
+  }
+  if (noting && !draft && !replaneId) {
+    const hit = view.pick(...p, pickFilter(), e.altKey, seatCam);
+    if (!hit) {
+      toast('Click or tap on the model, where the note goes. Esc stops.');
+      return;
+    }
+    noting = false;
+    renderTools();
+    newNoteDialog(hit);
+    return;
+  }
   const label = draft || replaneId || seatCam ? null : labelAt(p);
   if (label) {
     editDimension(label);
@@ -1441,6 +1473,7 @@ function renderTools() {
         'Place the selected part: drag it, type its position and rotation, choose its parent · M'
       ) +
       tool('colour', 'Colour', 'Give the selected faces, or the selected part, a colour') +
+      tool('note', 'Note', 'Mark a part, a face, an edge or a point and write a note on it, as a speech bubble: an agent reads it with where it is · N', noting) +
       tool('new-part', 'Part', 'Start a new, empty part: the next sketch goes into it') +
       tool('new-group', 'Group', 'A group: a container for parts. It has a place and no shape; it moves, turns, hides and colours what is in it')
     );
@@ -1506,6 +1539,8 @@ function renderBrowser() {
           [...collapsed],
           openSheet,
           numberEdit?.name,
+          selectedNote,
+          notesResolved,
         ]
   );
   if (signature === browserSignature) {
@@ -1679,7 +1714,7 @@ function renderBrowser() {
       (p) =>
         `<button class="tree-row" data-plane="${p}" title="Create a sketch on the ${p} plane"><span class="feature-symbol">▱</span><span class="tree-name">${p} plane</span></button>`
     )
-    .join('')}</div>${numbersSection(doc)}<div class="group-title">PARTS <b>${
+    .join('')}</div>${numbersSection(doc)}${notesSection(doc)}<div class="group-title">PARTS <b>${
     doc.parts.length
   }</b><button class="eye" data-action="new-part" title="Start a new, empty part: the next sketch goes into it">+</button></div><div class="tree-section">${
     partRows ||
@@ -1704,6 +1739,236 @@ function renderBrowser() {
   }`;
   if (numberEdit) wireNumberInput();
   renderFeatureActions();
+}
+// ------------------------------------------------------------------ notes on the model
+// A note marks a part, a face, an edge or a point of the model and says something about it (doc/notes.js):
+// a speech bubble in the view, a row under NOTES in the list. Note (N) and a click on the model make one;
+// its bubble or its row opens it, to answer, resolve or delete it. An agent reads them (list_notes) with
+// the part, what is marked and the point, and answers in the same thread (edit_note).
+
+/** Who writes a note in this page: the person signed in, by their name. */
+const personAuthor = () => ({ kind: 'person', name: String(share?.signedIn()?.name ?? 'person').slice(0, 80) });
+const shownVersion = () => {
+  const o = share?.opened();
+  return modelVersion(store.state.doc, o ? { name: o.name, version: o.base ?? o.version } : null);
+};
+/** Each note with where its mark is in the model as it is on screen now. */
+function notesNow() {
+  const d = viewDoc(),
+    build = store.state.build;
+  if (notesSeen.doc === d && notesSeen.build === build) return notesSeen.rows;
+  const bodies = build?.bodies ?? [],
+    world = worldOf(d);
+  notesSeen = { doc: d, build, rows: notesOf(d).map((note) => ({ note, now: whereNow(d, note, bodies, world) })) };
+  return notesSeen.rows;
+}
+const noteNumber = (n) => n.id.slice(1);
+/** The bubbles, over everything else in the view. */
+function drawNotes(ctx) {
+  noteBoxes = [];
+  if (editor || mover) return;
+  const vp = view.vp,
+    narrow = vp.w < 520,
+    rows = notesNow().filter(({ note }) => note.status === 'open' || notesResolved || note.id === selectedNote);
+  const items = rows.flatMap(({ note, now }) => {
+    const s = view.project(now.world);
+    if (!Number.isFinite(s[0]) || !Number.isFinite(s[1])) return [];
+    const words = excerpt(note.text, narrow ? 18 : 30);
+    return [{ id: note.id, at: [s[0], s[1]], w: bubbleWidth(ctx, noteNumber(note), words), words, note, now }];
+  });
+  const drawn = layoutBubbles(items, vp).map((placed) => {
+    const it = items.find((x) => x.id === placed.id),
+      gone = it.now.status !== 'ok',
+      done = it.note.status === 'resolved';
+    return {
+      at: placed.at,
+      box: placed.box,
+      number: (gone ? '⚠ ' : done ? '✓ ' : '') + noteNumber(it.note),
+      words: it.words,
+      look: gone ? BUBBLE.lost() : done ? BUBBLE.resolved() : BUBBLE.open(),
+      chosen: it.id === selectedNote,
+      done,
+      dashed: gone,
+      id: it.id,
+    };
+  });
+  // the lines and dots first, the bubbles over them: no line crosses the words of another bubble; the chosen one on top
+  drawn.sort((a, b) => a.chosen - b.chosen);
+  for (const b of drawn) drawBubble(ctx, b, 'line');
+  for (const b of drawn) {
+    drawBubble(ctx, b, 'bubble');
+    noteBoxes.push({ id: b.id, box: b.box });
+  }
+}
+const noteAt = (p) => noteBoxes.findLast((b) => inBox(b.box, p, 4)) ?? null;
+/** What a note marks, in words: "face 3 of Plate", "the part Plate". */
+function markText(note, now) {
+  const t = note.target,
+    name = partById(store.state.doc, t.part)?.name ?? t.part_name,
+    which = now?.face ?? now?.edge ?? t.index;
+  if (now?.status === 'part_gone') return `${t.kind === 'part' ? 'the part' : 'a ' + t.kind + ' of'} ${t.part_name}, which is gone`;
+  return t.kind === 'part' ? `the part ${name}` : t.kind === 'point' ? `a point of ${name}` : `${t.kind} ${which ?? '?'} of ${name}`;
+}
+const xyz = (v) => '(' + v.map((x) => fmt(x, 2)).join(', ') + ') mm';
+const when = (iso) => {
+  const t = new Date(iso);
+  return Number.isNaN(+t) ? '' : t.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+};
+/** The camera as the note was made, or else turned to its point. */
+function lookAtNote(nid) {
+  const row = notesNow().find((r) => r.note.id === nid);
+  if (!row) return;
+  selectedNote = nid;
+  const c = row.note.camera;
+  if (c) view.view = { ...view.view, target: [...row.now.world], quat: [...c.quat], dist: c.dist, fov: c.fov ?? view.view.fov, ortho: !!c.ortho };
+  else view.view = { ...view.view, target: [...row.now.world] };
+  renderBrowser();
+  view.dirty();
+}
+/** A new note on what was clicked: what it marks (the face or edge, the very point, or the whole part) and what it says. */
+function newNoteDialog(hit) {
+  const b = pickedBody(hit);
+  if (!b) return;
+  const d = store.state.doc,
+    part = partById(d, b.part),
+    m = b.matrix ?? Mat.IDENTITY,
+    kind = hit.type,
+    index = hit.face ?? hit.edge,
+    world = Mat.point(m, hit.point);
+  const choices = [
+    [kind, kind === 'face' ? `This face (face ${index})` : `This edge (edge ${index})`],
+    ['point', 'This very point'],
+    ['part', `The whole part, ${part?.name ?? b.part}`],
+  ];
+  showModal(
+    'New note',
+    `<label class="field description-field"><span>Note</span><textarea id="note-text" rows="5" maxlength="${MAX_NOTE}" placeholder="What should change here, or what you wonder about it" title="What the note says: an agent reads it, with where it is"></textarea></label>` +
+      `<label class="field"><span>Marks</span><select id="note-marks" title="What the note is about">${choices.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>` +
+      `<p class="hint">On ${esc(part?.name ?? b.part)} at ${xyz(world)}. An agent reads the note with what it marks and where: “fix what I marked”.</p>`,
+    cancelButton + '<button class="primary" data-modal="save" title="Save the note · Ctrl+Enter">Save</button>',
+    (action) => {
+      if (action === 'save') {
+        const text = id('note-text').value.trim();
+        if (!text) return toast('Write what the note says.');
+        const marks = id('note-marks').value,
+          v = view.view;
+        try {
+          const target = targetOf({ kind: marks, part: b.part, partName: part?.name ?? b.part, body: { ...b, id: b.instance ? b.source : b.id }, face: hit.face, edge: hit.edge, local: hit.point, matrix: m });
+          const made = addNote(store.state.doc, {
+            text,
+            author: personAuthor(),
+            created: new Date().toISOString(),
+            status: 'open',
+            target,
+            camera: { target: [...v.target], quat: [...v.quat], dist: v.dist, fov: v.fov, ortho: !!v.ortho },
+            model: shownVersion(),
+            replies: [],
+          });
+          store.commit(made.doc, 'Note');
+          selectedNote = made.id;
+          selection = [];
+          view.select([]);
+          id('context-note').textContent = `Note ${noteNumber({ id: made.id })} saved · an agent reads it with list_notes`;
+        } catch (error) {
+          return toast(error.message);
+        }
+      }
+      closeModal();
+      renderBrowser();
+      view.dirty();
+    },
+    true
+  );
+  setTimeout(() => id('note-text')?.focus(), 0);
+}
+/** A note opened: its text, what it marks and where, its thread; to answer, resolve or reopen, or delete. */
+function openNote(nid) {
+  const row = notesNow().find((r) => r.note.id === nid);
+  if (!row) return;
+  selectedNote = nid;
+  renderBrowser();
+  view.dirty();
+  const { note, now } = row,
+    t = note.target,
+    done = note.status === 'resolved',
+    warn =
+      now.status === 'part_gone'
+        ? `<p class="note-warn">⚠ The part ${esc(t.part_name)} is gone: the note stays where it was.</p>`
+        : now.status === 'lost'
+        ? `<p class="note-warn">⚠ The ${t.kind === 'edge' ? 'edge' : 'face'} it marked is no longer there: the note stays where it was on ${esc(partById(store.state.doc, t.part)?.name ?? t.part_name)}.</p>`
+        : '',
+    changed = note.model.key !== shownVersion().key ? '<span class="note-changed" title="The model has been changed since the note was made">model changed since</span>' : '',
+    who = (a) => `<b>${esc(a.name)}</b>${a.kind === 'agent' && a.name.toLowerCase() !== 'agent' ? ' <span class="note-agent">agent</span>' : ''}`;
+  showModal(
+    `Note ${noteNumber(note)}`,
+    `<p class="note-meta"><span class="note-status ${note.status}">${done ? '✓ Resolved' : 'Open'}</span> ${who(note.author)} · ${esc(when(note.created))} ${changed}</p>` +
+      `<p class="note-mark">Marks ${esc(markText(note, now))}<br><span>at ${xyz(now.world)} in space · ${xyz(now.local)} in the part's frame</span></p>` +
+      warn +
+      `<label class="field description-field"><span>Note</span><textarea id="note-text" rows="3" maxlength="${MAX_NOTE}" title="What the note says">${esc(note.text)}</textarea></label>` +
+      (note.replies.length
+        ? `<div class="note-thread">${note.replies
+            .map((r) => `<div class="note-reply by-${r.author.kind}"><p class="note-meta">${who(r.author)} · ${esc(when(r.at))}</p><p>${esc(r.text)}</p></div>`)
+            .join('')}</div>`
+        : '') +
+      (note.resolved ? `<p class="hint">Resolved by ${esc(note.resolved.by.name)} · ${esc(when(note.resolved.at))}</p>` : '') +
+      `<label class="field description-field"><span>Reply</span><textarea id="note-reply" rows="2" maxlength="${MAX_NOTE}" placeholder="An answer in its thread" title="An answer in the note's thread"></textarea></label>`,
+    `<button data-modal="delete" class="danger" title="Take the note off the model, with its thread">Delete</button><button data-modal="look" title="Turn the camera to the note, as it was seen when it was made">Show</button><button data-modal="resolve" title="${
+      done ? 'Open it again' : 'Mark it done'
+    }">${done ? 'Reopen' : 'Resolve'}</button>` +
+      cancelButton +
+      '<button class="primary" data-modal="save" title="Save the text and the reply · Ctrl+Enter">Save</button>',
+    (action) => {
+      if (action === 'look') {
+        closeModal();
+        lookAtNote(nid);
+        return;
+      }
+      if (action === 'delete') {
+        store.commit(removeNote(store.state.doc, nid), 'Delete note');
+        selectedNote = null;
+      } else if (action === 'save' || action === 'resolve') {
+        const text = id('note-text').value.trim(),
+          reply = id('note-reply').value.trim(),
+          by = personAuthor(),
+          at = new Date().toISOString();
+        if (!text) return toast('A note needs some text; Delete takes it away.');
+        let next = store.state.doc;
+        if (text !== note.text) next = updateNote(next, nid, { text, modified: at });
+        if (reply) next = replyTo(next, nid, { author: by, text: reply, at });
+        if (action === 'resolve') next = setStatus(next, nid, !done, by, at);
+        if (next !== store.state.doc) store.commit(next, action === 'resolve' ? (done ? 'Reopen note' : 'Note resolved') : reply ? 'Reply to a note' : 'Note');
+      }
+      closeModal();
+      renderBrowser();
+      view.dirty();
+    },
+    true
+  );
+  setTimeout(() => id('note-reply')?.focus(), 0);
+}
+/** The notes in the list: each with its number, the start of its text and its part; open ones first. */
+function notesSection(doc) {
+  const rows = notesNow();
+  // as the named numbers: no section until there is a note (the Note tool makes the first)
+  if (editor || !rows.length) return '';
+  const open = rows.filter((r) => r.note.status === 'open'),
+    resolved = rows.length - open.length,
+    list = [...open, ...rows.filter((r) => r.note.status === 'resolved')];
+  return `<div class="group-title">NOTES <b>${open.length}${resolved ? ' · ✓' + resolved : ''}</b>${
+    resolved ? `<button class="eye ${notesResolved ? 'on' : ''}" data-action="notes-resolved" title="${notesResolved ? 'Hide' : 'Show'} the bubbles of resolved notes in the view">✓</button>` : ''
+  }<button class="eye" data-action="note" title="A new note: click where it goes on the model · N">+</button></div><div class="tree-section">${
+    list
+          .map(({ note, now }) => {
+            const gone = now.status !== 'ok',
+              name = partById(doc, note.target.part)?.name ?? note.target.part_name;
+            return `<button class="tree-row note-row ${note.status} ${gone ? 'gone' : ''} ${selectedNote === note.id ? 'selected' : ''}" data-note="${note.id}" title="${esc(
+              `${note.text}\n\n${note.author.name} · ${when(note.created)} · marks ${markText(note, now)}${note.replies.length ? ` · ${note.replies.length} ${note.replies.length === 1 ? 'reply' : 'replies'}` : ''}\nClick to see it and answer`
+            )}"><span class="note-badge">${gone ? '⚠' : note.status === 'resolved' ? '✓' : noteNumber(note)}</span><span class="tree-name">${esc(excerpt(note.text, 40))}</span><span class="part-note">${esc(name)}${
+              note.replies.length ? ' · ' + note.replies.length + ' ↩' : ''
+            }</span></button>`;
+          })
+          .join('')
+  }</div>`;
 }
 // ------------------------------------------------------------------ named numbers in the list
 /** The named number being typed over in the list, and what has been typed: { name, text, busy }. */
@@ -3183,6 +3448,21 @@ const actions = {
     if (bridge.state.status === 'off') bridge.connect();
     copyAddress();
   },
+  note: () => {
+    if (editor || draft || mover) return toast('Finish or cancel the current edit first.');
+    if (openSheet) return toast('Notes go on the model: close the drawing first.');
+    const hit = selection.filter(stillThere).at(-1);
+    if (hit) return newNoteDialog(hit);
+    noting = !noting;
+    renderTools();
+    id('context-note').textContent = noting ? 'Click or tap where the note goes: a face, an edge or a point of the model · Esc stops' : '';
+  },
+  'notes-resolved': () => {
+    notesResolved = !notesResolved;
+    setPref('notesResolved', notesResolved);
+    renderBrowser();
+    view.dirty();
+  },
   colour: () => {
     colouring = true;
     renderColourPanel();
@@ -3571,6 +3851,7 @@ const actions = {
           ['F / Shift+F', 'Fillet / Chamfer'],
           ['B / M', 'Box as a new part / Move the selected part'],
           ['D', 'Dimensions: the numbers that drive the model, to click and change'],
+          ['N', 'Note: mark a part, a face, an edge or a point and write on it; an agent reads it'],
           ['L / R / C / A / P', 'Line / Rectangle / Circle / Arc / Point'],
           ['D / X', 'Dimension / Construction'],
           ['Shift-click', 'Add or remove a selection'],
@@ -3596,7 +3877,7 @@ const actions = {
 let showPlanes = true;
 document.addEventListener('click', (e) => {
   const target = e.target.closest(
-    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-turn],[data-part],[data-drawing],[data-number]'
+    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-turn],[data-part],[data-drawing],[data-number],[data-note]'
   );
   if (!target || target.disabled) return;
   const d = target.dataset;
@@ -3640,6 +3921,14 @@ document.addEventListener('click', (e) => {
   }
   if (d.drawing) {
     showSheet(openSheet === d.drawing ? null : d.drawing);
+    return;
+  }
+  if (d.note) {
+    if (busy) return toast('Finish or cancel the current edit first.');
+    if (openSheet) showSheet(null);
+    lookAtNote(d.note);
+    if (document.body.classList.contains('tree-open')) setTree(false); // on a phone the list lies over the view
+    openNote(d.note);
     return;
   }
   if (d.number !== undefined) {
@@ -3868,7 +4157,7 @@ document.addEventListener('keydown', (e) => {
     if (key === 'escape') {
       e.preventDefault();
       modal.handler('cancel');
-    } else if (key === 'enter' && !['BUTTON', 'TEXTAREA'].includes(e.target.tagName)) {
+    } else if (key === 'enter' && (ctrl || !['BUTTON', 'TEXTAREA'].includes(e.target.tagName))) {
       e.preventDefault();
       const b = $('#modal-root .primary');
       if (b) modal.handler(b.dataset.modal);
@@ -3901,6 +4190,11 @@ document.addEventListener('keydown', (e) => {
       view.canvas.focus();
     } else {
       actions['close-panel']();
+      if (noting) {
+        noting = false;
+        renderTools();
+        id('context-note').textContent = '';
+      }
       selection = [];
       pointed = null;
       selectedDim = null;
@@ -3963,6 +4257,7 @@ document.addEventListener('keydown', (e) => {
       b: 'box',
       m: 'move-part',
       d: 'dimensions',
+      n: 'note',
     }[key];
     if (action) {
       e.preventDefault();
@@ -4810,6 +5105,13 @@ const api = createCommands({
   currentPart: () => (partById(store.state.doc, selectedPart) ? selectedPart : homePart()),
   /** What the person has clicked, and what their mouse last rested on. */
   chosen,
+  /** The note the person has selected (its bubble or its row), or null. */
+  selectedNote: () => (noteById(store.state.doc, selectedNote) ? selectedNote : null),
+  /** A command changed the notes: their bubbles and the list are drawn again. */
+  notesChanged: () => {
+    renderBrowser();
+    view.dirty();
+  },
   /** How the person is looking at the model, and the two ways of looking inside. */
   looking,
   setSection,
@@ -5355,6 +5657,17 @@ window.corecad = {
   },
   get draft() {
     return draft?.feature ?? null;
+  },
+  /** The bubbles of the notes in the view as last drawn, in page coordinates: [{ id, x, y, w, h }]; and the note selected. */
+  get bubbles() {
+    const r = view.canvas.getBoundingClientRect();
+    return noteBoxes.map((b) => ({ id: b.id, x: b.box.x + r.left, y: b.box.y + r.top, w: b.box.w, h: b.box.h }));
+  },
+  get selectedNote() {
+    return selectedNote;
+  },
+  get noting() {
+    return noting;
   },
   get pickBodies() {
     return view.pickBodies;

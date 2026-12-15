@@ -56,6 +56,13 @@ What it does:
   library that stay as their file has them until updated. **Folders**, a
   file explorer for them, with signing in so that a person's folders are
   on every device (2026-12-03).
+- **Notes on the model** (2026-12-15): the person marks a part, a face, an
+  edge or a point and writes on it, a speech bubble in the view and a row
+  under NOTES; an agent reads them (`list_notes`: the part, what is marked,
+  the point in space and in the part's frame), answers in the thread and
+  resolves them (`edit_note`), so "fix what I marked" says exactly where.
+  They follow their part and face when the model changes, say when what they
+  marked is gone, and are kept in the project and in shared files.
 - **Colours** for parts and for single faces. **Export** as 3MF (an object
   for each part), STL and STEP, of everything or of one part. Project files,
   and an autosave in the browser.
@@ -67,9 +74,9 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 67 commands behind `window.corecad.run`, 75 where the page has a store
+- **For an agent**: 71 commands behind `window.corecad.run`, 79 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 76 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 80 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -89,14 +96,15 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 240 tests in 34 pages (2026-12-05); the kernel pages run
+- `python tools/run_tests.py`: 251 tests in 35 pages (2026-12-15); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
   events), `e2e_api.py` (every command with expected volumes; the list of
   commands is asserted exactly), `e2e_bridge.py` (MCP over HTTP through a
   local relay into the page) and `e2e_view.py` (a tab and a page that watches
-  it, through a local relay). `npm test` in `bridge/`: 12 tests of the relay.
+  it, through a local relay), `e2e_notes.py` (notes by hand at 1440 and 390 px,
+  by the agent, and in a shared folder). `npm test` in `bridge/`: 12 tests of the relay.
 - On the public site: `e2e_api.py` against the published page, and
   `e2e_bridge.py --live` through the public relay. The relay there is 0.3.0
   since 2026-11-29 (0.2.0 from 2026-11-26): a tab on the public page and a page that watches it,
@@ -1606,6 +1614,48 @@ The last of the four operations, and with it sketches above the ground.
 
 Not done: a loft along guide curves, sections with holes, an offset for a
 sketch on a face.
+
+## Notes on the model (2026-12-15)
+
+Asked for by the owner: "mark things and put a note or a speech bubble on
+them, which the agent can then read with the part that is marked and the
+coordinate of the mark".
+
+- **By hand**: **Note** (N) in the toolbar, then a click or a tap on a face or
+  an edge (what is selected already is taken at once), a few words and what
+  the note marks: that face or edge, the very point, or the whole part. The
+  bubble stands up and to the right of the point with its number and its
+  first words, never on another bubble, inside the view; its line and dot
+  show the point. A click on a bubble, or on its row under NOTES in the list,
+  opens the note: what it marks and where (in space and in the part's frame),
+  its thread, a reply, Resolve or Reopen, Show (the camera as it was when the
+  note was made), Delete. Resolved notes are struck through in the list and
+  their bubbles hidden (✓ in the list shows them). On a phone the same with
+  taps; a row in the drawer closes it and opens the note.
+- **For an agent**: `list_notes`, `add_note`, `edit_note`, `delete_note`
+  ([COMMANDS.md](COMMANDS.md#notes-what-the-person-marked-and-what-they-wrote)).
+  A row says what is marked now (the face's or edge's index for list_faces /
+  list_edges, and `use` to hand to a command), the point in space and in the
+  part's frame, `where` (`ok`, `lost`, `part_gone`) and whether the model has
+  changed since. `get_state` counts the open ones, `get_selection` has the
+  one the person selected, and `"this"` is that note. The MCP instructions
+  tell an agent to read them when it is asked to "fix what I marked", and to
+  reply and resolve when it is done.
+- **Kept** in the project (`notes`, `nseq`; SPEC.md), so Save, the autosave,
+  undo, the cloud tab and shared folders carry them; no relay change was
+  needed: the tools come from the tab. A note follows its part by id and its
+  face or edge by the labels of the features that made it (the refs of
+  doc/refs.js): a part moved or turned takes it along, a plate made thicker
+  takes its point up with its face.
+- Tests: `test/notes.test.html` (targets, serialising and checking, following
+  a part, a face, an edge and a linked copy, the version of the model, where
+  the bubbles go) and `tools/e2e_notes.py` (by hand at 1440 px, the agent's
+  commands, a face and a part that are gone, undo, the file and the
+  autosave, a phone at 390 px with touch, and with Node a shared folder read
+  and answered from another tab). `tools/browser.py` takes `CHROME_FLAGS`
+  (SwiftShader where headless Chrome gets no WebGL).
+- A real round: a separate Claude agent connected through the public relay
+  and told only "fix what I marked" (see the end of this section).
 
 ## The bar and the joints, in the headset (2026-12-05)
 

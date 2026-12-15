@@ -1,0 +1,148 @@
+<!doctype html><meta charset="utf-8"><title>Notes on the model</title><script type="module">
+import {test,eq,ok,near,throws,run} from './harness.js';
+import {createDocument} from '../src/doc/model.js';
+import {validateDocument,serialize,parse} from '../src/doc/schema.js';
+import {makePart,addPart,updatePart,removePart,worldOf,copyPart} from '../src/doc/parts.js';
+import {notesOf,noteById,addNote,updateNote,removeNote,replyTo,setStatus,targetOf,whereNow,modelVersion,validateNotes,MAX_NOTE} from '../src/doc/notes.js';
+import {excerpt,layoutBubbles} from '../src/view/bubbles.js';
+import * as Mat from '../src/core/mat.js';
+
+// A plate 40 × 20 × 5 mm as the kernel reports it, in its part's own frame: its top face and the edge along its front top.
+const plate=(id='f2',part='o1',h=5)=>({id,part,faces:[
+  {labels:[`${id}/end`],kind:'plane',center:[20,10,h],area:800,plane:{n:[0,0,1],d:h}},
+  {labels:[`${id}/start`],kind:'plane',center:[20,10,0],area:800,plane:{n:[0,0,-1],d:0}},
+  {labels:[`${id}/side/e1`],kind:'plane',center:[20,0,h/2],area:40*h,plane:{n:[0,-1,0],d:0}},
+ ],edges:[
+  {kind:'line',a:[0,0,h],b:[40,0,h],mid:[20,0,h],length:40,faces:[0,2]},
+ ]});
+const person={kind:'person',name:'person'},agent={kind:'agent',name:'Claude'},T='2026-12-15T10:00:00.000Z';
+/** A project with a part Plate standing at (100, 0, 0), turned 90° about z. */
+function project(){
+ let d=createDocument('Notes');
+ const p=makePart(d,{name:'Plate',pos:[100,0,0],rot:[0,0,90]});
+ return {d:addPart(p.doc,p.part),part:p.part.id};
+}
+const note=(d,target,more={})=>addNote(d,{text:'Make this 2 mm thicker',author:person,created:T,status:'open',target,camera:{target:[0,0,0],quat:[0,0,0,1],dist:150,fov:35,ortho:true},model:modelVersion(d),replies:[],...more});
+
+test('a pick becomes a target: the point in the part\'s frame and in space, in mm, and the face or edge by its labels',()=>{
+ const {d,part}=project(),m=worldOf(d).get(part),body=plate();
+ const t=targetOf({kind:'face',part,partName:'Plate',body,face:0,local:[30,5,5],matrix:m});
+ eq(t.local,[30,5,5],'local: as the part\'s sketches are');
+ near(t.world,[95,30,5],1e-9,'world: turned 90° about z and moved 100 along x');
+ eq([t.kind,t.body,t.index,t.face.labels,t.face.of],['face','f2',0,['f2/end'],1]);
+ const e=targetOf({kind:'edge',part,partName:'Plate',body,edge:0,local:[12,0,5],matrix:m});
+ eq([e.kind,e.edge.faces,e.index],['edge',[['f2/end'],['f2/side/e1']],0],'an edge is known by the two faces it lies between');
+ const pt=targetOf({kind:'point',part,partName:'Plate',body,face:0,local:[1,2,5],matrix:m});
+ eq([pt.kind,!!pt.face],['point',true],'a point keeps the face it is on, to stay on it');
+ const whole=targetOf({kind:'part',part,partName:'Plate',body,face:0,local:[1,2,5],matrix:m});
+ eq([whole.kind,whole.face,whole.body],['part',undefined,undefined],'the whole part: no face');
+ eq(targetOf({kind:'face',part,partName:'Plate',body:{id:'f2',faces:[{labels:['made-elsewhere'],center:[0,0,0],area:1}],edges:[]},face:0,local:[0,0,0]}).kind,'point','a face no feature labelled is marked as its point');
+ throws(()=>targetOf({kind:'corner',part,partName:'Plate',local:[0,0,0]}),/marks a part/);
+ throws(()=>targetOf({kind:'point',part,partName:'Plate',local:[0,0]}),/three numbers/);
+});
+
+test('notes are kept in the project: numbered, written and read back exactly, and checked when read',()=>{
+ let {d,part}=project();
+ const body=plate(),m=worldOf(d).get(part);
+ const a=note(d,targetOf({kind:'face',part,partName:'Plate',body,face:0,local:[30,5,5],matrix:m}));
+ eq(a.id,'n1');
+ const b=note(a.doc,targetOf({kind:'part',part,partName:'Plate',local:[20,10,2.5],matrix:m}),{text:'Is this strong enough?'});
+ eq([b.id,b.doc.nseq,notesOf(b.doc).length],['n2',2,2]);
+ d=removeNote(b.doc,'n1');
+ const c=note(d,targetOf({kind:'point',part,partName:'Plate',local:[0,0,0],matrix:m}));
+ eq(c.id,'n3','a number is never given twice');
+ d=replyTo(c.doc,'n2',{author:agent,text:'Yes: 5 mm of PETG carries 2 kg there.',at:T});
+ d=setStatus(d,'n2',true,agent,T);
+ eq(noteById(d,'n2').status,'resolved');
+ eq(noteById(d,'n2').resolved,{by:agent,at:T});
+ eq(noteById(setStatus(d,'n2',false,person,T),'n2').resolved,undefined,'opened again: no longer says who resolved it');
+ eq(validateDocument(d),[]);
+ const back=parse(serialize(d));
+ eq(back.notes,d.notes,'every field comes back as it went');
+ eq(back.nseq,3);
+ eq(validateDocument(createDocument('none')),[],'a project without notes is as it was');
+ eq(serialize(createDocument('x')).includes('notes'),false,'and is written without them');
+});
+
+test('what is wrong with a note is said, and the project is not read',()=>{
+ let {d,part}=project();
+ d=note(d,targetOf({kind:'part',part,partName:'Plate',local:[0,0,0]})).doc;
+ const bad=(patch)=>validateNotes({...d,notes:[{...d.notes[0],...patch}]});
+ eq(bad({text:''}),['Note n1: its text is empty or longer than '+MAX_NOTE+' characters.']);
+ eq(bad({text:'x'.repeat(MAX_NOTE+1)}).length,1);
+ eq(bad({status:'done'}),['Note n1: its status is "open" or "resolved".']);
+ eq(bad({author:{kind:'robot',name:'x'}}).length,1);
+ eq(bad({target:{...d.notes[0].target,kind:'face'}}),['Note n1: a note on a face needs the face.']);
+ eq(bad({target:{...d.notes[0].target,local:[1,2]}}).length,1);
+ eq(bad({replies:[{text:'hi'}]}).length,1);
+ eq(bad({id:'n7'}),['Invalid or duplicate note id.'],'a number above the counter');
+ eq(validateNotes({...d,notes:[d.notes[0],d.notes[0]]}),['Invalid or duplicate note id.']);
+ eq(validateNotes({...d,nseq:-1}),['Invalid notes list or note counter.']);
+ throws(()=>parse(JSON.stringify({...d,notes:[{...d.notes[0],status:'x'}]})),/status/);
+ throws(()=>updateNote(d,'n9',{text:'x'}),/no note "n9"/);
+});
+
+test('a note follows its part: moved, turned, its face moved; the face gone; the part gone',()=>{
+ let {d,part}=project();
+ const m=worldOf(d).get(part);
+ d=note(d,targetOf({kind:'face',part,partName:'Plate',body:plate(),face:0,local:[30,5,5],matrix:m})).doc;
+ d=note(d,targetOf({kind:'edge',part,partName:'Plate',body:plate(),edge:0,local:[12,0,5],matrix:m})).doc;
+ const n1=noteById(d,'n1'),n2=noteById(d,'n2');
+ let now=whereNow(d,n1,[plate()]);
+ eq([now.status,now.moved,now.face,now.body],['ok',false,0,'f2']);
+ near(now.world,[95,30,5],1e-9);
+ // the part is moved and turned back: the note goes with it
+ d=updatePart(d,part,{pos:[0,0,50],rot:[0,0,0]});
+ now=whereNow(d,n1,[plate()]);
+ near(now.world,[30,5,55],1e-9,'where the same point of the part stands now');
+ eq(now.moved,true);
+ // the plate is made 8 mm thick: the face rises, and the point with it, on the face
+ now=whereNow(d,n1,[plate('f2','o1',8)]);
+ near(now.local,[30,5,8],1e-9,'the point stays on its face');
+ near(now.world,[30,5,58],1e-9);
+ const e=whereNow(d,n2,[plate('f2','o1',8)]);
+ near(e.local,[12,0,8],1e-9,'and a point on an edge stays on the edge');
+ eq(e.edge,0);
+ // the face is gone (its feature deleted): the note stays where it was on the part, and says so
+ const lost=whereNow(d,n1,[]);
+ eq([lost.status,lost.part],['lost','o1']);
+ near(lost.local,[30,5,5],1e-9);
+ // the part is deleted: the note stays where it was in space
+ const gone=whereNow(removePart(d,part),n1,[]);
+ eq([gone.status,gone.part],['part_gone',null]);
+ near(gone.world,n1.target.world,1e-9);
+ eq(validateDocument(removePart(d,part)),[],'a note on a part that is gone is still a valid project');
+});
+
+test('on a linked copy a note finds its face on the original\'s body, where the copy stands',()=>{
+ let {d,part}=project();
+ const c=copyPart(d,part,{linked:true});
+ d=updatePart(c.doc,c.id,{pos:[0,200,0],rot:[0,0,0]});
+ const m=worldOf(d).get(c.id);
+ d=note(d,targetOf({kind:'face',part:c.id,partName:'Plate copy',body:plate(),face:0,local:[1,1,5],matrix:m})).doc;
+ const now=whereNow(d,noteById(d,'n1'),[plate()]);
+ eq([now.status,now.face],['ok',0]);
+ near(now.world,[1,201,5],1e-9);
+});
+
+test('the version of the model: the same for the same geometry and places, another when either changes; notes are no part of it',()=>{
+ let {d,part}=project();
+ const v=modelVersion(d);
+ eq(v.features,0);
+ eq(modelVersion(note(d,targetOf({kind:'part',part,partName:'Plate',local:[0,0,0]})).doc).key,v.key,'a note does not change the model');
+ ok(modelVersion(updatePart(d,part,{pos:[1,0,0]})).key!==v.key,'a part moved is another version');
+ eq(modelVersion(d,{name:'Holder',version:4}).shared,{name:'Holder',version:4},'and the shared file and its version, when there is one');
+});
+
+test('bubbles: the first words, up and to the right of their point, none on another, inside the view',()=>{
+ eq(excerpt('Make this wall 2 mm thicker so that it holds\nsecond line',20),'Make this wall 2 mm…');
+ eq(excerpt('short'),'short');
+ const out=layoutBubbles([{id:'n1',at:[100,200],w:120},{id:'n2',at:[105,202],w:120},{id:'n3',at:[385,100],w:120}],{w:390,h:600});
+ const box=(id)=>out.find((b)=>b.id===id).box,over=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+ eq([box('n1').x,box('n1').y < 200],[114,true]);
+ ok(!over(box('n1'),box('n2')),'two notes side by side are stacked');
+ ok(box('n3').x+box('n3').w<=390 && box('n3').x<385,'near the right edge it goes to the left');
+});
+
+run();
+</script>

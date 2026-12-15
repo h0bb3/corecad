@@ -42,6 +42,7 @@ import { measureOf, fittingScale, MARGIN, TITLE_BLOCK } from '../drawing/layout.
 import { createDrawings, today } from '../drawing/make.js';
 import { sheetToPDF } from '../drawing/pdf.js';
 import { sheetToSVG } from '../drawing/svg.js';
+import { notesOf, noteById, addNote, updateNote, removeNote, replyTo, setStatus, targetOf, whereNow, modelVersion, UNITS as NOTE_UNITS, MAX_NOTE } from '../doc/notes.js';
 
 const round = (v, digits = 4) => (Array.isArray(v) ? v.map((x) => round(x, digits)) : +Number(v).toFixed(digits));
 const positive = (v, what) => {
@@ -93,7 +94,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'measure', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -543,6 +544,41 @@ export const TOOLS = [
     'A drawing as it stands: its paper, scale and sheets, where the frame and the title block are, each view with its sheet, where it stands, the box it fills on the paper (mm from the lower left corner) and what it reaches over (the frame, the title block, another view), and each dimension, symbol, datum and tolerance with what it shows, or why it cannot be drawn now. screenshot with "drawing" shows a sheet.',
     { drawing: str('The drawing: id or name. Left out: the newest drawing.') }
   ),
+  tool(
+    'list_notes',
+    'The notes on the model: what the person (or an agent) marked and wrote, each a speech bubble in the page. Call it when they say "fix what I marked", "see my note" or "the notes". Each note says what it marks ("part", "face", "edge" or "point"), on which part, the point in space ("world", where it is now) and in the part\'s own frame ("local", as its sketches are), in mm; the face or edge as it is now, by its index for list_faces and list_edges (and "use", ready to give to a command that takes a face or edges); whether its part or what was marked on it is still there ("where": "ok", "lost": the face or edge is gone, "part_gone": the part was deleted), whether the model has changed since it was made; its text, author, time, status ("open" or "resolved") and the replies in its thread. edit_note answers in the thread and marks a note resolved.',
+    {
+      id: str('One note, by its id, such as "n2"; or "this": the note the person has selected in the page. Left out: all of them.'),
+      status: str('Only the notes that are "open" or "resolved". Left out: all.', { enum: ['open', 'resolved'] }),
+    }
+  ),
+  tool(
+    'add_note',
+    'Puts a note on the model, as a speech bubble pinned where it says: to show the person something, or to ask about it there. It is kept in the project (and in a shared file, when it is saved), and the person sees it in the view and in the list of notes, where they answer it.',
+    {
+      text: str(`What the note says, at most ${MAX_NOTE} characters.`),
+      at: {
+        description:
+          'What it marks. "this": what the person has clicked or points at (a face or an edge, at the point they clicked), else the part they selected. A face: a side name such as "top", or { "face": index } from list_faces (with "part" or "body" for whose), at its middle. An edge: { "edge": index } from list_edges, at its middle. A part: { "part": id or name }, at the middle of what it shows. A point: { "point": [x, y, z] } in space, in mm, with "part": the part it belongs to (left out: the current part).',
+      },
+      marks: str('What is marked, when it is not what "at" names: "point" marks the very point of a face or an edge, "part" the whole part it is on.', { enum: ['part', 'face', 'edge', 'point'] }),
+      author: str('Who writes it, as the person sees it, such as "Claude". Left out: "agent".'),
+    },
+    ['text', 'at']
+  ),
+  tool(
+    'edit_note',
+    'Answers in a note\'s thread, marks it resolved (done) or open again, or changes its text. When you have done what a note asks, reply with what you did and resolve it: the person sees both.',
+    {
+      id: str('The note, such as "n2"; or "this": the note the person has selected.'),
+      reply: str(`An answer in its thread, at most ${MAX_NOTE} characters.`),
+      resolved: bool('true: done; false: open again.'),
+      text: str('The note\'s own text, new.'),
+      author: str('Who writes the reply or resolves it, such as "Claude". Left out: "agent".'),
+    },
+    ['id']
+  ),
+  tool('delete_note', 'Takes a note off the model, with its thread. To keep it as done, resolve it with edit_note instead.', { id: str('The note, such as "n2"; or "this": the note the person has selected.') }, ['id']),
 ];
 
 // ------------------------------------------------------------------ the commands
@@ -790,7 +826,118 @@ export function createCommands(app) {
       part: part ? { id: part.id, name: part.name, ...(part.description ? { description: part.description } : {}) } : null,
       feature: f ? { id: f.id, type: f.type, name: f.name, part: f.part, ...(f.description ? { description: f.description } : {}) } : null,
       ...(c.dimension ? { dimension: dimensionRow(c.dimension) } : {}),
+      ...(noteById(doc(), app.selectedNote?.() ?? '') ? { note: noteRow(noteById(doc(), app.selectedNote())) } : {}),
     };
+  }
+  // ---- notes on the model (doc/notes.js)
+  /** A note by id, or the one the person has selected ("this"). */
+  function noteOf(ref) {
+    if (theirWord(ref)) {
+      const n = noteById(doc(), app.selectedNote?.() ?? '');
+      if (!n) throw Error('No note is selected in the page: ask the person to click its bubble or its row in the list of notes, or give its id (list_notes).');
+      return n;
+    }
+    const n = noteById(doc(), String(ref));
+    if (!n) throw Error(`There is no note "${ref}". Notes: ${notesOf(doc()).map((x) => x.id).join(', ') || 'none'}.`);
+    return n;
+  }
+  /** What the model is now, as a note is made on it: with the shared file it came from. */
+  const versionNow = () => {
+    const o = app.share?.opened?.();
+    return modelVersion(doc(), o ? { name: o.name, version: o.base ?? o.version } : null);
+  };
+  /** A note as an agent reads it: where its mark is now, and what the model was when it was made. */
+  function noteRow(n, list = bodies(), world = worldOf(doc()), version = versionNow()) {
+    const t = n.target,
+      now = whereNow(doc(), n, list, world),
+      part = now.part ? partById(doc(), now.part) : null,
+      use = now.status !== 'ok' ? null : now.face !== undefined ? { face: now.face, body: now.body } : now.edge !== undefined ? { edges: { body: now.body, indices: [now.edge] } } : part ? { part: part.id } : null;
+    return {
+      id: n.id,
+      status: n.status,
+      text: n.text,
+      author: n.author,
+      created: n.created,
+      ...(n.modified ? { modified: n.modified } : {}),
+      ...(n.resolved ? { resolved: n.resolved } : {}),
+      marks: t.kind,
+      part: t.part,
+      part_name: part?.name ?? t.part_name,
+      ...(part && part.name !== t.part_name ? { part_name_then: t.part_name } : {}),
+      where: now.status,
+      ...(now.face !== undefined ? { face: now.face, body: now.body } : {}),
+      ...(now.edge !== undefined ? { edge: now.edge, body: now.body } : {}),
+      ...(t.index !== undefined ? { index_then: t.index } : {}),
+      units: NOTE_UNITS,
+      world: round(now.world),
+      local: round(now.local),
+      ...(now.moved ? { world_then: round(t.world) } : {}),
+      ...(use ? { use } : {}),
+      ...(n.camera ? { camera: { target: round(n.camera.target), quat: round(n.camera.quat, 6), dist: round(n.camera.dist), projection: n.camera.ortho ? 'orthographic' : 'perspective' } } : {}),
+      model: { ...n.model, changed_since: n.model.key !== version.key },
+      replies: n.replies,
+    };
+  }
+  /** Who an agent writes as. */
+  const agentAuthor = (name) => {
+    if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 80)) throw Error('"author" is a name of at most 80 characters.');
+    return { kind: 'agent', name: name?.trim() || 'agent' };
+  };
+  const noteText = (v, what) => {
+    if (typeof v !== 'string' || !v.trim()) throw Error(`${what} needs some text.`);
+    if (v.length > MAX_NOTE) throw Error(`${what} is at most ${MAX_NOTE} characters.`);
+    return v.trim();
+  };
+  /** What add_note's "at" means: a pick { kind, part, body, face?, edge?, local }. */
+  function markFrom(at) {
+    const d = doc(),
+      list = bodies(),
+      world = worldOf(d),
+      inPart = (b, p) => Mat.point(Mat.invert(world.get(b.part) ?? Mat.IDENTITY), p);
+    const word = theirWord(at);
+    if (word) {
+      const c = app.chosen(),
+        pointed = c.pointed ? [c.pointed] : [],
+        hits = word === 'selected' ? c.selected : word === 'pointed' ? pointed : c.selected.length ? c.selected : pointed;
+      const h = hits.at(-1);
+      if (h) {
+        const body = findBody(list, h.body);
+        return { kind: h.kind, part: h.part, body, [h.kind]: h.index, local: h.point, matrix: h.matrix };
+      }
+      if (word !== 'pointed' && c.part) return partMark(partById(d, c.part));
+      throw Error('Nothing is selected or pointed at in the page: ask the person to click what they mean, or say what to mark.');
+    }
+    if (typeof at === 'string') at = { side: at };
+    if (!at || typeof at !== 'object' || Array.isArray(at)) throw Error('Say what the note marks: "this", a side such as "top", { "face": index }, { "edge": index }, { "part": id } or { "point": [x, y, z] }.');
+    if (at.point !== undefined) {
+      if (!Array.isArray(at.point) || at.point.length !== 3 || !at.point.every(Number.isFinite)) throw Error('"point" is three numbers: x, y and z in space, in mm.');
+      const p = at.part !== undefined ? partOf(at.part) : partOf(),
+        m = world.get(p.id) ?? Mat.IDENTITY;
+      return { kind: 'point', part: p.id, local: Mat.point(Mat.invert(m), at.point), matrix: m };
+    }
+    if (at.edge !== undefined) {
+      const [e] = findEdges(list, described({ body: at.body, part: at.part, indices: [at.edge] }), ctx());
+      return { kind: 'edge', part: e.body.part, body: e.body, edge: e.edge, local: topoOfBody(e.body).edges[e.edge].mid, matrix: e.body.matrix };
+    }
+    if (at.face !== undefined || at.side !== undefined) {
+      const { body, face } = findFace(list, described(at), ctx());
+      return { kind: 'face', part: body.part, body, face, local: topoOfBody(body).faces[face].center, matrix: body.matrix };
+    }
+    if (at.part !== undefined) return partMark(partOf(at.part));
+    throw Error('Say what the note marks: "this", a side such as "top", { "face": index }, { "edge": index }, { "part": id } or { "point": [x, y, z] }.');
+    function partMark(p) {
+      const box = boxOf(d, p.id, list),
+        m = world.get(p.id) ?? Mat.IDENTITY,
+        mid = box ? box[0].map((v, i) => (v + box[1][i]) / 2) : Mat.point(m, [0, 0, 0]);
+      return { kind: 'part', part: p.id, local: inPart({ part: p.id }, mid), matrix: m };
+    }
+  }
+  /** Makes `next` the document: a change of notes only, which leaves the camera and what is selected as they are. */
+  async function noteChange(next, label) {
+    store.commit(next, label);
+    const st = await settled();
+    if (st.error) throw Error(st.error);
+    app.notesChanged?.();
   }
   /** A face or edge description with its "part" (an id or a name) made an id. */
   const described = (s) => (s && typeof s === 'object' && !Array.isArray(s) && s.part !== undefined ? { ...s, part: partOf(s.part).id } : s);
@@ -1098,6 +1245,9 @@ export function createCommands(app) {
         return { id: f.id, part: f.part, type: f.type, name: f.name, ...(f.description ? { description: f.description } : {}), status: r?.status ?? 'unknown', ...(r?.message ? { message: r.message } : {}), ...summary(f), ...(f.formulas ? { formulas: f.formulas } : {}) };
       }),
       bodies: bodyRows(),
+      ...(notesOf(st.doc).length
+        ? { notes: { open: notesOf(st.doc).filter((n) => n.status === 'open').length, resolved: notesOf(st.doc).filter((n) => n.status === 'resolved').length, read_with: 'list_notes' } }
+        : {}),
       drawings: Drawing.drawingsOf(st.doc).map((d) => ({ id: d.id, name: d.name, part: d.part, sheet: d.sheet, scale: Drawing.scaleText(d.scale), ...(Drawing.sheetsOf(d) > 1 ? { sheets: Drawing.sheetsOf(d) } : {}), views: d.views.length, dimensions: d.dims.length })),
       editing: app.editing(),
       can_undo: store.history.canUndo,
@@ -2547,6 +2697,73 @@ export function createCommands(app) {
     async set_xray(a) {
       if (typeof a.on !== 'boolean') throw Error('"on" is true or false.');
       return { xray: app.setXray(a.on) };
+    },
+    async list_notes(a) {
+      await settled();
+      if (a.status !== undefined && !['open', 'resolved'].includes(a.status)) throw Error('"status" is "open" or "resolved".');
+      const list = bodies(),
+        world = worldOf(doc()),
+        version = versionNow();
+      if (a.id !== undefined) return { note: noteRow(noteOf(a.id), list, world, version), model: version };
+      const rows = notesOf(doc())
+        .filter((n) => a.status === undefined || n.status === a.status)
+        .map((n) => noteRow(n, list, world, version));
+      return {
+        notes: rows,
+        open: notesOf(doc()).filter((n) => n.status === 'open').length,
+        resolved: notesOf(doc()).filter((n) => n.status === 'resolved').length,
+        model: version,
+        units: NOTE_UNITS,
+        ...(app.selectedNote?.() && noteById(doc(), app.selectedNote()) ? { selected: app.selectedNote() } : {}),
+      };
+    },
+    async add_note(a) {
+      free();
+      await settled();
+      const text = noteText(a.text, 'A note'),
+        by = agentAuthor(a.author),
+        mark = markFrom(a.at),
+        part = partById(doc(), mark.part);
+      if (a.marks !== undefined && !['part', 'face', 'edge', 'point'].includes(a.marks)) throw Error('"marks" is "part", "face", "edge" or "point".');
+      if (a.marks === 'face' && mark.face === undefined) throw Error('"at" names no face: give a face, or leave "marks" out.');
+      if (a.marks === 'edge' && mark.edge === undefined) throw Error('"at" names no edge: give an edge, or leave "marks" out.');
+      const target = targetOf({ kind: a.marks ?? mark.kind, part: part.id, partName: part.name, body: mark.body ?? null, face: mark.face, edge: mark.edge, local: mark.local, matrix: mark.matrix });
+      const v = view.view,
+        now = new Date().toISOString(),
+        made = addNote(doc(), {
+          text,
+          author: by,
+          created: now,
+          status: 'open',
+          target,
+          camera: { target: [...v.target], quat: [...v.quat], dist: v.dist, fov: v.fov, ortho: !!v.ortho },
+          model: versionNow(),
+          replies: [],
+        });
+      await noteChange(made.doc, 'Note');
+      return { note: noteRow(noteById(doc(), made.id)) };
+    },
+    async edit_note(a) {
+      free();
+      await settled();
+      const n = noteOf(a.id);
+      if (a.reply === undefined && a.resolved === undefined && a.text === undefined) throw Error('Give a reply, resolved or a text.');
+      if (a.resolved !== undefined && typeof a.resolved !== 'boolean') throw Error('"resolved" is true or false.');
+      const by = agentAuthor(a.author),
+        now = new Date().toISOString();
+      let next = doc();
+      if (a.text !== undefined) next = updateNote(next, n.id, { text: noteText(a.text, 'A note'), modified: now });
+      if (a.reply !== undefined) next = replyTo(next, n.id, { author: by, text: noteText(a.reply, 'A reply'), at: now });
+      if (a.resolved !== undefined && a.resolved !== (n.status === 'resolved')) next = setStatus(next, n.id, a.resolved, by, now);
+      await noteChange(next, a.resolved === true ? 'Note resolved' : a.reply !== undefined ? 'Reply to a note' : 'Note');
+      return { note: noteRow(noteById(doc(), n.id)) };
+    },
+    async delete_note(a) {
+      free();
+      await settled();
+      const n = noteOf(a.id);
+      await noteChange(removeNote(doc(), n.id), 'Delete note');
+      return { deleted: n.id, notes: notesOf(doc()).length };
     },
     ...(shared ? shared.impl : {}),
   };

@@ -22,7 +22,8 @@ COMMANDS = ('get_state get_selection measure get_document load_document new_docu
             'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
             'undo redo reload_app cancel_edit export screenshot set_view set_section set_xray '
-            'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view align_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing').split()
+            'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view align_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing '
+            'list_notes add_note edit_note delete_note').split()
 # Shared folders (src/api/shared.js): the page has them where it has a store, the one at vibedit.app or ?store=.
 SHARED = 'add_shared_folder list_shared open_shared save_shared edit_shared share_link remove_link update_import'.split()
 COMMANDS += SHARED

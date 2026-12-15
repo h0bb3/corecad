@@ -399,6 +399,64 @@ page keeps track of what they mean, and the commands can use it.
 - When there is nothing to go by, the command says so in a sentence to pass
   on ("ask the person to click or point at a face"), and changes nothing.
 
+## Notes: what the person marked, and what they wrote
+
+A person marks something on the model and writes about it: **Note** (N) in
+the toolbar, then a click (or a tap) on a face or an edge, a few words, and
+what the note marks: that face or edge, the very point, or the whole part. It
+is a speech bubble in the view, pinned where it was clicked, and a row under
+**NOTES** in the list. A click on the bubble or the row opens it: its thread,
+a reply, **Resolve** (or **Reopen**), **Show** (the camera as it was when the
+note was made) and **Delete**. So the person can say "fix what I marked", and
+the agent knows exactly where:
+
+```js
+await corecad.run('list_notes', { status: 'open' });
+// { notes: [{ id: 'n1', status: 'open', text: 'Make the plate 3 mm thicker here: it flexes.',
+//    author: { kind: 'person', name: 'person' }, created: '2026-12-15T10:01:14.656Z',
+//    marks: 'face', part: 'o1', part_name: 'Plate', where: 'ok', face: 5, body: 'f2', index_then: 5,
+//    units: 'mm', world: [30, 5, 5], local: [30, 5, 5], use: { face: 5, body: 'f2' },
+//    camera: { target, quat, dist, projection }, model: { key: 'f74b…', features: 4, changed_since: false },
+//    replies: [] }], open: 1, resolved: 0, model: { key, features }, units: 'mm' }
+await corecad.run('measure', { from: { face: 5, body: 'f2' } });   // "use" goes where a face is taken
+await corecad.run('edit_feature', { id: 'f2', distance: 8 });
+await corecad.run('edit_note', { id: 'n1', reply: 'Made the plate 8 mm thick (it was 5).', resolved: true, author: 'Claude' });
+```
+
+- **What it marks**: `marks` is `part`, `face`, `edge` or `point` (a point
+  of a face or an edge keeps that face or edge, to stay on it). `part` and
+  `part_name` are the part's id and its name now (`part_name_then` when it
+  was renamed); `face` or `edge` with `body` is its index for `list_faces` /
+  `list_edges` now, and `use` is the same, ready to give to a command
+  (`{ face, body }`, `{ edges: { body, indices } }`, `{ part }`).
+- **Where**, in mm: `world` is the point in space where it stands now,
+  `local` the same point in the part's own frame (as its sketches are). It
+  follows its part by the part's id: a part moved or turned takes its notes
+  with it, and a face that moves (a plate made thicker) takes its point
+  along, on the face (on an edge, along the edge). `world_then` says where
+  it was when it had moved since.
+- `where`: `ok`; `lost`, the face or edge it marked is no longer there (the
+  note stays where it was on the part, and has no `use`); `part_gone`, the
+  part was deleted (the note stays where it was in space). The page draws
+  such a note with ⚠.
+- **The model it was made on**: `model.key` names the geometry and the places
+  of the parts then (notes, names and descriptions are not part of it),
+  `features` how many there were, `shared` the shared file and version when
+  the project was one; `changed_since` says whether the model is another now.
+  `camera` is how the person was looking.
+- `get_state` has `notes: { open, resolved }` when there are any;
+  `get_selection` has `note` when the person has one selected; `"this"` is
+  that note for `list_notes`, `edit_note` and `delete_note`.
+- `add_note` puts a note of the agent's own: on `"this"` (what the person
+  clicked or points at, at the point they clicked; else their selected part),
+  a side (`"top"`), `{ face }`, `{ edge }` (at its middle), `{ part }` (at
+  the middle of what it shows) or `{ point: [x, y, z], part }`; `marks`
+  narrows a face or an edge to its point, or widens it to the part.
+- A note is part of the project: Save, the autosave, `get_document`, undo
+  and shared folders keep it (`save_shared`, and anyone who opens the file
+  reads and answers it). An author is `{ kind: 'person' | 'agent', name }`:
+  in the page the person signed in, by their name ("person" when nobody is).
+
 ## Measuring, and the numbers that drive the model
 
 The person sees sizes on the model (see the README: where the mouse rests,
@@ -1071,6 +1129,10 @@ Arguments in brackets are optional.
 | `add_geometric_tolerance` | [view], [face] or [dimension], characteristic, value, [datums] | A geometric tolerance (ISO 1101) in its frame. |
 | `remove_from_drawing` | ids | Takes views, dimensions, symbols, datums, tolerances, revisions off. |
 | `get_drawing` | [drawing] | The drawing: paper, scale, sheets, frame, title block, views with their sheets, boxes and what they cross, dimensions, symbols, datums, tolerances. |
+| `list_notes` | [id], [status] | The notes on the model: what each marks (part, face, edge or point), where (in space and in the part's frame, mm), whether it is still there, its text, author, status and thread. |
+| `add_note` | text, at, [marks], [author] | A note of the agent's own, pinned to what `at` names. |
+| `edit_note` | id, [reply], [resolved], [text], [author] | A reply in its thread; resolved or open again; its text. |
+| `delete_note` | id | Takes a note off, with its thread. |
 | `reload_app` | - | Reloads the tab so that it runs the newest CoreCAD; the project is kept. |
 
 Where the page has a store ([Shared folders and files](#shared-folders-and-files)):
