@@ -55,6 +55,25 @@ def check_drafts(p, text=False, reply=False):
     assert labels == ['Unsaved draft' if dirty else '' for dirty in (text, reply)], labels
 
 
+def long_note(p):
+    """A long note grows, then scrolls, and shrinks again when the text is restored."""
+    field = 'document.getElementById("note-text")'
+    original, height = p.js(f'[{field}.value, {field}.clientHeight]')
+    p.js(f'{field}.select()')
+    p.type('Measure the distance from the edge to the centre of the hole. ' * 20)
+    if p.js('CSS.supports("field-sizing", "content")'):
+        assert p.js(f'{field}.clientHeight > {height} && {field}.scrollHeight > {field}.clientHeight')
+    else:
+        assert p.js(f'getComputedStyle({field}).resize === "vertical"')
+    assert p.js(f'{field}.scrollWidth <= {field}.clientWidth')
+    check_drafts(p, text=True)
+    p.js(f'{field}.select()')
+    p.type(original)
+    assert p.js(f'{field}.clientHeight') == height
+    check_drafts(p)
+    p.click('#note-reply')
+
+
 def show_drafts(p, call, other):
     """Show keeps both fields for this note only. Even the project id can be the same in another file."""
     def open_first():
@@ -77,6 +96,7 @@ def show_drafts(p, call, other):
     original = call('list_notes', id='n1')['note']
     open_first()
     check_drafts(p)
+    long_note(p)
     p.type('   ')
     check_drafts(p)
     p.js('document.getElementById("note-reply").select()')
@@ -362,6 +382,7 @@ def phone(p, url):
     p.wait(tree + '.right <= 0')
     assert p.js('corecad.selectedNote') == 'n2'
     check_drafts(p)
+    long_note(p)
     p.type('Check this edge.')
     check_drafts(p, reply=True)
     p.screenshot(SHOTS / 'notes_phone_open.png')

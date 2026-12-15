@@ -56,7 +56,7 @@ button:disabled:hover {
   background: transparent;
 }
 input,
-.note-field textarea,
+.note-input,
 select {
   min-width: 0;
   border: 1px solid light-dark(#d1dddc, #2f3f3e);
@@ -66,7 +66,7 @@ select {
   outline: none;
 }
 input:focus,
-.note-field textarea:focus-visible,
+.note-input:has(textarea:focus-visible),
 select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px light-dark(#147d7014, #64bfb120);
@@ -880,7 +880,7 @@ main {
   gap: 7px;
   margin: 0 0 15px;
 }
-.field > span,
+.field > span:where(:not(.note-input)),
 .field > label {
   font-size: 10px;
   font-weight: 600;
@@ -2662,11 +2662,31 @@ button.fx-armed {
   background: light-dark(#f4ecdf, #33291b);
   color: light-dark(#7a5a25, #e0bf86);
 }
-.note-field textarea {
+.note-input textarea {
+  display: block;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  outline: none;
   line-height: 1.5;
-  resize: none;
+  resize: vertical;
 }
-.note-field > span {
+@supports (field-sizing: content) {
+  /* Padding lives outside the scroll area so the last line is fully visible. */
+  .note-input textarea {
+    field-sizing: content;
+    resize: none;
+    min-height: 3lh;
+    max-height: 14lh;
+  }
+  .note-input textarea[rows="5"] {
+    min-height: 5lh;
+  }
+  .note-input textarea[rows="2"] {
+    min-height: 2lh;
+  }
+}
+.note-field > span:first-child {
   display: flex;
   align-items: center;
   gap: 8px;

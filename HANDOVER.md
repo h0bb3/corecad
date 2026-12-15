@@ -66,6 +66,8 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   its own unsaved draft on input and on return from Show. Compare trimmed
   values as Save does, with an empty baseline for Reply. Show can restore
   unchanged fields too, so the presence of a draft alone says nothing.
+  Keep long notes readable without a drag handle. Where the browser cannot
+  size a textarea to its content, allow vertical resizing instead.
   Not done: notes in the headset and on the
   watching page (view.html), a note's own camera turned to when an agent
   calls for it, notes on a drawing's sheet.
