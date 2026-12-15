@@ -57,7 +57,12 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   store or the relay), so it is saved, undone and shared with the model; it
   follows its part by id and its face or edge by feature labels, and says
   `lost` / `part_gone` rather than being dropped; the person's name is their
-  sign-in name, else "person". Not done: notes in the headset and on the
+  sign-in name, else "person".
+  **Show** keeps unsaved text and reply only while the same note exists in
+  the open project. Use `store.state.opened` to detect a new project. Two
+  files can share both `meta.id` and note ids, and Undo can free a note id
+  for reuse even within one project. Undoing an unrelated edit keeps the draft.
+  Not done: notes in the headset and on the
   watching page (view.html), a note's own camera turned to when an agent
   calls for it, notes on a drawing's sheet.
 

@@ -50,6 +50,55 @@ def step(text):
     print('PASS ' + text)
 
 
+def show_drafts(p, call, other):
+    """Show keeps both fields for this note only. Even the project id can be the same in another file."""
+    def open_first():
+        p.click('[data-note="n1"]')
+        p.wait('document.activeElement.id === "note-reply"')
+        return p.js('[document.getElementById("note-text").value, document.getElementById("note-reply").value]')
+
+    def show():
+        p.click('[data-modal="look"]')
+        p.wait('!document.getElementById("note-reply")')
+
+    def write_and_show():
+        p.type('Unsent reply')
+        p.js('document.getElementById("note-text").select()')
+        p.type('Unsaved text')
+        show()
+
+    original = call('list_notes', id='n1')['note']
+    open_first()
+    write_and_show()
+    call('delete_note', id='n2')
+    call('undo')
+    assert open_first() == ['Unsaved text', 'Unsent reply']
+    assert call('list_notes', id='n1')['note'] == original, 'Show must not save either field'
+    show()
+    call('load_document', document=other)
+    fields = open_first()
+    assert fields == [other['notes'][0]['text'], ''], fields
+    p.click('[data-modal="save"]')
+    p.wait('!document.getElementById("note-reply")')
+    saved = call('list_notes', id='n1')['note']
+    assert saved['text'] == other['notes'][0]['text'] and saved['replies'] == [], saved
+    step('Show keeps text and reply in A, and neither reaches n1 in B on load_document and Save')
+
+    open_first()
+    write_and_show()
+    call('new_document', name='New project')
+    at = {'part': call('add_part')['part']['id'], 'point': [0, 0, 0]}
+    assert call('add_note', at=at, text='New note')['note']['id'] == 'n1'
+    assert open_first() == ['New note', '']
+    write_and_show()
+    call('undo')
+    assert call('list_notes')['notes'] == []
+    assert call('add_note', at=at, text='Replacement')['note']['id'] == 'n1'
+    assert open_first() == ['Replacement', '']
+    p.click('[data-modal="cancel"]')
+    step('a new project and a new note after undo can reuse n1 without inheriting a draft')
+
+
 def desktop(p, url):
     p.goto(url)
     p.wait('window.corecadReady && window.corecad && !corecad.busy', timeout=120)
@@ -213,6 +262,9 @@ def desktop(p, url):
     fails('list_notes', 'No note is selected', id='this')
     call('load_document', document=kept)
     step('another project opened: the open note closes, nothing typed lands in it, and no note is chosen')
+
+    show_drafts(p, call, other)
+    call('load_document', document=kept)
 
     # ---- a linked copy: its note says the face is the original's; unlink_part keeps the note on the copy
     twin = call('copy_part', part=plate, linked=True)['part']['id']

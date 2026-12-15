@@ -2129,13 +2129,18 @@ store.subscribe((state) => {
     // another project: no note of the last one is chosen, being placed or open
     notesProject = state.opened ?? 0;
     selectedNote = null;
+    noteDraft = null;
     if (noting) {
       noting = false;
       renderTools();
       id('context-note').textContent = '';
     }
     if (modal?.note) closeModal();
-  } else if (selectedNote && !noteById(state.doc, selectedNote)) selectedNote = null;
+  } else {
+    if (selectedNote && !noteById(state.doc, selectedNote)) selectedNote = null;
+    // Undo can remove the note and let the next one reuse its id.
+    if (noteDraft && !noteById(state.doc, noteDraft.id)) noteDraft = null;
+  }
   renderWelcome(state);
   id('status-dot').className = 'status-dot' + (state.busy ? ' busy' : state.error ? ' error' : '');
   id('stop').hidden = !state.busy || !state.kernelReady;
