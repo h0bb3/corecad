@@ -74,6 +74,14 @@ def long_note(p):
     p.click('#note-reply')
 
 
+def check_tab_loop(p):
+    """From Note back to Save, then forwards again, without reaching the toolbar."""
+    p.key('Tab', modifiers=8)
+    assert p.js('document.activeElement.matches("#modal-root [data-modal=save]")')
+    p.key('Tab')
+    assert p.js('document.activeElement.id === "note-text"')
+
+
 def show_drafts(p, call, other):
     """Show keeps both fields for this note only. Even the project id can be the same in another file."""
     def open_first():
@@ -94,6 +102,13 @@ def show_drafts(p, call, other):
         show()
 
     original = call('list_notes', id='n1')['note']
+    open_first()
+    p.key('Tab', modifiers=8)
+    assert p.js('document.activeElement.id === "note-text"')
+    check_tab_loop(p)
+    p.key('Escape')
+    assert p.js('document.activeElement.matches("[data-note=n1]")')
+    step('Tab and Shift+Tab stay in the note, Escape returns to its row')
     open_first()
     check_drafts(p)
     long_note(p)
@@ -176,6 +191,7 @@ def desktop(p, url):
     p.click(*p.js(f'corecad.screen({json.dumps(mark)})'))
     p.wait('!!document.getElementById("note-text")')
     p.wait('document.activeElement.id === "note-text"')
+    check_tab_loop(p)
     assert p.js('[...document.querySelectorAll("#note-marks option")].map(o => o.value)') == ['face', 'point', 'part']
     p.type('Make the plate 3 mm thicker here: it flexes.')
     p.click(*p.centre('[data-modal="save"]'))
@@ -423,6 +439,7 @@ def phone(p, url):
     rotate_note(p)
     tap(*p.centre('[data-modal="cancel"]'))
     p.wait('!document.getElementById("note-reply")')
+    assert p.js('document.activeElement.id === "tree-toggle"'), 'the drawer is closed'
     assert p.js('document.documentElement.scrollWidth') == 390
     errors = p.errors()
     assert not errors, errors

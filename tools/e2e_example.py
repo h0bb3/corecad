@@ -54,8 +54,13 @@ def run(p):
         """New, and one of the buttons of its dialog: 'new', 'example', 'cancel'."""
         p.click('[data-action="new"]')
         p.wait(f'!!document.querySelector("#modal-root [data-modal={choice}]")', timeout=5)
+        p.key('Tab', modifiers=8)
+        assert p.js('document.activeElement.matches("[data-modal=new]")')
+        p.key('Tab')
+        assert p.js('document.activeElement.matches("[data-modal=cancel]")')
         p.click(f'[data-modal="{choice}"]')
         p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
+        assert p.js('document.activeElement.matches("[data-action=new]")')
 
     def as_it_comes():
         p.wait(BUILT + ' && document.querySelector("#save-state").textContent.trim() === "An example"', timeout=120)

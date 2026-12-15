@@ -1885,7 +1885,6 @@ function newNoteDialog(hit) {
     },
     true
   );
-  setTimeout(() => id('note-text')?.focus(), 0);
 }
 /** A note opened: its text, what it marks and where, its thread; to answer, resolve or reopen, or delete. */
 function openNote(nid) {
@@ -1975,7 +1974,6 @@ function openNote(nid) {
     markDraft();
   }
   modal.note = nid;
-  setTimeout(() => id('note-reply')?.focus({ preventScroll: window.visualViewport?.height >= 470 }), 0);
 }
 /** The notes in the list: each with its number, the start of its text and its part; open ones first. */
 function notesSection(doc) {
@@ -2294,8 +2292,7 @@ function finishSketch(discard = false) {
   id('context-note').textContent = '';
   id('view-help').innerHTML =
     'Right drag <b>orbit</b><span>·</span>Middle drag <b>pan</b><span>·</span>Scroll <b>zoom</b>';
-  id('modal-root').innerHTML = '';
-  modal = null;
+  if (modal) closeModal();
   if (discard) {
     selectedFeature = null;
     store.cancelPreview();
@@ -2338,10 +2335,33 @@ function renderNumbers() {
     input.oninput = () => editor?.setNumbers(id('draw-a').value, id('draw-b')?.value ?? '');
 }
 function closeModal() {
+  const opener = modal?.opener;
   id('modal-root').innerHTML = '';
   modal = null;
-  view.canvas.focus();
+  // Saving can rebuild the list after the handler closes the dialog.
+  queueMicrotask(() => {
+    if (modal) return;
+    let target = opener;
+    if (opener?.dataset.note) {
+      target = id('tree-toggle').getClientRects().length && !document.body.classList.contains('tree-open')
+        ? id('tree-toggle')
+        : $(`[data-note="${CSS.escape(opener.dataset.note)}"]`);
+    }
+    target?.focus({ preventScroll: true });
+    if (document.activeElement === document.body) view.canvas.focus();
+  });
 }
+// Re-read the controls on each Tab. Folders and Connect can change while open.
+function modalTab(backwards) {
+  const controls = [...id('modal-root').querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+    .filter((e) => e.tabIndex >= 0 && !e.matches(':disabled') && e.getClientRects().length && getComputedStyle(e).visibility === 'visible');
+  const index = controls.indexOf(document.activeElement);
+  if (backwards) (controls[index - 1] ?? controls.at(-1))?.focus();
+  else (controls[index + 1] ?? controls[0])?.focus();
+}
+document.addEventListener('focusin', (e) => {
+  if (modal && !id('modal-root').contains(e.target)) modalTab(false);
+});
 // A phone can pan the visual viewport as well as shrink it when the keyboard opens.
 function fitNoteDialog() {
   const field = id('note-text'), viewport = window.visualViewport;
@@ -2361,7 +2381,9 @@ function fitNoteDialog() {
 window.visualViewport?.addEventListener('resize', fitNoteDialog);
 window.visualViewport?.addEventListener('scroll', fitNoteDialog);
 function showModal(title, body, buttons, handler, wide = false) {
-  modal = { handler };
+  const opener = modal?.opener ?? document.activeElement;
+  const previous = modal && document.activeElement.dataset.modal;
+  modal = { handler, opener };
   id(
     'modal-root'
   ).innerHTML = `<div class="modal-backdrop"><section role="dialog" aria-modal="true" aria-label="${esc(
@@ -2370,13 +2392,19 @@ function showModal(title, body, buttons, handler, wide = false) {
     title
   )}<div class="panel-body">${body}</div><div class="panel-actions">${buttons}</div></section></div>`;
   fitNoteDialog();
-  setTimeout(() => {
-    const input = $('#modal-root input:not([type=checkbox])');
-    if (input) {
+  const current = modal;
+  queueMicrotask(() => {
+    if (modal !== current) return;
+    const same = previous && $(`#modal-root [data-modal="${CSS.escape(previous)}"]`);
+    const note = id('note-reply') ?? id('note-text');
+    const input = $('#modal-root input:not([type=checkbox]):enabled');
+    if (same) same.focus({ preventScroll: true });
+    else if (note) note.focus({ preventScroll: window.visualViewport?.height >= 470 });
+    else if (input) {
       input.focus();
       input.select();
-    } else $('#modal-root button')?.focus();
-  }, 0);
+    } else modalTab(false);
+  });
 }
 const cancelButton =
   '<button data-modal="cancel" title="Cancel and close this dialog · Esc">Cancel</button>';
@@ -3997,6 +4025,7 @@ document.addEventListener('click', (e) => {
     lookAtNote(d.note);
     if (document.body.classList.contains('tree-open')) setTree(false); // on a phone the list lies over the view
     openNote(d.note);
+    if (modal?.note) modal.opener = target;
     return;
   }
   if (d.number !== undefined) {
@@ -4222,7 +4251,10 @@ document.addEventListener('keydown', (e) => {
     key = e.key.toLowerCase(),
     ctrl = e.ctrlKey || e.metaKey;
   if (modal) {
-    if (key === 'escape') {
+    if (key === 'tab' && !ctrl && !e.altKey) {
+      e.preventDefault();
+      modalTab(e.shiftKey);
+    } else if (key === 'escape') {
       e.preventDefault();
       modal.handler('cancel');
     } else if (key === 'enter' && (ctrl || !['BUTTON', 'TEXTAREA'].includes(e.target.tagName))) {
