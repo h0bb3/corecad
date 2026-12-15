@@ -422,6 +422,13 @@ def phone(p, url):
     for b in p.js('corecad.bubbles'):
         assert b['x'] >= 0 and b['x'] + b['w'] <= 390, b
     p.screenshot(SHOTS / 'notes_phone.png')
+    bubble = p.js('corecad.bubbles.find(b => b.id === "n7")')
+    p.js('window.noteClicks = 0; document.getElementById("modal-root").addEventListener("click", () => noteClicks++, {once: true})')
+    tap(bubble['x'] + bubble['w'] / 2, bubble['y'] + bubble['h'] / 2)
+    p.wait('document.activeElement.id === "note-reply"')
+    assert p.js('noteClicks === 0'), 'the opening tap must not click through to a note control'
+    tap(*p.centre('[data-modal="cancel"]'))
+    p.wait('!document.getElementById("note-reply")')
     tree = 'document.querySelector(".browser").getBoundingClientRect()'
     tap(*p.centre('#tree-toggle'))
     p.wait(tree + '.left >= 0')

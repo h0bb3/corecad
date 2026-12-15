@@ -2380,6 +2380,11 @@ function fitNoteDialog() {
 }
 window.visualViewport?.addEventListener('resize', fitNoteDialog);
 window.visualViewport?.addEventListener('scroll', fitNoteDialog);
+// A tap opens the note on pointerup. Do not send a second, compatibility
+// click to the field or button that just appeared under the finger.
+view.canvas.addEventListener('touchend', (e) => {
+  if (id('note-text') && e.cancelable) e.preventDefault();
+}, { passive: false });
 function showModal(title, body, buttons, handler, wide = false) {
   const opener = modal?.opener ?? document.activeElement;
   const previous = modal && document.activeElement.dataset.modal;

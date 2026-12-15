@@ -76,6 +76,8 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   the note opens, so find its row again by id on close. When the phone
   drawer has closed, return to its toggle. Connect redraws while open and
   must retain the original opener across those redraws.
+  A tap on the model opens a note on pointerup. A subsequent synthetic
+  mouse click can hit a control in the new dialog at the same coordinates.
   Not done: notes in the headset and on the
   watching page (view.html), a note's own camera turned to when an agent
   calls for it, notes on a drawing's sheet.
