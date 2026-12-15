@@ -207,13 +207,21 @@ input[type='checkbox'] {
 .toolbar {
   display: flex;
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
   align-items: center;
   gap: 17px;
   height: 72px;
   flex: none;
   border-bottom: 1px solid light-dark(#d2dddd, #2f3e3f);
-  background: light-dark(#f9fbfb, #1b2222);
+  /* The first two layers travel with the tools and cover each shadow at its end. */
+  --bar: light-dark(#f9fbfb, #1b2222);
+  --edge: light-dark(#26474140, #000000a6);
+  background:
+    linear-gradient(to right, var(--bar) 50%, transparent) left / 36px 100% no-repeat local,
+    linear-gradient(to left, var(--bar) 50%, transparent) right / 36px 100% no-repeat local,
+    linear-gradient(to right, var(--edge), transparent) left / 16px 100% no-repeat,
+    linear-gradient(to left, var(--edge), transparent) right / 16px 100% no-repeat,
+    var(--bar);
   padding: 0 18px;
 }
 .mode-pill {

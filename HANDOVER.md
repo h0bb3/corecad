@@ -72,6 +72,8 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   mobile Chrome scale the whole page down at 844 px. The keyboard can move
   and shrink the visual viewport without changing the layout viewport, so
   size the note dialog against the former and scroll only its middle.
+  Keep the toolbar's scrollbar available for a mouse. The edge shadows
+  also show which way to scroll when the system hides scrollbars.
   Modal focus returns to the opener. The list can be rebuilt even before
   the note opens, so find its row again by id on close. When the phone
   drawer has closed, return to its toggle. Connect redraws while open and
