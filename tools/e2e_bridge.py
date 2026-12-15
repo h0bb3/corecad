@@ -300,7 +300,23 @@ def run(p, relay_port=None):
         assert len(ok(agent.call('get_state'))['parts']) == parts + 1
         assert 'The CoreCAD tab is away' in agent.call('corecad_status')['content'][0]['text']
         shot = agent.call('screenshot')
-        assert any(c['type'] == 'image' and base64.b64decode(c['data']).startswith(b'\x89PNG') for c in shot['content']), str(shot)[:250]
+        image = next(c['data'] for c in shot['content'] if c['type'] == 'image')
+        assert base64.b64decode(image).startswith(b'\x89PNG')
+        # A failed kernel can still draw the axes and produce a valid PNG. Count the shaded model pixels.
+        coverage = p.js("""(async () => {
+            const img = new Image();
+            img.src = 'data:image/png;base64,' + %s;
+            await img.decode();
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.drawImage(img, 0, 0, 200, 140);
+            const px = ctx.getImageData(0, 0, 200, 140).data;
+            let solid = 0;
+            for (let i = 0; i < px.length; i += 4)
+                if (Math.abs(px[i] - px[0]) + Math.abs(px[i+1] - px[1]) + Math.abs(px[i+2] - px[2]) > 75) solid++;
+            return solid / (200 * 140);
+        })()""" % json.dumps(image))
+        assert coverage > 0.02, f'The snapshot has no shaded plate ({coverage:.1%} coverage)'
+        step(f'headless screenshot shows the plate ({coverage:.1%} coverage)')
         p.goto(page_in)
         p.wait(f'window.corecad && corecad.bridge.status === "on" && !corecad.bridge.away && !corecad.busy && corecad.run("get_state").then(s => s.result.parts.length === {parts + 1})', timeout=120)
         assert 'your agent worked on in the cloud: 3 commands' in p.js('document.getElementById("toast").textContent'), p.js('document.getElementById("toast").textContent')

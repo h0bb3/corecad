@@ -17,10 +17,15 @@ function assets(req, res) {
   fs.readFile(file, (err, body) => {
     if (err) return res.writeHead(404).end();
     const ext = name.split('.').pop();
+    if (ext === 'html') body = body.toString().replace(/<script data-goatcounter=[^>]+><\/script>/, '').replaceAll('./assets/corecad.svg', 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E');
+    if (ext === 'css') body = body.toString().replace(/^@import url\('https:\/\/fonts\.googleapis\.com\/.*$/m, '');
     if (ext === 'js' && !pkg) body = body.toString().replaceAll('https://cdn.jsdelivr.net/npm/', '/npm/');
+    // OpenCascade's embind glue generates JS wrappers in the kernel worker only.
+    // Keep the page itself free of eval and block external resources in both.
+    const evalPolicy = name === '/src/kernel/worker.js' ? "'unsafe-eval'" : "'wasm-unsafe-eval'";
     res.writeHead(200, {
       'Content-Type': types[ext],
-      'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'",
+      'Content-Security-Policy': `default-src 'none'; script-src 'self' ${evalPolicy}; worker-src 'self'; connect-src 'self'; img-src data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'`,
     });
     res.end(body);
   });
@@ -46,7 +51,7 @@ async function render(doc, scene, args) {
     const page = await browser.newPage();
     await page.setViewport({ width: 1560, height: 1000 });
     await page.goto('http://127.0.0.1:' + server.address().port + '/index.html?test=1', { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.corecad, { timeout: 10000 });
+    await page.waitForFunction(() => window.corecad && window.corecadReady, { timeout: 10000 });
     return await page.evaluate(async (packed, scene, args) => {
       const { gunzipText } = await import('./src/core/pack.js');
       const { toContent } = await import('./src/api/bridge.js');
@@ -56,6 +61,7 @@ async function render(doc, scene, args) {
         if (!answer.ok) throw Error(answer.error);
       };
       await run('load_document', { document: JSON.parse(await gunzipText(packed)) });
+      if (api.errors || !api.build) throw Error('The cloud renderer could not build this project.');
       if (scene?.camera) {
         const { target, quat, dist, fov, ortho } = scene.camera;
         if (Array.isArray(target) && target.length === 3 && Array.isArray(quat) && quat.length === 4 &&
