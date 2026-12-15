@@ -1975,7 +1975,7 @@ function openNote(nid) {
     markDraft();
   }
   modal.note = nid;
-  setTimeout(() => id('note-reply')?.focus({ preventScroll: true }), 0);
+  setTimeout(() => id('note-reply')?.focus({ preventScroll: window.visualViewport?.height >= 470 }), 0);
 }
 /** The notes in the list: each with its number, the start of its text and its part; open ones first. */
 function notesSection(doc) {
@@ -2342,6 +2342,24 @@ function closeModal() {
   modal = null;
   view.canvas.focus();
 }
+// A phone can pan the visual viewport as well as shrink it when the keyboard opens.
+function fitNoteDialog() {
+  const field = id('note-text'), viewport = window.visualViewport;
+  if (!field || !viewport) return;
+  const backdrop = field.closest('.modal-backdrop');
+  Object.assign(backdrop.style, {
+    top: viewport.offsetTop + 'px',
+    left: viewport.offsetLeft + 'px',
+    width: viewport.width + 'px',
+    height: viewport.height + 'px',
+  });
+  const active = document.activeElement;
+  if (backdrop.contains(active) && active.matches('textarea, select')) {
+    active.closest('.field').scrollIntoView({ block: 'nearest' });
+  }
+}
+window.visualViewport?.addEventListener('resize', fitNoteDialog);
+window.visualViewport?.addEventListener('scroll', fitNoteDialog);
 function showModal(title, body, buttons, handler, wide = false) {
   modal = { handler };
   id(
@@ -2351,6 +2369,7 @@ function showModal(title, body, buttons, handler, wide = false) {
   )}" class="modal ${wide === true ? 'wide' : wide || ''}">${head(
     title
   )}<div class="panel-body">${body}</div><div class="panel-actions">${buttons}</div></section></div>`;
+  fitNoteDialog();
   setTimeout(() => {
     const input = $('#modal-root input:not([type=checkbox])');
     if (input) {

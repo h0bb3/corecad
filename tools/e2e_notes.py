@@ -342,6 +342,40 @@ def desktop(p, url):
     return doc
 
 
+def rotate_note(p):
+    """Keep the open note and its actions within the visible area, including above a keyboard."""
+    fits = """(() => {
+        const v = visualViewport, d = document.querySelector('.modal').getBoundingClientRect();
+        return d.top >= v.offsetTop && d.bottom <= v.offsetTop + v.height &&
+            [...document.querySelectorAll('.modal .panel-actions button')].every(b => {
+                const r = b.getBoundingClientRect();
+                return r.left >= 0 && r.right <= v.width && r.top >= d.top && r.bottom <= d.bottom &&
+                    document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b;
+            });
+    })()"""
+    p.type(' Keep this edge clear of the bracket.' * 30)
+    for w, h in [(844, 390), (640, 360), (390, 844)]:
+        p.call('Emulation.setDeviceMetricsOverride', width=w, height=h, deviceScaleFactor=2, mobile=True)
+        p.wait(f'innerWidth === {w} && innerHeight === {h} && ' + fits)
+        if w == 390:
+            break
+        # Headless Chrome has no soft keyboard. Shrink and pan just the visual viewport.
+        p.js("""for (const [key, value] of Object.entries({height: 190, offsetTop: 24}))
+                    Object.defineProperty(visualViewport, key, {value, configurable: true});
+                visualViewport.dispatchEvent(new Event('resize'))""")
+        p.wait(fits)
+        assert p.js("""(() => {
+            const body = document.querySelector('.modal .panel-body');
+            body.scrollTop = body.scrollHeight;
+            return body.scrollTop > 0;
+        })()""")
+        assert p.js(fits)
+        p.js("""delete visualViewport.height; delete visualViewport.offsetTop;
+                visualViewport.dispatchEvent(new Event('resize'))""")
+    assert p.js('document.getElementById("note-reply").value.startsWith("Check this edge.")')
+    step('landscape and portrait: a scrolling note with all actions visible, also above a simulated keyboard')
+
+
 def phone(p, url):
     """On a phone: taps, the list in the drawer."""
     p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=2, mobile=True)
@@ -386,6 +420,7 @@ def phone(p, url):
     p.type('Check this edge.')
     check_drafts(p, reply=True)
     p.screenshot(SHOTS / 'notes_phone_open.png')
+    rotate_note(p)
     tap(*p.centre('[data-modal="cancel"]'))
     p.wait('!document.getElementById("note-reply")')
     assert p.js('document.documentElement.scrollWidth') == 390

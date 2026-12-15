@@ -68,6 +68,10 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   unchanged fields too, so the presence of a draft alone says nothing.
   Keep long notes readable without a drag handle. Where the browser cannot
   size a textarea to its content, allow vertical resizing instead.
+  In landscape keep the modelling toolbar scrollable. Overflow there makes
+  mobile Chrome scale the whole page down at 844 px. The keyboard can move
+  and shrink the visual viewport without changing the layout viewport, so
+  size the note dialog against the former and scroll only its middle.
   Not done: notes in the headset and on the
   watching page (view.html), a note's own camera turned to when an agent
   calls for it, notes on a drawing's sheet.

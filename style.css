@@ -206,6 +206,8 @@ input[type='checkbox'] {
 }
 .toolbar {
   display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
   align-items: center;
   gap: 17px;
   height: 72px;
@@ -1106,6 +1108,24 @@ main {
   max-height: 70vh;
   overflow: auto;
 }
+/* The on-screen keyboard may cover part of the layout viewport. */
+.modal-backdrop:has(.note-field) {
+  container-type: size;
+  height: 100dvh;
+}
+.modal:has(.note-field) {
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100% - 30px);
+  max-height: calc(100% - 16px);
+}
+.modal:has(.note-field) .panel-body {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.modal:has(.note-field) :is(.panel-head, .panel-actions) {
+  flex: none;
+}
 .modal table {
   font-size: 12px;
   width: 100%;
@@ -1247,7 +1267,6 @@ main {
     display: none;
   }
   .toolbar {
-    overflow: auto;
     gap: 5px;
   }
   .mode-pill {
@@ -2694,6 +2713,27 @@ button.fx-armed {
 .note-draft {
   color: light-dark(#7a5a25, #e0bf86);
   letter-spacing: normal;
+}
+@container (height < 470px) {
+  .modal:has(.note-field) :is(.panel-head, .panel-actions, .panel-body) {
+    padding-block: 7px;
+  }
+  .note-field {
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .note-field:last-child {
+    margin-bottom: 0;
+  }
+  .note-input textarea {
+    max-height: 6lh;
+  }
+}
+@container (height < 280px) {
+  .note-field .note-input textarea {
+    min-height: 2lh;
+    max-height: 3lh;
+  }
 }
 .modal p.note-mark {
   line-height: 1.5;
