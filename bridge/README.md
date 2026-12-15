@@ -136,7 +136,9 @@ Node, on the project as the tab last sent it.
 - When the tab is back (it connects again, or wakes and says `back`), it
   gets the project as the cloud left it (`cloud`), as one step that Undo
   takes back, and the calls are its own again. A count of handovers
-  (`epoch`) keeps a copy sent before that from counting.
+  (`epoch`) keeps a copy sent before that from counting. The relay retries
+  delivery until the browser acknowledges the exact packed revision. On
+  divergence the previous local copy remains downloadable under Connect.
 - `cloud/pool.js` runs a process for each project being worked on (three at
   once; one idle for 2 minutes stops, as starting one from the kept project
   takes a second; one that takes over 85 s over a
