@@ -50,6 +50,11 @@ def step(text):
     print('PASS ' + text)
 
 
+def check_drafts(p, text=False, reply=False):
+    labels = p.js('''[...document.querySelectorAll(".note-draft")].map(e => e.innerText)''')
+    assert labels == ['Unsaved draft' if dirty else '' for dirty in (text, reply)], labels
+
+
 def show_drafts(p, call, other):
     """Show keeps both fields for this note only. Even the project id can be the same in another file."""
     def open_first():
@@ -63,21 +68,40 @@ def show_drafts(p, call, other):
 
     def write_and_show():
         p.type('Unsent reply')
+        check_drafts(p, reply=True)
         p.js('document.getElementById("note-text").select()')
         p.type('Unsaved text')
+        check_drafts(p, text=True, reply=True)
         show()
 
     original = call('list_notes', id='n1')['note']
     open_first()
+    check_drafts(p)
+    p.type('   ')
+    check_drafts(p)
+    p.js('document.getElementById("note-reply").select()')
     write_and_show()
     call('delete_note', id='n2')
     call('undo')
     assert open_first() == ['Unsaved text', 'Unsent reply']
+    check_drafts(p, text=True, reply=True)
     assert call('list_notes', id='n1')['note'] == original, 'Show must not save either field'
+    p.js('document.getElementById("note-reply").select()')
+    p.key('Backspace')
+    check_drafts(p, text=True)
     show()
+    assert open_first() == ['Unsaved text', '']
+    check_drafts(p, text=True)
+    p.js('document.getElementById("note-text").select()')
+    p.type(original['text'])
+    check_drafts(p)
+    step('each field marks its own unsaved draft after Show, until its saved value is restored')
+    p.click('#note-reply')
+    write_and_show()
     call('load_document', document=other)
     fields = open_first()
     assert fields == [other['notes'][0]['text'], ''], fields
+    check_drafts(p)
     p.click('[data-modal="save"]')
     p.wait('!document.getElementById("note-reply")')
     saved = call('list_notes', id='n1')['note']
@@ -90,11 +114,13 @@ def show_drafts(p, call, other):
     at = {'part': call('add_part')['part']['id'], 'point': [0, 0, 0]}
     assert call('add_note', at=at, text='New note')['note']['id'] == 'n1'
     assert open_first() == ['New note', '']
+    check_drafts(p)
     write_and_show()
     call('undo')
     assert call('list_notes')['notes'] == []
     assert call('add_note', at=at, text='Replacement')['note']['id'] == 'n1'
     assert open_first() == ['Replacement', '']
+    check_drafts(p)
     p.click('[data-modal="cancel"]')
     step('a new project and a new note after undo can reuse n1 without inheriting a draft')
 
@@ -335,6 +361,9 @@ def phone(p, url):
     p.wait('!!document.getElementById("note-reply")')
     p.wait(tree + '.right <= 0')
     assert p.js('corecad.selectedNote') == 'n2'
+    check_drafts(p)
+    p.type('Check this edge.')
+    check_drafts(p, reply=True)
     p.screenshot(SHOTS / 'notes_phone_open.png')
     tap(*p.centre('[data-modal="cancel"]'))
     p.wait('!document.getElementById("note-reply")')

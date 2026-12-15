@@ -1848,7 +1848,7 @@ function newNoteDialog(hit) {
   ];
   showModal(
     'New note',
-    `<label class="field description-field"><span>Note</span><textarea id="note-text" rows="5" maxlength="${MAX_NOTE}" placeholder="What should change here, or what you wonder about it" title="What the note says: an agent reads it, with where it is"></textarea></label>` +
+    `<label class="field note-field"><span>Note</span><textarea id="note-text" rows="5" maxlength="${MAX_NOTE}" placeholder="What should change here, or what you wonder about it" title="What the note says: an agent reads it, with where it is"></textarea></label>` +
       `<label class="field"><span>Marks</span><select id="note-marks" title="What the note is about">${choices.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>` +
       `<p class="hint">On ${esc(part?.name ?? b.part)} at ${xyz(world)}. An agent reads the note with what it marks and where: “fix what I marked”.</p>`,
     cancelButton + '<button class="primary" data-modal="save" title="Save the note · Ctrl+Enter">Save</button>',
@@ -1912,14 +1912,14 @@ function openNote(nid) {
     `<p class="note-meta"><span class="note-status ${note.status}">${done ? '✓ Resolved' : 'Open'}</span> ${who(note.author)} · ${esc(when(note.created))} ${changed}</p>` +
       `<p class="note-mark">Marks ${esc(markText(note, now))}<br><span>at ${xyz(now.world)} in space · ${xyz(now.local)} in the part's frame</span></p>` +
       warn +
-      `<label class="field description-field"><span>Note</span><textarea id="note-text" rows="3" maxlength="${MAX_NOTE}" title="What the note says">${esc(note.text)}</textarea></label>` +
+      `<label class="field note-field"><span>Note <span class="note-draft" role="status"></span></span><textarea id="note-text" rows="3" maxlength="${MAX_NOTE}" title="What the note says">${esc(note.text)}</textarea></label>` +
       (note.replies.length
         ? `<div class="note-thread">${note.replies
             .map((r) => `<div class="note-reply by-${r.author.kind}"><p class="note-meta">${who(r.author)} · ${esc(when(r.at))}</p><p>${esc(r.text)}</p></div>`)
             .join('')}</div>`
         : '') +
       (note.resolved ? `<p class="hint">Resolved by ${esc(note.resolved.by.name)} · ${esc(when(note.resolved.at))}</p>` : '') +
-      `<label class="field description-field"><span>Reply</span><textarea id="note-reply" rows="2" maxlength="${MAX_NOTE}" placeholder="An answer in its thread" title="An answer in the note's thread"></textarea></label>`,
+      `<label class="field note-field"><span>Reply <span class="note-draft" role="status"></span></span><textarea id="note-reply" rows="2" maxlength="${MAX_NOTE}" placeholder="Reply in this note’s thread…" title="Reply to this note"></textarea></label>`,
     `<button data-modal="delete" class="danger" title="Take the note off the model, with its thread">Delete</button><button data-modal="look" title="Turn the camera to the note, as it was seen when it was made">Show</button><button data-modal="resolve" title="${
       done ? 'Open it again' : 'Mark it done'
     }">${done ? 'Reopen' : 'Resolve'}</button>` +
@@ -1964,6 +1964,16 @@ function openNote(nid) {
     id('note-reply').value = noteDraft.reply;
   }
   noteDraft = null;
+  // Compare what Save would keep, both after Show and as the person types.
+  for (const [field, saved] of [[id('note-text'), note.text], [id('note-reply'), '']]) {
+    const status = field.closest('label').querySelector('.note-draft');
+    const markDraft = () => {
+      const message = field.value.trim() === saved ? '' : 'Unsaved draft';
+      if (status.textContent !== message) status.textContent = message;
+    };
+    field.addEventListener('input', markDraft);
+    markDraft();
+  }
   modal.note = nid;
   setTimeout(() => id('note-reply')?.focus({ preventScroll: true }), 0);
 }

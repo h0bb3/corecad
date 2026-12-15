@@ -25,6 +25,7 @@ body {
 }
 button,
 input,
+.note-field textarea,
 select {
   font: inherit;
   color: inherit;
@@ -55,6 +56,7 @@ button:disabled:hover {
   background: transparent;
 }
 input,
+.note-field textarea,
 select {
   min-width: 0;
   border: 1px solid light-dark(#d1dddc, #2f3f3e);
@@ -64,6 +66,7 @@ select {
   outline: none;
 }
 input:focus,
+.note-field textarea:focus-visible,
 select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px light-dark(#147d7014, #64bfb120);
@@ -885,6 +888,7 @@ main {
   letter-spacing: 0.25px;
 }
 .field input,
+.note-field textarea,
 .field select {
   width: 100%;
   font-size: 12px;
@@ -2658,6 +2662,19 @@ button.fx-armed {
   background: light-dark(#f4ecdf, #33291b);
   color: light-dark(#7a5a25, #e0bf86);
 }
+.note-field textarea {
+  line-height: 1.5;
+  resize: none;
+}
+.note-field > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.note-draft {
+  color: light-dark(#7a5a25, #e0bf86);
+  letter-spacing: normal;
+}
 .modal p.note-mark {
   line-height: 1.5;
   margin: 0 0 8px;
@@ -2690,6 +2707,12 @@ button.fx-armed {
 }
 .modal button.danger {
   color: light-dark(#a3342a, #f0a59c);
+}
+.modal .panel-actions:has([data-modal="look"]) button {
+  flex: none;
+}
+.modal .panel-actions:has([data-modal="look"]) .danger {
+  margin-right: auto;
 }
 @media (max-width: 760px) {
   .modal .panel-actions button {

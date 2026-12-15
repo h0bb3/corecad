@@ -62,6 +62,10 @@ For the next agent, on 2026-11-29. `main` is clean, pushed and published
   the open project. Use `store.state.opened` to detect a new project. Two
   files can share both `meta.id` and note ids, and Undo can free a note id
   for reuse even within one project. Undoing an unrelated edit keeps the draft.
+  The NOTES list always shows saved text. In the dialog each field marks
+  its own unsaved draft on input and on return from Show. Compare trimmed
+  values as Save does, with an empty baseline for Reply. Show can restore
+  unchanged fields too, so the presence of a draft alone says nothing.
   Not done: notes in the headset and on the
   watching page (view.html), a note's own camera turned to when an agent
   calls for it, notes on a drawing's sheet.
