@@ -135,6 +135,8 @@ export function createStore() {
     open(next, keep = true) {
       preview = null;
       history = createHistory(next);
+      // which project this is: one opened (loaded, new, the example) is another even with the same ids in it
+      state.opened = (state.opened ?? 0) + 1;
       state.doc = next;
       state.build = null;
       state.error = '';

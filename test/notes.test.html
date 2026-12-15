@@ -114,6 +114,29 @@ test('a note follows its part: moved, turned, its face moved; the face gone; the
  eq(validateDocument(removePart(d,part)),[],'a note on a part that is gone is still a valid project');
 });
 
+test('a point stays where it was on a round edge, and a face that no longer reaches it says so',()=>{
+ let {d,part}=project();
+ const m=worldOf(d).get(part);
+ // the top face drawn as the page has it: two triangles, w long; a rim of radius 20 drawn as 64 segments
+ const top=(w)=>{const b=plate('f2','o1',5);b.mesh={positions:new Float32Array([0,0,5, w,0,5, w,20,5, 0,20,5]),indices:new Uint32Array([0,1,2,0,2,3]),faceTris:new Uint32Array([0,6,0,0,0,0])};b.faces[0].center=[w/2,10,5];return b;};
+ const rim=(r=20)=>{const pts=[];for(let i=0;i<64;i++){const a=2*Math.PI*i/64,b=2*Math.PI*(i+1)/64;pts.push(r*Math.cos(a),r*Math.sin(a),0,r*Math.cos(b),r*Math.sin(b),0);}
+  return {id:'f4',part:'o1',faces:[{labels:['f4/end'],kind:'plane',center:[0,0,0],area:Math.PI*r*r,plane:{n:[0,0,1],d:0}},{labels:['f4/side/e1'],kind:'cylinder',center:[0,0,-5],area:1}],
+   edges:[{kind:'circle',a:[r,0,0],b:[r,0,0],mid:[-r,0,0],closed:true,length:2*Math.PI*r,faces:[0,1],circle:{c:[0,0,0],r,n:[0,0,1]}}],
+   mesh:{edgeLines:new Float32Array(pts),edgeSegs:new Uint32Array([0,128])}};};
+ d=note(d,targetOf({kind:'point',part,partName:'Plate',body:rim(),edge:0,local:[0,-19.99,0],matrix:m})).doc;
+ let now=whereNow(d,noteById(d,'n1'),[rim()]);
+ eq(now.status,'ok');
+ near(now.local,[0,-19.99,0],0.03,'on the rim where it was clicked, not at its middle');
+ now=whereNow(d,noteById(d,'n1'),[rim(30)]);
+ near(now.local,[0,-30,0],0.1,'a rim made larger takes it along, the same way round');
+ d=note(d,targetOf({kind:'point',part,partName:'Plate',body:top(60),face:0,local:[53,18,5],matrix:m})).doc;
+ now=whereNow(d,noteById(d,'n2'),[top(60)]);
+ eq([now.status,now.face],['ok',0]);
+ near(now.local,[53,18,5],1e-6);
+ now=whereNow(d,noteById(d,'n2'),[top(36)]);
+ eq([now.status,now.face,now.body],['off',0,'f2'],'the plate made shorter: its face is there, but not under the point');
+ near(now.local,[36,18,5],1e-6,'the nearest point of the face');
+});
 test('on a linked copy a note finds its face on the original\'s body, where the copy stands',()=>{
  let {d,part}=project();
  const c=copyPart(d,part,{linked:true});

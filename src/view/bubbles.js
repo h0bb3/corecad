@@ -28,13 +28,18 @@ export function excerpt(text, max = 32) {
  */
 export function layoutBubbles(items, vp) {
   const placed = [],
+    top = Math.max(4, vp.top ?? 0),
     hits = (a, b) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
   for (const it of [...items].sort((a, b) => b.at[1] - a.at[1] || a.at[0] - b.at[0])) {
     const left = it.at[0] + 14 + it.w > vp.w - 8 && it.at[0] - 14 - it.w >= 8,
-      box = { x: left ? it.at[0] - 14 - it.w : Math.max(8, it.at[0] + 14), y: it.at[1] - 30 - H / 2, w: it.w, h: H };
-    for (let i = 0; i < 12 && placed.some((p) => hits(p.box, box)); i++) box.y -= H + GAP;
-    box.y = Math.max(4, box.y);
-    placed.push({ id: it.id, at: it.at, box });
+      x = left ? it.at[0] - 14 - it.w : Math.max(8, Math.min(it.at[0] + 14, vp.w - 8 - it.w)),
+      // above the point, higher and higher; where that meets the bar over the view or another bubble, below it
+      tries = [];
+    for (let i = 0; i < 12; i++) tries.push(it.at[1] - 30 - H / 2 - i * (H + GAP));
+    for (let i = 0; i < 12; i++) tries.push(it.at[1] + 16 + i * (H + GAP));
+    const fits = (y) => y >= top && y + H <= vp.h - 4 && !placed.some((p) => hits(p.box, { x, y, w: it.w, h: H }));
+    const y = tries.find(fits) ?? Math.min(Math.max(top, tries[0]), vp.h - 4 - H);
+    placed.push({ id: it.id, at: it.at, box: { x, y, w: it.w, h: H } });
   }
   return placed;
 }

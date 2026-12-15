@@ -150,7 +150,9 @@ function setPref(name, on) {
   }
 }
 /** The bubbles of resolved notes are shown in the view too (Notes, ✓ in the list). */
-let notesResolved = pref('notesResolved', false);
+let notesResolved = pref('notesResolved', false),
+  noteDraft = null, // what was typed in an open note when Show was pressed: { id, text, reply }
+  notesProject = 0; // store.state.opened when the notes were last looked at: another means another project
 let measureOn = pref('measure', true), // sizes where the mouse rests or clicks
   dimsOn = false; // every driving number of the selected part
 // Looking inside. Neither is part of the model, and neither is kept: a tab that is opened shows the model whole.
@@ -1776,7 +1778,11 @@ function drawNotes(ctx) {
     const words = excerpt(note.text, narrow ? 18 : 30);
     return [{ id: note.id, at: [s[0], s[1]], w: bubbleWidth(ctx, noteNumber(note), words), words, note, now }];
   });
-  const drawn = layoutBubbles(items, vp).map((placed) => {
+  // the bar over the view (Isometric … X-ray) and the line under it are not for bubbles
+  const bar = document.querySelector('.viewbar')?.getBoundingClientRect(),
+    canvasTop = view.canvas.getBoundingClientRect().top,
+    top = bar && bar.height ? bar.bottom - canvasTop + 26 : 0;
+  const drawn = layoutBubbles(items, { ...vp, top }).map((placed) => {
     const it = items.find((x) => x.id === placed.id),
       gone = it.now.status !== 'ok',
       done = it.note.status === 'resolved';
@@ -1896,6 +1902,8 @@ function openNote(nid) {
         ? `<p class="note-warn">⚠ The part ${esc(t.part_name)} is gone: the note stays where it was.</p>`
         : now.status === 'lost'
         ? `<p class="note-warn">⚠ The ${t.kind === 'edge' ? 'edge' : 'face'} it marked is no longer there: the note stays where it was on ${esc(partById(store.state.doc, t.part)?.name ?? t.part_name)}.</p>`
+        : now.status === 'off'
+        ? `<p class="note-warn">⚠ Face ${now.face} is still there, but no longer where the note was made: the note is at the nearest point of it.</p>`
         : '',
     changed = note.model.key !== shownVersion().key ? '<span class="note-changed" title="The model has been changed since the note was made">model changed since</span>' : '',
     who = (a) => `<b>${esc(a.name)}</b>${a.kind === 'agent' && a.name.toLowerCase() !== 'agent' ? ' <span class="note-agent">agent</span>' : ''}`;
@@ -1918,11 +1926,18 @@ function openNote(nid) {
       cancelButton +
       '<button class="primary" data-modal="save" title="Save the text and the reply · Ctrl+Enter">Save</button>',
     (action) => {
+      if (action !== 'cancel' && !noteById(store.state.doc, nid)) {
+        closeModal();
+        return toast('That note is no longer in the project.');
+      }
       if (action === 'look') {
+        // what was typed waits for the note to be opened again
+        noteDraft = { id: nid, text: id('note-text').value, reply: id('note-reply').value };
         closeModal();
         lookAtNote(nid);
         return;
       }
+      noteDraft = null;
       if (action === 'delete') {
         store.commit(removeNote(store.state.doc, nid), 'Delete note');
         selectedNote = null;
@@ -1944,7 +1959,13 @@ function openNote(nid) {
     },
     true
   );
-  setTimeout(() => id('note-reply')?.focus(), 0);
+  if (noteDraft?.id === nid) {
+    id('note-text').value = noteDraft.text;
+    id('note-reply').value = noteDraft.reply;
+  }
+  noteDraft = null;
+  modal.note = nid;
+  setTimeout(() => id('note-reply')?.focus({ preventScroll: true }), 0);
 }
 /** The notes in the list: each with its number, the start of its text and its part; open ones first. */
 function notesSection(doc) {
@@ -2104,6 +2125,17 @@ store.subscribe((state) => {
     if (section) setSection(null);
   }
   if (selectedPart && !partById(viewDoc(), selectedPart)) selectedPart = null;
+  if (notesProject !== (state.opened ?? 0)) {
+    // another project: no note of the last one is chosen, being placed or open
+    notesProject = state.opened ?? 0;
+    selectedNote = null;
+    if (noting) {
+      noting = false;
+      renderTools();
+      id('context-note').textContent = '';
+    }
+    if (modal?.note) closeModal();
+  } else if (selectedNote && !noteById(state.doc, selectedNote)) selectedNote = null;
   renderWelcome(state);
   id('status-dot').className = 'status-dot' + (state.busy ? ' busy' : state.error ? ' error' : '');
   id('stop').hidden = !state.busy || !state.kernelReady;
@@ -3453,6 +3485,7 @@ const actions = {
     if (openSheet) return toast('Notes go on the model: close the drawing first.');
     const hit = selection.filter(stillThere).at(-1);
     if (hit) return newNoteDialog(hit);
+    if (document.body.classList.contains('tree-open')) setTree(false); // on a phone: the model, to tap where it goes
     noting = !noting;
     renderTools();
     id('context-note').textContent = noting ? 'Click or tap where the note goes: a face, an edge or a point of the model · Esc stops' : '';
@@ -3460,6 +3493,7 @@ const actions = {
   'notes-resolved': () => {
     notesResolved = !notesResolved;
     setPref('notesResolved', notesResolved);
+    if (!notesResolved && noteById(store.state.doc, selectedNote)?.status === 'resolved') selectedNote = null;
     renderBrowser();
     view.dirty();
   },

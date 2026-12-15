@@ -148,8 +148,9 @@ frame and `world` where it stood in space when it was made, in mm; `face` is a
 reference to any face (`anyFaceRefFrom`) and `edge` to an edge
 (`edgeRefFrom`), so that the note finds them again after a rebuild (`index`
 is their number then). Where a note is now is worked out, never kept
-(`whereNow`): the part's place now times `local`, moved onto its face (flat)
-or its edge (straight) when that has moved; `lost` when the face or edge is
+(`whereNow`): the part's place now times `local`, moved onto its face
+or its edge (the nearest point of it) when that has moved; `off` when a flat face
+no longer reaches under it (it is then the face's nearest point); `lost` when the face or edge is
 gone, `part_gone` when the part is. `author` and each reply's author are
 `{ kind: 'person' | 'agent', name }`, times are ISO 8601, `status` is `open`
 or `resolved` (with `resolved: { by, at }`), `camera` is the view

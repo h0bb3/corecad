@@ -2665,7 +2665,7 @@ button.fx-armed {
 }
 .modal p.note-mark span {
   font: 11px 'SFMono-Regular', Consolas, monospace;
-  color: light-dark(#6b857a, #849f93);
+  color: light-dark(#4d665c, #a3bbb0);
 }
 .modal p.note-warn {
   line-height: 1.5;

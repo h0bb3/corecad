@@ -546,7 +546,7 @@ export const TOOLS = [
   ),
   tool(
     'list_notes',
-    'The notes on the model: what the person (or an agent) marked and wrote, each a speech bubble in the page. Call it when they say "fix what I marked", "see my note" or "the notes". Each note says what it marks ("part", "face", "edge" or "point"), on which part, the point in space ("world", where it is now) and in the part\'s own frame ("local", as its sketches are), in mm; the face or edge as it is now, by its index for list_faces and list_edges (and "use", ready to give to a command that takes a face or edges); whether its part or what was marked on it is still there ("where": "ok", "lost": the face or edge is gone, "part_gone": the part was deleted), whether the model has changed since it was made; its text, author, time, status ("open" or "resolved") and the replies in its thread. edit_note answers in the thread and marks a note resolved.',
+    'The notes on the model: what the person (or an agent) marked and wrote, each a speech bubble in the page. Call it when they say "fix what I marked", "see my note" or "the notes". Each note says what it marks ("part", "face", "edge" or "point"), on which part, the point in space ("world", where it is now) and in the part\'s own frame ("local", as its sketches are), in mm; the face or edge as it is now, by its index for list_faces and list_edges (and "use", ready to give to a command that takes a face or edges); whether its part or what was marked on it is still there ("where": "ok"; "off": the face is there but no longer under the marked point, which is then its nearest point; "lost": the face or edge is gone; "part_gone": the part was deleted), whether the model has changed since it was made; its text, author, time, status ("open" or "resolved") and the replies in its thread. edit_note answers in the thread and marks a note resolved.',
     {
       id: str('One note, by its id, such as "n2"; or "this": the note the person has selected in the page. Left out: all of them.'),
       status: str('Only the notes that are "open" or "resolved". Left out: all.', { enum: ['open', 'resolved'] }),
@@ -851,7 +851,9 @@ export function createCommands(app) {
     const t = n.target,
       now = whereNow(doc(), n, list, world),
       part = now.part ? partById(doc(), now.part) : null,
-      use = now.status !== 'ok' ? null : now.face !== undefined ? { face: now.face, body: now.body } : now.edge !== undefined ? { edges: { body: now.body, indices: [now.edge] } } : part ? { part: part.id } : null;
+      there = now.status === 'ok' || now.status === 'off',
+      // a linked copy shows its original's faces and edges: what is done to them is done to the original
+      use = !there ? null : part?.link ? { part: part.id } : now.face !== undefined ? { face: now.face, body: now.body } : now.edge !== undefined ? { edges: { body: now.body, indices: [now.edge] } } : part ? { part: part.id } : null;
     return {
       id: n.id,
       status: n.status,
@@ -865,6 +867,7 @@ export function createCommands(app) {
       part_name: part?.name ?? t.part_name,
       ...(part && part.name !== t.part_name ? { part_name_then: t.part_name } : {}),
       where: now.status,
+      ...(part?.link ? { linked_copy_of: part.link, linked: `a linked copy: its face or edge is the original's (${part.link}); change the original, or unlink_part first to change this one alone` } : {}),
       ...(now.face !== undefined ? { face: now.face, body: now.body } : {}),
       ...(now.edge !== undefined ? { edge: now.edge, body: now.body } : {}),
       ...(t.index !== undefined ? { index_then: t.index } : {}),

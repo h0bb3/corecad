@@ -445,6 +445,7 @@ export function copyPart(doc, id, { linked = false } = {}) {
   return {
     doc: { ...doc, seq, pseq, parts: [...doc.parts, ...newParts], features: [...doc.features, ...newFeatures], bodies },
     id: parts.get(id),
+    features,
   };
 }
 
@@ -515,5 +516,17 @@ export function unlinkPart(doc, id) {
   };
   next = { ...next, parts: next.parts.filter((p) => p.id !== id).map((p) => onCopy(p.parent === id ? { ...p, parent: copied.id } : p)) };
   next = { ...next, features: next.features.map((f) => (f.type === 'combine' && f.tools?.includes(id) ? { ...f, tools: f.tools.map((t) => (t === id ? copied.id : t)) } : f)) };
+  // a note on the link is now on the copy: its face or edge named by the copy's own features
+  if (next.notes?.some((n) => n.target.part === id)) {
+    const fid = (v) => (typeof v === 'string' ? v.replace(/^f\d+/, (f) => copied.features.get(f) ?? f) : Array.isArray(v) ? v.map(fid) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fid(x)])) : v);
+    next = {
+      ...next,
+      notes: next.notes.map((n) => {
+        if (n.target.part !== id) return n;
+        const { face, edge, body, ...t } = n.target;
+        return { ...n, target: { ...t, part: copied.id, ...(body ? { body: fid(body) } : {}), ...(face ? { face: fid(face) } : {}), ...(edge ? { edge: fid(edge) } : {}) } };
+      }),
+    };
+  }
   return { doc: next, id: copied.id };
 }

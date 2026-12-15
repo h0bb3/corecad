@@ -151,26 +151,108 @@ const tidy = (v) => +v.toFixed(6);
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
   dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-/** The point of a flat face, or of a straight edge, nearest p: so that a marked point stays on what it marks when that moves. */
-function onFace(face, p) {
-  if (!face?.plane) return p;
-  const { n, d } = face.plane,
-    k = dot(n, p) - d;
-  return [p[0] - n[0] * k, p[1] - n[1] * k, p[2] - n[2] * k];
-}
-function onEdge(edge, p) {
-  if (edge?.kind !== 'line' || !vec3(edge.a) || !vec3(edge.b)) return edge?.mid && vec3(edge.mid) ? edge.mid : p;
-  const ab = sub(edge.b, edge.a),
+const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],
+  gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+/** The point of segment a-b nearest p. */
+function onSegment(a, b, p) {
+  const ab = sub(b, a),
     l = dot(ab, ab);
-  if (l < 1e-18) return edge.a;
-  const t = Math.min(1, Math.max(0, dot(sub(p, edge.a), ab) / l));
-  return [edge.a[0] + ab[0] * t, edge.a[1] + ab[1] * t, edge.a[2] + ab[2] * t];
+  return l < 1e-18 ? a : lerp(a, b, Math.min(1, Math.max(0, dot(sub(p, a), ab) / l)));
+}
+/** The point of triangle a b c nearest p (Ericson, Real-Time Collision Detection 5.1.5). */
+function onTriangle(a, b, c, p) {
+  const ab = sub(b, a),
+    ac = sub(c, a),
+    ap = sub(p, a),
+    d1 = dot(ab, ap),
+    d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return a;
+  const bp = sub(p, b),
+    d3 = dot(ab, bp),
+    d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return b;
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return lerp(a, b, d1 / (d1 - d3));
+  const cp = sub(p, c),
+    d5 = dot(ab, cp),
+    d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return c;
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return lerp(a, c, d2 / (d2 - d6));
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return lerp(b, c, (d4 - d3) / (d4 - d3 + (d5 - d6)));
+  const den = 1 / (va + vb + vc),
+    v = vb * den,
+    w = vc * den;
+  return [a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w];
+}
+const vertex = (P, i) => [P[3 * i], P[3 * i + 1], P[3 * i + 2]];
+/** How near a point must be to the drawn face to be on it, in mm: the drawing is within 0.025 mm of the face. */
+const ON = 0.1;
+/**
+ * Where a point marked on a face is now: on a flat face moved along its normal with the face (a plate made
+ * thicker), on a round one to the nearest point of it. off: the face is there, but no longer under the point
+ * (the plate was made shorter): it is then put at the nearest point of the face.
+ */
+function onFace(body, index, face, p) {
+  let q = p;
+  if (face?.plane) {
+    const { n, d } = face.plane,
+      k = dot(n, p) - d;
+    q = [p[0] - n[0] * k, p[1] - n[1] * k, p[2] - n[2] * k];
+  }
+  const m = body?.mesh;
+  if (!m?.faceTris || !m.positions || !m.indices) return { p: q, off: false };
+  const P = m.positions,
+    I = m.indices,
+    start = m.faceTris[2 * index],
+    end = start + m.faceTris[2 * index + 1];
+  let best = null,
+    far = Infinity;
+  for (let k = start; k + 2 < end; k += 3) {
+    const c = onTriangle(vertex(P, I[k]), vertex(P, I[k + 1]), vertex(P, I[k + 2]), q),
+      g = gap(c, q);
+    if (g < far) [best, far] = [c, g];
+  }
+  if (!best) return { p: q, off: false };
+  // a flat face keeps the point where it is on its plane; a round one, which may have grown, takes it onto itself
+  return face?.plane ? (far <= ON ? { p: q, off: false } : { p: best, off: true }) : { p: far <= ON ? q : best, off: false };
+}
+/** Where a point marked on an edge is now: its nearest point on the edge, as it is drawn (a straight one exactly). */
+function onEdge(body, index, edge, p) {
+  if (edge?.kind === 'line' && vec3(edge.a) && vec3(edge.b)) return onSegment(edge.a, edge.b, p);
+  const circle = edge?.circle;
+  if (edge?.closed && circle && vec3(circle.c) && vec3(circle.n)) {
+    // a whole circle: onto it, the nearest way round (a rim made larger keeps the point on the same side)
+    const off = sub(p, circle.c),
+      flat = sub(off, circle.n.map((x) => x * dot(off, circle.n))),
+      l = Math.hypot(...flat);
+    if (l > 1e-9) return circle.c.map((x, i) => x + (flat[i] / l) * circle.r);
+  }
+  // an arc or a curve: the nearest point of it as it is drawn (within 0.025 mm)
+  const m = body?.mesh;
+  if (m?.edgeSegs && m.edgeLines) {
+    const L = m.edgeLines,
+      start = m.edgeSegs[2 * index],
+      count = m.edgeSegs[2 * index + 1];
+    let best = null,
+      far = Infinity;
+    for (let k = start; k + 1 < start + count; k += 2) {
+      const c = onSegment(vertex(L, k), vertex(L, k + 1), p),
+        g = gap(c, p);
+      if (g < far) [best, far] = [c, g];
+    }
+    if (best) return best;
+  }
+  return p;
 }
 
 /**
  * Where a note's mark is in the model as it is now. bodies: what the kernel built (each with `part`), in
  * their parts' own frames. Answers { status, part, local, world, moved, body?, face?, edge? }:
  *   status 'ok': the part is there and so is what was marked on it;
+ *          'off': the face is there, but no longer under the point (a plate made shorter): the point is the
+ *                 nearest of the face;
  *          'lost': the part is there, the face or edge is not (the point is where it was on the part);
  *          'part_gone': the part was deleted (the point is where it was in space).
  * face / edge: its index now (list_faces / list_edges), with body: the body's id.
@@ -191,7 +273,11 @@ export function whereNow(doc, note, bodies, world = worldOf(doc)) {
     if (r.status === 'lost') status = 'lost';
     else {
       at = { body: r.hit.body.id, face: r.hit.face };
-      if (t.kind !== 'part') local = onFace(r.hit.info, t.local);
+      if (t.kind !== 'part') {
+        const on = onFace(own.find((b) => b.id === r.hit.body.id), r.hit.face, r.hit.info, t.local);
+        local = on.p;
+        if (on.off) status = 'off';
+      }
     }
   } else if (t.edge) {
     const r = own.length ? resolveEdgeRef(t.edge, own) : { status: 'lost' };
@@ -199,7 +285,7 @@ export function whereNow(doc, note, bodies, world = worldOf(doc)) {
     else {
       const hit = r.hits[0];
       at = { body: hit.body.id, edge: hit.edge };
-      if (t.kind !== 'part') local = onEdge(topoOfBody(hit.body).edges[hit.edge], t.local);
+      if (t.kind !== 'part') local = onEdge(own.find((b) => b.id === hit.body.id), hit.edge, topoOfBody(hit.body).edges[hit.edge], t.local);
     }
   }
   const w = Mat.point(m, local),

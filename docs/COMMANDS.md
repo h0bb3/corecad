@@ -435,10 +435,17 @@ await corecad.run('edit_note', { id: 'n1', reply: 'Made the plate 8 mm thick (it
   with it, and a face that moves (a plate made thicker) takes its point
   along, on the face (on an edge, along the edge). `world_then` says where
   it was when it had moved since.
-- `where`: `ok`; `lost`, the face or edge it marked is no longer there (the
-  note stays where it was on the part, and has no `use`); `part_gone`, the
-  part was deleted (the note stays where it was in space). The page draws
-  such a note with ⚠.
+- `where`: `ok`; `off`, the face is still there but no longer under the
+  point (a plate made shorter: the note is put at the nearest point of the
+  face, and keeps its `use`); `lost`, the face or edge it marked is no longer
+  there (the note stays where it was on the part, and has no `use`);
+  `part_gone`, the part was deleted (the note stays where it was in space).
+  The page draws such a note with ⚠. A point on a round edge stays where it
+  was on it, and goes round with it when the edge is made larger.
+- On a **linked copy** the face or edge is the original's: the row says
+  `linked_copy_of`, and its `use` is the copy as a part. Change the original,
+  or `unlink_part` first: the note then marks the same face of the copy's own
+  history.
 - **The model it was made on**: `model.key` names the geometry and the places
   of the parts then (notes, names and descriptions are not part of it),
   `features` how many there were, `shared` the shared file and version when

@@ -96,7 +96,7 @@ What it does:
 
 Verified on this build, 2026-11-26:
 
-- `python tools/run_tests.py`: 251 tests in 35 pages (2026-12-15); the kernel pages run
+- `python tools/run_tests.py`: 252 tests in 35 pages (2026-12-15); the kernel pages run
   the real OpenCascade worker.
 - The end-to-end scripts in headless Chrome, all passing: `tools/e2e.py`,
   `e2e_more.py`, `e2e_parts.py` and `e2e_export.py` (real mouse and key
@@ -1654,8 +1654,19 @@ coordinate of the mark".
   autosave, a phone at 390 px with touch, and with Node a shared folder read
   and answered from another tab). `tools/browser.py` takes `CHROME_FLAGS`
   (SwiftShader where headless Chrome gets no WebGL).
-- A real round: a separate Claude agent connected through the public relay
-  and told only "fix what I marked" (see the end of this section).
+- A real round (on the published page, through the public relay): a separate
+  Claude agent, told only "In CoreCAD, fix what I marked.", called
+  get_state, list_notes, edit_feature (the shelf board 4 → 6 mm), edit_part
+  (its description), screenshot and edit_note (a reply, resolved), in 19 s;
+  the brackets, and a resolved note on one, untouched.
+- A review by another model family (Codex) at 390 and 1440 px, light and
+  dark, found: a point on a round edge went to the edge's middle; a point
+  left in the air when its face was made smaller; an open note written into
+  the next project after load_document; a linked copy's `use` acting on the
+  original, and unlink_part losing the note. All fixed the same day (`off`,
+  `linked_copy_of`, notes moved with unlink_part, the page forgetting its
+  notes when another project is opened), and bubbles keep off the bar over
+  the view, a reply typed before Show is kept, + in the drawer closes it.
 
 ## The bar and the joints, in the headset (2026-12-05)
 

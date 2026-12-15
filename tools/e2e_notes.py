@@ -199,6 +199,46 @@ def desktop(p, url):
     p.wait('window.corecadReady && window.corecad && !corecad.busy && corecad.build?.bodies?.length === 2', timeout=120)
     assert [x['id'] for x in call('list_notes')['notes']] == ['n1', 'n2', 'n3', 'n4', 'n5']
     step('kept in the project file (get_document, load_document) and in the autosave of the page; delete_note')
+
+    # ---- another project opened while a note is open: the dialog goes, and no note of the last one is chosen
+    kept = call('get_document')               # as the page keeps it now: the phone goes on from it
+    p.click('[data-note="n1"]')
+    p.wait('!!document.getElementById("note-reply") && corecad.selectedNote === "n1"')
+    p.js('document.getElementById("note-reply").value = "Reply for the first project"')
+    other = call('get_document')
+    other['notes'] = [dict(other['notes'][0], text='Another project, its own n1', replies=[])]
+    call('load_document', document=other)
+    p.wait('!document.getElementById("note-reply") && corecad.selectedNote === null')
+    assert call('list_notes')['notes'][0]['replies'] == [], 'nothing typed in the last project lands in this one'
+    fails('list_notes', 'No note is selected', id='this')
+    call('load_document', document=kept)
+    step('another project opened: the open note closes, nothing typed lands in it, and no note is chosen')
+
+    # ---- a linked copy: its note says the face is the original's; unlink_part keeps the note on the copy
+    twin = call('copy_part', part=plate, linked=True)['part']['id']
+    call('move_part', part=twin, position=[0, 40, 0])
+    call('set_view', view='top')
+    p.wait('!corecad.busy')
+    n_before = p.js('corecad.doc.notes.length')
+    p.click(*p.centre('[data-action="note"]'))
+    p.click(*p.js('corecad.screen([6, 44, 8])'))                  # a corner of the copy's top, clear of bubbles
+    p.wait('!!document.getElementById("note-text")')
+    p.wait('document.activeElement.id === "note-text"')
+    p.type('Thicker here too.')
+    p.click(*p.centre('[data-modal="save"]'))
+    p.wait(f'corecad.doc.notes.length === {n_before + 1} && !document.getElementById("note-text")')
+    on_twin = p.js('corecad.doc.notes.at(-1).id')
+    row = call('list_notes', id=on_twin)['note']
+    assert row['part'] == twin and row['marks'] == 'face' and row['linked_copy_of'] == plate and row['use'] == {'part': twin}, row
+    near(row['world'], [6, 44, 8], 0.5)
+    own = call('unlink_part', part=twin)['part']['id']
+    row = call('list_notes', id=on_twin)['note']
+    assert row['where'] == 'ok' and row['part'] == own and 'linked_copy_of' not in row, row
+    assert row['use']['body'] != slab and 'face' in row['use'], row
+    near(row['world'], [6, 44, 8], 0.5)
+    step('a linked copy: its note says so and is used through the copy; unlink_part keeps the note on what is now its own')
+    call('load_document', document=kept)
+    p.wait('!corecad.busy')
     errors = p.errors()
     assert not errors, errors
     return doc
