@@ -54,7 +54,7 @@ import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/r
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
 import { numberRows, numberByName, amountOf } from './doc/numbers.js';
-import { projectBlob, readProject, filename, download } from './persist.js';
+import { keepConflict, conflicts, projectBlob, readProject, filename, download } from './persist.js';
 import { escapeHTML as esc, icon, tool, field, selectField, check, head } from './ui.js';
 import { createCommands, READS } from './api/commands.js';
 import { createBridge, activity } from './api/bridge.js';
@@ -5296,6 +5296,13 @@ const bridge = createBridge({
   doc: () => store.state.doc,
   pack: (d) => gzipText(serializeDoc(d)),
   onCloud: cloudWork,
+  context: () => {
+    const o = share?.opened();
+    return {
+      scene: { camera: view.view, section, xray },
+      opened: o ? { id: o.id, docId: o.docId, version: o.version, base: o.base } : null,
+    };
+  },
   auth: () => share?.cloudToken() ?? null,
   onViewer: (viewer, on) => {
     if (!on) return mirror.leave(viewer);
@@ -5327,16 +5334,30 @@ share?.on(() => {
   bridge.relink();
 });
 /** The agent worked on in the cloud while this tab was away: its project, as one step that Undo takes back. */
-async function cloudWork({ doc, calls }) {
+async function cloudWork({ doc, calls, base, opened }) {
   try {
     const next = parseDoc(await gunzipText(doc));
-    if (editor) finishSketch(true);
-    if (draft) endFeature(false);
-    if (mover) endMove(false);
-    if (!store.commit(next, 'The agent, in the cloud')) store.open(next);
-    toast(`While this tab was away, your agent worked on in the cloud: ${calls} ${calls === 1 ? 'command' : 'commands'}. Undo takes it back.`);
+    if (editor || draft || mover) throw Error('Finish your edit and reconnect to sync.');
+    const before = store.state.doc;
+    const local = await gzipText(serializeDoc(before));
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(local));
+    const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    if (before !== store.state.doc) throw Error('The local project changed. Reconnect to sync.');
+    const conflict = local !== doc && hash !== base;
+    if (conflict) keepConflict(hash, local);
+    if (local !== doc && !store.commit(next, 'The agent, in the cloud')) {
+      keepConflict(hash, local);
+      store.open(next);
+    }
+    if (store.state.saveError) throw Error(store.state.saveError);
+    const previous = share?.opened();
+    if (opened && previous?.id === opened.id) share.setOpened({ ...previous, version: opened.version, base: opened.base });
+    toast(conflict ? 'Both copies changed. Cloud work is open. Download your previous local copy under Connect.'
+      : `While this tab was away, your agent worked on in the cloud: ${calls} ${calls === 1 ? 'command' : 'commands'}. Undo takes it back.`);
+    return true;
   } catch (e) {
-    toast('The work from the cloud could not be opened: ' + e.message);
+    toast('Cloud sync paused. Both copies are kept. ' + e.message);
+    return false;
   }
 }
 const clock = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -5403,16 +5424,16 @@ function cloudChoice(b) {
   if (!share?.signedIn())
     return `<p class="bridge-cloud-offer"><b>Keep working when this tab is away</b>: signed in, your agent works on in the cloud when this tab is closed, asleep or in the background on a phone, and this tab gets the work when it is back. <button class="start-link" data-modal="signin" title="Sign in through vibedit.app: the same sign-in as your folders">Sign in</button></p>`;
   return `<label class="bridge-cloud" title="Your agent works on when this tab is closed, asleep or in the background: on the server, on a copy of this project"><input type="checkbox" data-modal="cloud" ${b.cloud ? 'checked' : ''} title="Let the cloud stand in for this tab" />
-    <span><b>Keep working when this tab is away</b>: closed, asleep, or in the background on a phone. Your agent's commands are then done on the server by CoreCAD itself, on a copy of this project, and this tab gets the work when it is back (one step, which Undo takes back). Screenshots and what you click need the tab. For this the server keeps the latest copy of the project with your account, where it can read it, while this tab is connected and for up to 24 hours after. Turned off, or on Disconnect, the copy is deleted at once.</span></label>${
+    <span><b>Keep working when this tab is away</b>: The server can read your model and links given to the agent. It keeps the model and private exports unencrypted until you turn this off or disconnect. Changes sync when you return. If both copies changed, the cloud version opens and your local copy stays here for download.</span></label>${
     b.status === 'on' && b.cloud && !b.standIn ? '<p class="bridge-note">The server did not take your sign-in for this: sign out and in again under Folders.</p>' : ''
   }`;
 }
 function connectBody(b) {
   return `<p id="bridge-status" class="bridge-status ${b.status}"><i></i>${esc(bridgeStatus(b))}</p>
-    <label class="bridge-address" title="The address of this tab for an MCP client. It works while this tab is connected.">The address of this tab
+    <label class="bridge-address" title="Private address for your MCP client. With cloud on, it also works while this tab is away.">The address of this tab
       <input id="bridge-address" readonly value="${esc(b.address)}" title="The address of this tab for an agent. Treat it like a password." /></label>
     <ol>
-      <li>Choose <b>${b.status === 'off' ? 'Connect' : 'Copy address'}</b> below and keep this tab open.</li>
+      <li>Choose <b>${b.status === 'off' ? 'Connect' : 'Copy address'}</b> below. Keep this tab open unless you use the cloud.</li>
       <li>Give the address to your agent: <button class="start-link" data-modal="agent-copy" title="Copies the address with a note that says what it is: an agent that can add an MCP server adds it, one that cannot says where it goes">Copy for your agent</button> and paste it into its chat. An agent that can add an MCP server itself does; in a chat app it says where to put the address.</li>
       <li>Ask the agent to build or change something in CoreCAD. You see every change here, and Undo takes it back.</li>
       <li>Say <b>this</b> or <b>here</b>: the agent can see what you have clicked, and what your mouse last rested on (it is marked with a ring).</li>
@@ -5425,9 +5446,10 @@ function connectBody(b) {
         : ''
     }
     ${cloudChoice(b)}
+    ${conflicts().map((key, i) => `<p class="bridge-note">Local copy before cloud sync ${i + 1} · <button class="start-link" data-modal="recover-${key}">Download</button> · <button class="start-link" data-modal="discard-${key}">Delete</button></p>`).join('')}
     ${secondSeat(b)}
     <p class="bridge-note">To watch a tab that is open on another computer from this device, open <a href="view.html" title="The page that watches a CoreCAD tab: it reads the code of that tab's Connect dialog through a camera, or takes its address">the watching page</a>.</p>
-    <p class="bridge-note">While connected, whoever has this address can read and change the model in this tab, and nothing else in your browser. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model. <b>New address</b> makes the old one useless.</p>`;
+    <p class="bridge-note">Whoever has this address can read and change this model, even while the tab is closed if the cloud is on. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model. <b>New address</b> makes the old one useless.</p>`;
 }
 function openConnect() {
   const b = bridge.state,
@@ -5443,6 +5465,18 @@ function openConnect() {
       else if (action === 'renew') bridge.renew();
       else if (action === 'copy') copyAddress();
       else if (action === 'agent-copy') copyAddress(true);
+      else if (action.startsWith('recover-') || action.startsWith('discard-')) {
+        const key = action.slice(8);
+        if (!conflicts().includes(key)) return;
+        if (action.startsWith('recover-')) gunzipText(localStorage.getItem(key)).then((text) => {
+          const d = parseDoc(text);
+          download(projectBlob(d), filename(d) + ' (before sync).corecad');
+        });
+        else if (confirm('Delete this saved local copy permanently?')) {
+          localStorage.removeItem(key);
+          openConnect();
+        }
+      }
       else if (action === 'cloud') bridge.setCloud(!bridge.state.cloud);
       else if (action === 'signin') share?.signIn();
       else closeModal();

@@ -98,7 +98,7 @@ export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measu
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
-  tool('get_selection', 'What the person has clicked in the page and what their mouse last rested on: faces and edges with where they are in space, the part each is on, the point that was clicked ("point" in space, "at" in the face\'s own coordinates) and which features made a face. Call it when they say "this", "here" or "that" about the model. The word "this" can then be given wherever a command takes a face, edges, a part or a feature id. It also says how they are looking at the model ("looking"): which way the camera faces, whether the model is cut open and where (set_section), and whether it is drawn see-through (set_xray). What they point at may be inside the model.'),
+  tool('get_selection', 'While away returns no live selection. What the person has clicked in the page and what their mouse last rested on: faces and edges with where they are in space, the part each is on, the point that was clicked ("point" in space, "at" in the face\'s own coordinates) and which features made a face. Call it when they say "this", "here" or "that" about the model. The word "this" can then be given wherever a command takes a face, edges, a part or a feature id. It also says how they are looking at the model ("looking"): which way the camera faces, whether the model is cut open and where (set_section), and whether it is drawn see-through (set_xray). What they point at may be inside the model.'),
   tool(
     'measure',
     'How big a face or an edge is, and how far apart or at what angle two of them are, where the parts stand. Nothing given: what the person has selected (one thing: its size; two: also what lies between them). "from" alone: its size. "from" and "to": between them. Round things are measured from their axis: two holes give the distance between their centres, a hole and a flat side the distance from the hole\'s centre to that side; two parallel faces give the thickness.',
@@ -379,12 +379,12 @@ export const TOOLS = [
       drawing: str('For "pdf": the drawing, by id such as "d1" or by name. Left out: the newest drawing.'),
       part: str('Only this part and what stands under it: an id, a name, or "this" (the part the person has selected). Left out: everything that is to be seen.'),
       per_part: bool('For "stl" with several parts: a .zip with one STL file for each part, named after it.'),
-      download: bool('true: save it through the browser instead of returning its content.'),
+      download: bool('true: browser download, or a private fileId while away. GET the same MCP endpoint with X-CoreCAD-File: <fileId>. Required over 64 KiB.'),
     }
   ),
   tool(
     'screenshot',
-    'A picture of the 3D view as it stands, as a PNG data URL, to see what the model looks like (set_view turns the camera and fits the model); or, with "drawing", a picture of that drawing\'s sheet.',
+    'While away uses headless CoreCAD on the server. A picture of the 3D view as it stands, as a PNG data URL, to see what the model looks like (set_view turns the camera and fits the model); or, with "drawing", a picture of that drawing\'s sheet.',
     {
       max: numb('The longer side in pixels at most (default 1200).'),
       dimensions: bool('true: with the numbers that drive the model drawn on it, as the Dimensions view shows them.'),

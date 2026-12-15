@@ -1,8 +1,7 @@
 // The CoreCAD store: shared folders and files, kept for CoreCAD pages that hold their links.
 //
-// It keeps only what the page has sealed (src/share/crypto.js): the bytes of each version of a
-// file, sealed names, sealed keys, and a hash of each link's token. It cannot read a name or a
-// model, and it never sees a link: a link's secret stays after the # of an address, in the browser.
+// The store keeps sealed names, keys, versions and token hashes. A separate service on the
+// same host runs cloud tabs. That host sees the model and any links passed through MCP.
 //
 // What it decides is who may do what:
 //   - A request names a link (the id of the folder or file the link opens) and its token. The

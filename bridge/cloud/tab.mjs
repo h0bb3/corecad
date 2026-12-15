@@ -1,7 +1,8 @@
 // A cloud tab: CoreCAD's own store, kernel and commands (src/), run in Node for an agent while the
-// person's tab is away (closed, asleep, in the background on a phone). What needs the person or a
-// screen (what they clicked, a picture, a download, shared folders) is answered as such.
+// person's tab is away (closed, asleep, in the background on a phone).
 import './env.mjs';
+import { createShareClient } from '../../src/share/client.js';
+import { SHARE_TOOLS } from '../../src/api/shared.js';
 import { readFileSync } from 'node:fs';
 
 const src = (p) => import(new URL(`../../src/${p}`, import.meta.url).href);
@@ -18,7 +19,7 @@ for (const name of ['replicad', 'replicad-opencascadejs']) {
 }
 
 export const AWAY =
-  "The CoreCAD tab is away (closed, asleep or in the background), so this ran in the cloud tab, where nobody looks or clicks: there are no screenshots, no selection and no downloads here. The person gets the work when they open the tab again; what needs the tab can be done then.";
+  "The CoreCAD tab is away (closed, asleep or in the background), so this ran in the cloud tab, where there is no live selection. The person gets the work when they open the tab again; what needs the tab can be done then.";
 const away = () => {
   throw Error(AWAY);
 };
@@ -31,7 +32,7 @@ function settled(store) {
 }
 
 /** A cloud tab with the project `packed` (gzipped, base64, as the page sends it) open in it. */
-export async function createCloudTab(packed) {
+export async function createCloudTab(packed, context = {}, send) {
   const store = createStore();
   await settled(store);
   if (store.state.error) throw Error(store.state.error);
@@ -41,8 +42,18 @@ export async function createCloudTab(packed) {
   }
   let selectedPart = null,
     selectedFeature = null,
-    section = null,
-    xray = false;
+    section = context.scene?.section ?? null,
+    xray = context.scene?.xray ?? false,
+    opened = context.opened,
+    file;
+  const scene = context.scene ?? {};
+  const share = {
+    page: 'https://h0bb3.github.io/corecad/',
+    client: createShareClient({ base: '', fetch: send }),
+    opened: () => opened?.docId === d().meta.id ? opened : null,
+    setOpened: ({ id, version, base, docId }) => { opened = { id, version, base, docId }; },
+    places: () => [],
+  };
   const d = () => store.state.doc;
   function homePart() {
     const p = partById(d(), selectedPart);
@@ -52,7 +63,8 @@ export async function createCloudTab(packed) {
   }
   const api = createCommands({
     store,
-    view: { fit() {}, standard() {}, select() {}, hover() {}, dirty() {}, snapshot: away },
+    share,
+    view: { fit() {}, standard(name) { scene.view = name; }, select() {}, hover() {}, dirty() {}, snapshot: away },
     editing: () => false,
     currentPart: () => (partById(d(), selectedPart) ? selectedPart : homePart()),
     chosen: () => ({ selected: [], pointed: null, part: partById(d(), selectedPart) ? selectedPart : null, feature: selectedFeature }),
@@ -71,7 +83,7 @@ export async function createCloudTab(packed) {
       selectedFeature = fid;
       selectedPart = featureById(d(), fid)?.part ?? pid ?? (partById(d(), selectedPart) ? selectedPart : null);
     },
-    download: away,
+    download: (blob) => { file = blob; },
     filename: (x) => x.meta.name,
   });
   return {
@@ -79,10 +91,24 @@ export async function createCloudTab(packed) {
     doc: d,
     /** Runs a command; answers as the page's bridge does (an MCP result), with `doc` (packed) when the project changed. */
     async run(name, args) {
-      const before = d();
-      const answer = api.tools.some((t) => t.name === name) ? await api.run(name, args) : { ok: false, error: `"${name}" needs the CoreCAD tab. ${AWAY}` };
+      const before = d(), lastOpened = opened;
+      if (name === 'get_selection') return toContent({ ok: true, result: { tab: 'away', selection: null, message: 'No browser tab is connected. There is no live selection.' } });
+      if (name === 'list_shared' && args.link === undefined)
+        return toContent({ ok: true, result: { open_project: share.opened(), message: 'Supply a shared link to list its contents. Browser and account links stay in the tab.' } });
+      if ((SHARE_TOOLS.some((t) => t.name === name) && !['list_shared', 'save_shared'].includes(name)) || (name === 'import' && args.link))
+        return toContent({ ok: false, error: 'This sharing command needs the CoreCAD tab.' });
+      file = null;
+      const answer = api.tools.some((t) => t.name === name) ? await api.run(name, args) : { ok: false, error: 'This tool needs the CoreCAD tab.' };
       await settled(store);
       const out = toContent(answer);
+      if (answer.ok && file) {
+        const blob = file;
+        file = null;
+        if (blob.size > 32 * 1048576) throw Error('A cloud export can be at most 32 MiB.');
+        return { file: Buffer.from(await blob.arrayBuffer()).toString('base64'), metadata: answer.result };
+      }
+      if (answer.ok && ['set_view', 'set_section', 'set_xray'].includes(name)) out.scene = { ...scene, section, xray };
+      if (opened !== lastOpened) out.opened = opened;
       if (d() !== before) out.doc = await gzipText(serialize(d()));
       return out;
     },

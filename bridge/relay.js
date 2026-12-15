@@ -22,8 +22,7 @@
 // each answer and after each change by hand. When the tab is away (it is closed, or does not say `took`
 // within a few seconds of a call: asleep, or frozen in the background on a phone), the calls go to a cloud
 // tab, CoreCAD's own code on the project as the tab last sent it. When the tab is there again it gets the
-// project as the cloud left it. The relay keeps a tab's latest project while the tab is connected and for
-// `keepMs` after (24 h): in memory, and in a file in `keepDir` (named by the SHA-256 of the code, so that
+// project as the cloud left it. The relay keeps a tab's latest project until Disconnect or opt-out: in memory, and in a file in `keepDir` (named by the SHA-256 of the code, so that
 // no code is written down) so that it outlasts a restart. This is the one thing the relay reads (it hands
 // it to the cloud tab), and only from signed-in tabs that send it. A tab that turns it off (or
 // disconnects) says `forget`: the copy goes at once.
@@ -45,7 +44,7 @@ const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 /** A code: 20 to 64 URL-safe characters. Short codes are refused: they could be guessed. */
 const CODE_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -72,7 +71,6 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ..
  * @param {number} [options.maxKeptBytesPerIdentity]  and how much they may take
  * @param {number} [options.tookMs]          a tab that takes part must say `took` this soon after a call
  * @param {number} [options.hiddenAnswerMs]  a hidden tab that took a call must answer it this soon
- * @param {number} [options.keepMs]          how long a project is kept after its tab was last connected
  * @param {number} [options.maxKept]         how many projects may be kept
  * @param {number} [options.maxKeptBytes]    how much they may take in all
  */
@@ -94,7 +92,6 @@ function createRelay(options = {}) {
     cloud: null,
     tookMs: 8_000,
     hiddenAnswerMs: 30_000,
-    keepMs: 24 * 3600_000,
     maxKept: 500,
     maxKeptBytes: 128 * 1024 * 1024,
     identify: null,
@@ -121,118 +118,104 @@ function createRelay(options = {}) {
   const kept = new Map();
   let keptBytes = 0;
   const CLOUD_NOTE =
-    'Note: the CoreCAD tab is away (closed, asleep or in the background), so this and the commands after it run in the cloud tab, on the same project. Screenshots, the selection ("this") and downloads need the tab; the person gets the work when they open it again.';
+    'Note: the CoreCAD tab is away (closed, asleep or in the background), so this and the commands after it run in the cloud tab, on the same project. There is no live selection. Downloads return private file IDs; the person gets the work when they open it again.';
   /** This tab hands over to the cloud: the relay has one, the tab's person is signed in, and its project is kept. */
   const handsOver = (room) => !!opt.cloud && !!room.cloud && !!kept.get(room.key)?.doc;
   const blank = () => ({ doc: '', identity: null, epoch: 0, fresh: false, at: Date.now(), connected: false, busy: 0, queue: Promise.resolve(), calls: 0, noted: false, tools: [], instructions: '' });
-  /** Over the limits: the projects whose tabs went longest ago go first (never one with a tab, or at work). */
-  function trim(spare = null, identity = null) {
-    const old = [...kept.entries()].filter(([x, o]) => x !== spare && !o.busy && !o.connected).sort((a, b) => a[1].at - b[1].at);
-    if (identity !== null) {
-      const theirs = [...kept.values()].filter((o) => o.identity === identity);
-      let n = theirs.length,
-        bytes = theirs.reduce((t, o) => t + o.doc.length, 0);
-      for (const [x, o] of old)
-        if (o.identity === identity && (n > opt.maxKeptPerIdentity || bytes > opt.maxKeptBytesPerIdentity)) {
-          n--;
-          bytes -= o.doc.length;
-          forget(x);
-        }
+  // Never evict another project to make room. Replace the file before publishing a change in memory.
+  const fileOf = (key) => path.join(opt.keepDir, key + '.json');
+  const blocked = new Set();
+  function atomic(file, bytes) {
+    fs.mkdirSync(opt.keepDir, { recursive: true, mode: 0o700 });
+    const tmp = file + '.tmp';
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+      fs.writeFileSync(fd, bytes);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
     }
-    for (const [x] of old) {
-      if (kept.size <= opt.maxKept && keptBytes <= opt.maxKeptBytes) break;
-      if (kept.has(x)) forget(x);
-    }
+    fs.renameSync(tmp, file);
   }
-  function keep(key, doc, identity) {
-    let k = kept.get(key);
-    if (!k) kept.set(key, (k = blank()));
-    keptBytes += doc.length - k.doc.length;
-    k.doc = doc;
-    k.identity = identity;
-    k.at = Date.now();
-    trim(key, identity);
-    persist(key);
-    return k;
+  function save(key, k, changes) {
+    const next = { ...k, ...changes, at: Date.now() };
+    const { doc, identity, epoch, fresh, base, calls, at, tools, instructions, opened, scene, files } = next;
+    const delta = doc.length - k.doc.length;
+    const mine = [...kept.values()].filter((p) => p.identity === identity);
+    if (!doc || doc.length >= 6e6 || (!kept.has(key) && (mine.length >= opt.maxKeptPerIdentity || kept.size >= opt.maxKept)) ||
+        (delta > 0 && (keptBytes + delta > opt.maxKeptBytes || mine.reduce((n, p) => n + p.doc.length, delta) > opt.maxKeptBytesPerIdentity)))
+      throw Error('Cloud storage is full or the project is too large. The previous copy is safe.');
+    if (opt.keepDir) atomic(fileOf(key), JSON.stringify({ v: 1, doc, identity, epoch, fresh, base, calls, at, tools, instructions, opened, scene, files }));
+    keptBytes += delta;
+    Object.assign(k, next);
+    kept.set(key, k);
   }
   function forget(key) {
     const k = kept.get(key);
     if (!k) return;
+    if (opt.keepDir) fs.rmSync(fileOf(key), { force: true });
     kept.delete(key);
     keptBytes -= k.doc.length;
     opt.cloud?.forget?.(key);
-    clearTimeout(writing.get(key));
-    writing.delete(key);
-    if (opt.keepDir) fs.rm(fileOf(key), { force: true }, () => {});
+    for (const id of Object.keys(k.files ?? {})) fs.rm(attachment(key, id), { force: true }, () => {});
   }
-  // On disk (keepDir): a file for each kept project, written a moment after it changes and read back at the start.
-  const fileOf = (key) => path.join(opt.keepDir, key + '.json');
-  const writing = new Map(); // key -> timer
-  function persist(key) {
-    if (!opt.keepDir || writing.has(key)) return;
-    const t = setTimeout(() => {
-      writing.delete(key);
-      write(key);
-    }, 1000);
-    t.unref?.();
-    writing.set(key, t);
-  }
-  function write(key) {
-    const k = kept.get(key);
-    if (!k?.doc) return;
-    const { doc, identity, epoch, fresh, calls, at, tools, instructions } = k;
-    try {
-      fs.mkdirSync(opt.keepDir, { recursive: true });
-      fs.writeFileSync(fileOf(key) + '.tmp', JSON.stringify({ v: 1, doc, identity, epoch, fresh, calls, at, tools, instructions }));
-      fs.renameSync(fileOf(key) + '.tmp', fileOf(key));
-    } catch {
-      /* it is still kept in memory */
+  const attachment = (key, id) => path.join(opt.keepDir, key + '-' + id + '.bin');
+  function download(key, k, r) {
+    if (!opt.keepDir) throw Error('This host has no file storage.');
+    const data = Buffer.from(r.file, 'base64');
+    let mine = 0, total = 0;
+    for (const p of kept.values()) for (const size of Object.values(p.files ?? {})) {
+      if (p.identity === k.identity) mine += size;
+      total += size;
     }
+    if (!data.length || data.length > 32 * 1048576 || mine + data.length > 128 * 1048576 || total + data.length > 1024 ** 3 || Object.keys(k.files ?? {}).length >= 100)
+      throw Error('Export storage limit reached. Delete an earlier export using its file ID.');
+    const fileId = require('node:crypto').randomBytes(24).toString('hex');
+    atomic(attachment(key, fileId), data);
+    try {
+      save(key, k, { files: { ...k.files, [fileId]: data.length } });
+    } catch (e) {
+      fs.rmSync(attachment(key, fileId), { force: true });
+      throw e;
+    }
+    return text(JSON.stringify({ ...r.metadata, fileId, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'),
+      fetch: 'GET your configured CoreCAD MCP endpoint with header X-CoreCAD-File: <fileId>. DELETE with the same header removes this export. Keep the endpoint private.' }));
   }
   if (cloudOffered && opt.keepDir) {
-    let names = [];
-    try {
-      names = fs.readdirSync(opt.keepDir).filter((f) => /^[0-9a-f]{64}\.json$/.test(f));
-    } catch {
-      /* nothing kept yet */
-    }
-    for (const f of names) {
+    fs.mkdirSync(opt.keepDir, { recursive: true, mode: 0o700 });
+    for (const f of fs.readdirSync(opt.keepDir).filter((f) => /^[0-9a-f]{64}\.json$/.test(f))) {
       const key = f.slice(0, 64);
       try {
         const r = JSON.parse(fs.readFileSync(fileOf(key), 'utf8'));
-        if (r?.v !== 1 || typeof r.doc !== 'string' || !r.doc || !(Date.now() - r.at <= opt.keepMs)) throw Error('gone');
+        if (r?.v !== 1 || typeof r.doc !== 'string' || !r.doc || typeof r.identity !== 'string' || !r.identity ||
+            Object.keys(r.files ?? {}).some((id) => !/^[a-f0-9]{48}$/.test(id))) throw Error('invalid project');
         kept.set(key, {
-          ...blank(),
-          doc: r.doc,
-          identity: typeof r.identity === 'string' ? r.identity : null,
-          epoch: Number(r.epoch) || 0,
-          fresh: !!r.fresh,
-          calls: Number(r.calls) || 0,
-          at: Number(r.at),
-          tools: Array.isArray(r.tools) ? r.tools : [],
-          instructions: String(r.instructions ?? ''),
+          ...blank(), doc: r.doc, identity: r.identity, epoch: Number(r.epoch) || 0, fresh: !!r.fresh, base: r.base,
+          calls: Number(r.calls) || 0, at: Number(r.at), tools: Array.isArray(r.tools) ? r.tools : [],
+          instructions: String(r.instructions ?? ''), opened: r.opened, scene: r.scene, files: r.files,
         });
         keptBytes += r.doc.length;
       } catch {
-        try {
-          fs.rmSync(fileOf(key), { force: true });
-        } catch {
-          /* left for the next start */
-        }
+        blocked.add(key); // never overwrite an unreadable project or let a new identity claim it
+        console.error('CoreCAD: a cloud project could not be restored.');
       }
     }
-    trim();
   }
-  /** The project a tab sent (with an answer, or after a change by hand). Not while the cloud has it. */
   function takeDoc(room, m) {
     if (!room.cloud || room.away || rooms.get(room.code) !== room) return;
-    if ((Number(m.epoch) || 0) < (kept.get(room.key)?.epoch ?? 0)) return; // sent before the cloud's work came back
-    if (typeof m.doc !== 'string' || !m.doc) return forget(room.key); // too big to send: no cloud for this project
-    const k = keep(room.key, m.doc, room.identity);
-    k.tools = room.tools;
-    k.instructions = room.instructions;
-    k.fresh = false;
-    k.connected = true;
+    const k = kept.get(room.key) ?? blank();
+    if ((Number(m.epoch) || 0) !== k.epoch || (k.fresh && m.received !== keyOf(k.doc))) return;
+    try {
+      if (typeof m.doc !== 'string' || !m.doc) throw Error('Project too large to sync.');
+      const context = JSON.stringify([m.scene, m.opened]);
+      if (context.length > 16384) throw Error('Cloud view too large.');
+      save(room.key, k, { doc: m.doc, identity: room.identity, tools: room.tools, instructions: room.instructions,
+        opened: m.opened, scene: m.scene, fresh: false, base: undefined, connected: true });
+      room.syncing = false;
+    } catch {
+      send(room.ws, { type: 'syncError' });
+      close(room.ws, 4413, 'Cloud save failed. Check project size and storage. The previous copy is safe.');
+    }
   }
   /** A call for a tab that is away: done in the cloud tab, in order, on the project as it is kept. */
   function callCloud(key, name, args) {
@@ -241,15 +224,16 @@ function createRelay(options = {}) {
     k.busy++;
     const job = k.queue.then(async () => {
       try {
-        const r = await opt.cloud.run(key, k.doc, name, args);
-        if (typeof r?.doc === 'string' && r.doc) {
-          if (kept.get(key) === k) keptBytes += r.doc.length - k.doc.length;
-          k.doc = r.doc;
-          k.fresh = true;
-        }
-        k.at = Date.now();
-        k.calls++;
-        if (kept.get(key) === k) persist(key);
+        if (kept.get(key) !== k) throw Error('Disconnected');
+        const r = await opt.cloud.run(key, k.doc, name, args, { scene: k.scene, opened: k.opened });
+        if (kept.get(key) !== k) throw Error('Disconnected');
+        if (r?.file) return download(key, k, r);
+        const changes = { calls: k.calls + 1 };
+        if (r?.doc) Object.assign(changes, { doc: r.doc, base: k.fresh ? k.base : keyOf(k.doc), fresh: true });
+        if (r?.scene) changes.scene = r.scene;
+        if (r?.opened) Object.assign(changes, { opened: r.opened, base: k.fresh ? k.base : keyOf(k.doc), fresh: true });
+        if (r?.doc || r?.scene || r?.opened) save(key, k, changes);
+        else k.calls++;
         const fine = Array.isArray(r?.content) && r.content.length && r.content.every((c) => c && typeof c.type === 'string');
         const content = fine ? [...r.content] : [{ type: 'text', text: 'The cloud tab answered in a form the bridge does not understand.' }];
         if (!k.noted) {
@@ -258,6 +242,7 @@ function createRelay(options = {}) {
         }
         return { content, ...(r?.isError || !fine ? { isError: true } : {}) };
       } catch (e) {
+        if (kept.get(key) === k) opt.cloud.forget?.(key);
         return text(`The cloud tab could not do it: ${e?.message ?? e}.`, true);
       } finally {
         k.busy--;
@@ -277,7 +262,6 @@ function createRelay(options = {}) {
     k.epoch++;
     k.calls = 0;
     k.noted = false;
-    persist(room.key);
     send(room.ws, { type: 'away', epoch: k.epoch });
     for (const p of [...room.pending.values()]) p.move();
   }
@@ -291,14 +275,10 @@ function createRelay(options = {}) {
       room.returning = false;
       room.away = false;
       opt.cloud?.forget?.(room.key);
-      send(room.ws, { type: 'cloud', epoch: k?.epoch ?? 0, calls: k?.calls ?? 0, ...(k?.fresh ? { doc: k.doc } : {}) });
-      if (k) {
-        k.fresh = false;
-        k.calls = 0;
-        if (kept.get(room.key) === k) persist(room.key);
-      }
-      // a tab that is not signed in (any more) got its work back, and no copy stays
-      if (!room.cloud) forget(room.key);
+      // Keep offering this revision until the page confirms it has saved the result locally.
+      room.syncing = !!k?.fresh;
+      send(room.ws, { type: 'cloud', epoch: k?.epoch ?? 0, calls: k?.calls ?? 0,
+        ...(k?.fresh ? { doc: k.doc, base: k.base, received: keyOf(k.doc), opened: k.opened } : {}) });
     };
     const idle = () => (!k?.busy ? finish() : k.queue.then(idle));
     idle();
@@ -344,7 +324,6 @@ function createRelay(options = {}) {
           k.calls = 0;
           k.noted = false;
         }
-        persist(room.key);
       }
     }
     // what it had not answered: to the cloud, when it takes part; else it fails
@@ -385,12 +364,6 @@ function createRelay(options = {}) {
     if (!list || !list.length || list.length > opt.maxTools || !list.every(fine)) return close(ws, 4400, 'the list of tools is not valid'), null;
     const old = rooms.get(m.code);
     if (!old && rooms.size >= opt.maxRooms) return close(ws, 4429, 'the bridge is full; try again later'), null;
-    if (old) {
-      // The same code from another tab: the newer one takes over, as the person just asked for it there.
-      send(old.ws, { type: 'replaced' });
-      leave(old, 'The CoreCAD tab was replaced by another tab with the same address. Try again.');
-      close(old.ws, 4409, 'replaced by another tab');
-    }
     const room = {
       code: m.code,
       ws,
@@ -414,6 +387,15 @@ function createRelay(options = {}) {
         room.identity = null;
       }
     room.cloud = !!room.identity;
+    const owner = kept.get(room.key)?.identity ?? old?.identity;
+    if (blocked.has(room.key) || (owner && owner !== room.identity))
+      return close(ws, 4403, 'Sign in as the owner of this cloud project to reconnect.'), null;
+    if (old) {
+      // The same code from another tab: the newer one takes over, as the person just asked for it there.
+      send(old.ws, { type: 'replaced' });
+      leave(old, 'The CoreCAD tab was replaced by another tab with the same address. Try again.');
+      close(old.ws, 4409, 'replaced by another tab');
+    }
     rooms.set(room.code, room);
     knownTools = room.tools;
     const k = kept.get(room.key);
@@ -422,7 +404,6 @@ function createRelay(options = {}) {
       k.instructions = room.instructions;
       k.at = Date.now();
       k.connected = true;
-      if (room.identity) k.identity = room.identity;
     }
     // viewers: who watches this code already (they may have come first, or stayed through a reload of the tab)
     // the cloud worked on its project while it was away: it gets that first (`away`: send nothing before it)
@@ -433,7 +414,7 @@ function createRelay(options = {}) {
     if (giving) {
       room.away = true;
       giveBack(room, k);
-    } else if (k && !room.cloud) forget(room.key);
+    }
     return room;
   }
 
@@ -468,6 +449,7 @@ function createRelay(options = {}) {
         else room = sayHello(ws, m);
         return;
       }
+      if (rooms.get(room.code) !== room) return;
       if (m?.type === 'show') {
         // What the tab shows: to its viewers (to one of them, when it says which), as it is.
         if (rooms.get(room.code) !== room) return;
@@ -495,6 +477,11 @@ function createRelay(options = {}) {
         if (room.hidden) for (const p of room.pending.values()) if (p.took) p.hurry();
         return;
       }
+      if (m?.type === 'context') {
+        const k = kept.get(room.key);
+        if (k && !k.fresh) takeDoc(room, { ...m, doc: k.doc });
+        return;
+      }
       if (m?.type === 'doc') return takeDoc(room, m);
       if (m?.type === 'back') {
         if (room.away) giveBack(room);
@@ -504,7 +491,7 @@ function createRelay(options = {}) {
         // the person turned the cloud off, or disconnected: the copy goes now
         const k = kept.get(room.key);
         room.cloud = false;
-        forget(room.key);
+        try { forget(room.key); } catch { return close(ws, 4413, 'Cannot delete the cloud copy.'); }
         if (room.away) giveBack(room, k);
         return;
       }
@@ -566,7 +553,7 @@ function createRelay(options = {}) {
         (handsOver(now) ? ' If the tab goes away (closed, asleep, or in the background on a phone), the commands go on in the cloud tab, on the same project.' : '')
       );
     if (k?.doc)
-      return `The CoreCAD tab is away${now ? ' and coming back' : ''}. Its project is in the cloud tab, where the tools work on it as in the tab, except what needs the person or a screen: screenshots, the selection ("this"), downloads and shared folders. The person gets the work when they open the tab again. The cloud keeps the project for ${Math.round(opt.keepMs / 3600_000)} h after the tab was last connected.`;
+      return `The CoreCAD tab is away${now ? ' and coming back' : ''}. Its project is in the cloud tab, where the tools work on it as in the tab, including screenshots, private export downloads and list_shared/save_shared with a link. There is no live selection. The project is saved until Disconnect or cloud opt-out and syncs when the tab returns.`;
     return `No CoreCAD tab is connected to this address. ${HOW}`;
   }
 
@@ -594,6 +581,7 @@ function createRelay(options = {}) {
       const tools = now?.tools ?? (k?.doc ? k.tools : null);
       if (!tools) return text(`No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true);
       if (!tools.some((t) => t.name === name)) return text(`CoreCAD has no tool "${name}".`, true);
+      if (now?.syncing && !now.away) return text('The tab is saving the cloud changes. Try again when sync finishes.', true);
       if (now && !now.away) return call(now, name, args);
       return callCloud(keyOf(code), name, args);
     });
@@ -607,6 +595,27 @@ function createRelay(options = {}) {
       res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }));
     };
     if (!CODE_RE.test(String(code ?? ''))) return fail(404, 'This is not a CoreCAD address. Copy the address from the Connect dialog in CoreCAD.');
+    const id = req.headers['x-corecad-file'];
+    if (id && ['GET', 'DELETE'].includes(req.method)) {
+      const key = keyOf(code), k = kept.get(key);
+      if (!opt.keepDir || !/^[0-9a-f]{48}$/.test(id) || !k?.files?.[id]) return fail(404, 'No such export.');
+      try {
+        if (req.method === 'DELETE') {
+          const files = { ...k.files };
+          delete files[id];
+          save(key, k, { files });
+          fs.rmSync(attachment(key, id), { force: true });
+          res.writeHead(204);
+          return res.end();
+        }
+        const data = fs.readFileSync(attachment(key, id));
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment',
+          'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Length': data.length });
+        return res.end(data);
+      } catch {
+        return fail(500, 'Export storage unavailable.');
+      }
+    }
     // No stream from here to the client (GET) and no sessions to end (DELETE): the specification's answer is 405.
     if (req.method !== 'POST') return fail(405, 'Method not allowed.', { Allow: 'POST' });
     const server = buildServer(code);
@@ -638,8 +647,6 @@ function createRelay(options = {}) {
 
   // Tabs that went away without saying so (a closed laptop) are noticed by a ping they do not answer.
   const pinger = setInterval(() => {
-    // a kept project goes `keepMs` after its tab was last connected
-    for (const [key, k] of [...kept]) if (!k.connected && !k.busy && Date.now() - k.at > opt.keepMs) forget(key);
     for (const room of rooms.values()) {
       if (!room.alive) {
         try {
@@ -697,12 +704,6 @@ function createRelay(options = {}) {
     close() {
       clearInterval(pinger);
       opt.cloud?.close?.();
-      // what is still to be written goes now
-      for (const [key, t] of [...writing]) {
-        clearTimeout(t);
-        writing.delete(key);
-        write(key);
-      }
       for (const set of [...watchers.values()]) for (const v of [...set]) close(v.ws, 1001, 'the bridge is shutting down');
       for (const room of [...rooms.values()]) {
         leave(room, 'The bridge is shutting down.');

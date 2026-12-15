@@ -82,8 +82,7 @@ client, so it cannot announce a changed list (`notifications/tools/list_changed`
   leaves your computer" is true of CoreCAD only while this is not connected.
 - With the cloud (below: for a person signed in, on unless they turn it off
   in the Connect dialog), the relay keeps the latest copy of the project,
-  which it can read, with their identity: while the tab is connected and for
-  24 hours after, in memory and (with `keepDir`) in a file named by the
+  which it can read, with their identity: until explicit removal, in memory and (with `keepDir`) in a file named by the
   SHA-256 of the code, never logged. Turning it off, Disconnect and New
   address delete it at once. Without the cloud, or not signed in, the relay
   keeps nothing.
@@ -110,20 +109,30 @@ Node, on the project as the tab last sent it.
   says who that is (vibedit.app: a `corecad-store` token; `server.js`:
   `dev` with `STORE_DEV=1`). `ready` says `cloud` (the relay has one) and
   `standIn` (for this tab). A sign-in or sign-out in the page sends a new
-  hello. A person keeps 10 projects and 32 MB at most (the oldest go), all
+  hello. A person keeps 10 projects and 32 MB at most (new writes are refused at quota), all
   together 500 and 128 MB.
 - Such a tab sends its project (gzip, base64) with each answer and a moment
   after each change by hand, and says `took` as soon as a call comes.
 - With `keepDir` (`CLOUD_DIR` for `server.js`) each kept project is also a
   file, `<sha256 of the code>.json` ({ v, doc, identity, epoch, fresh,
-  calls, at, tools, instructions }), written a second after it changes and
+  base, calls, at, tools, instructions, opened, scene, files }), atomically replaced before success and
   read back when the relay starts, so a restart loses nothing.
 - The relay hands over when the tab is gone, or does not say `took` within
   8 s, or (hidden) does not answer within 30 s. It tells the tab `away`,
   and the calls not answered go to the cloud tab, in order. The first answer
   from the cloud starts with a note that says so.
-- What needs the person or a screen answers that it needs the tab:
-  `screenshot`, a download, the selection, shared folders, `reload_app`.
+- The host binds its store with cloud.setStore(store). list_shared and
+  save_shared use a supplied link through the same encrypted client and
+  store checks. Only node/create/save cross IPC. No account keys are sent.
+  The host can read the model and links sent through MCP. Projects and
+  exports on disk are unencrypted. Keep CLOUD_DIR outside this checkout.
+- MCP inline exports stop at 64 KiB. With download, an away export returns
+  a private fileId and SHA-256. GET or DELETE the same secret MCP endpoint
+  with the ID in X-CoreCAD-File. Limits are 32 MiB per export, 100 per
+  project, 128 MiB per owner and 1 GiB overall. Disconnect removes them.
+- Screenshot uses the actual app in a fresh sandboxed Chromium profile
+  (CORECAD_CHROME or BROWSER_BIN), local packages and a loopback-only
+  static server. One render at a time. get_selection says there is no tab.
 - When the tab is back (it connects again, or wakes and says `back`), it
   gets the project as the cloud left it (`cloud`), as one step that Undo
   takes back, and the calls are its own again. A count of handovers
@@ -188,9 +197,9 @@ where it has shared folders.
 
 `store.js` keeps folders and files for CoreCAD pages that hold their links
 (`docs/COMMANDS.md`, "Shared folders and files"). It keeps only what the page
-sealed: names, versions of files and keys are encrypted in the browser
-(`src/share/crypto.js`), and a link's secret never leaves it (the page sends a
-token made from the secret; the store keeps the token's hash). What the store
+sealed: names, versions of files and keys are encrypted by the client
+(`src/share/crypto.js`, in the browser or on the cloud host). It sends a
+token made from the secret. The store keeps the token's hash. What the store
 decides is who may do what:
 
 - A request names a link (the id of the folder or file it opens) and its

@@ -6,12 +6,21 @@ import { createCloudTab } from './tab.mjs';
 const MAX_RSS = Number(process.env.CORECAD_MAX_RSS_MB || 1536) * 1048576;
 let tab = null,
   chain = Promise.resolve();
+let current, replyStore;
+function send(op, { body }) {
+  return new Promise((resolve) => {
+    replyStore = ({ data, status }) => resolve(new Response(data, { status, headers: { 'Content-Type': 'application/json' } }));
+    process.send({ type: 'store', id: current, op: op.slice(1), body: Buffer.from(body).toString('base64') });
+  });
+}
 process.on('message', (m) => {
+  if (m?.type === 'store') return replyStore?.(m);
   if (m?.type !== 'call') return;
   chain = chain.then(async () => {
     let reply;
     try {
-      tab ??= await createCloudTab(m.doc);
+      current = m.id;
+      tab ??= await createCloudTab(m.doc, m.context, send);
       reply = await tab.run(m.name, m.arguments ?? {});
     } catch (e) {
       reply = { isError: true, content: [{ type: 'text', text: 'The cloud tab could not do it: ' + (e?.message ?? e) }] };

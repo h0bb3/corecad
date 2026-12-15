@@ -1,4 +1,4 @@
-// The keys of shared folders and files. Everything is encrypted here, in the browser: the store
+// The keys of shared folders and files. Everything is encrypted here, in the browser or a cloud tab: the store
 // (bridge/store.js) keeps sealed bytes, sealed names and hashes, and can read none of it.
 //
 // Each folder and file has a key of its own (32 random bytes). A folder holds its children's keys,

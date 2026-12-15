@@ -1,6 +1,6 @@
 {
   "name": "corecad-bridge",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Lets an MCP client work in a CoreCAD browser tab: a relay between MCP over HTTP and the tab's WebSocket, and a cloud tab that stands in while the tab is away.",
   "license": "MIT",
@@ -12,8 +12,10 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "puppeteer-core": "^24.15.0",
     "replicad": "1.2.1",
     "replicad-opencascadejs": "1.2.1",
+    "three": "0.187.0",
     "ws": "^8.20.0"
   },
   "engines": {

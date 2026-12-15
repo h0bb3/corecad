@@ -754,6 +754,16 @@ folders, reached by link. Eight commands, and `import` with a link.
   the page seals everything before it is sent (a key for each folder and
   file; AES-GCM), so the store cannot read a name, a model or a note, and
   never sees a link. A link is never made from a name.
+- **Cloud access.** The relay host can read links supplied through MCP. While
+  away it runs the share client there, using the supplied link in memory.
+  The project and private exports are saved unencrypted on that host until
+  you disconnect or turn the cloud off under Connect. Without a link,
+  list_shared reports the cloud project's version, without account keys.
+- **Away tools.** A screenshot uses headless CoreCAD. There is no live
+  selection. MCP exports over 64 KiB require download. While away this
+  returns a private fileId. Send GET to the configured MCP address with
+  header X-CoreCAD-File set to that ID. DELETE with the same header removes
+  the file. Keep the address secret.
 - **What a link may do** is kept by the store with it, and `list_shared`
   says it: `"view"` reads; `"edit"` also makes folders and files, saves,
   renames and uses the bin; `"owner"` also makes links of every kind and

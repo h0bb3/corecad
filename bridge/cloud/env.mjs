@@ -1,7 +1,7 @@
 // What CoreCAD's page code expects of a browser, for running it in Node (the cloud tab): a module
 // Worker (on worker_threads), localStorage (in memory: nothing is kept by it) and a location.
-// Nothing reaches the network from here: fetch and WebSocket are taken away (the cloud tab has no
-// shared folders), and the process is started without network rights where Node has them (pool.js).
+// Nothing reaches the network from here: fetch and WebSocket are taken away (link operations go through
+// restricted IPC), and the process is started without network rights where Node has them (pool.js).
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { hook } from './hooks.mjs';
 

@@ -27,6 +27,7 @@ const { createStore } = require('./store.js');
 function start({ port = 8787, base = '/CoreCAD', host = '127.0.0.1', relayOptions = {}, storeOptions = null } = {}) {
   const relay = createRelay(relayOptions);
   const store = storeOptions ? createStore(storeOptions) : null;
+  relayOptions.cloud?.setStore?.(store);
   const prefix = base.replace(/\/+$/, '').toLowerCase();
   const wss = new WebSocketServer({ noServer: true, maxPayload: relayOptions.maxMessageBytes ?? 8 * 1024 * 1024 });
 

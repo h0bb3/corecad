@@ -48,10 +48,14 @@ test('a cloud tab builds a part; a new one goes on from the project it was given
       assert.ok(!r.isError, `${name}: ${textOf(r)}`);
     }
     assert.ok(doc && Buffer.from(doc, 'base64')[0] === 0x1f, 'the project comes back packed (gzip)');
-    const shot = await run('screenshot');
-    assert.ok(shot.isError && /CoreCAD tab is away/.test(textOf(shot)), textOf(shot));
+    if (process.env.CORECAD_CHROME || process.env.BROWSER_BIN) {
+      const shot = await run('screenshot');
+      assert.ok(shot.content.some((c) => c.type === 'image' && c.data.startsWith('iVBOR')), textOf(shot));
+    }
     const shared = await run('list_shared');
-    assert.ok(shared.isError && /needs the CoreCAD tab/.test(textOf(shared)), textOf(shared));
+    assert.match(textOf(shared), /Supply a shared link/);
+    const selection = await run('get_selection');
+    assert.match(textOf(selection), /No browser tab/);
     assert.equal(cloud.running, 1);
     cloud.forget('T');
     assert.equal(cloud.running, 0);

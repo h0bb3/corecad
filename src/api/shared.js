@@ -20,13 +20,13 @@ const LINK = str('A link to a shared folder or file: an address that ends in #sh
 export const SHARE_TOOLS = [
   tool(
     'add_shared_folder',
-    'Makes a shared folder. In a folder: "in" is the folder\'s link, and it needs an edit or owner link. A top folder: leave "in" out when the person is signed in on this page (list_shared without a link says so); else "in" is a ticket that a person signed in at vibedit gets at https://vibedit.app/CoreCAD/folders (an agent cannot sign in: ask the person to sign in under Folders, or for a ticket). The answer for a top folder is its owner link, which can do everything; the page keeps it (for the person, when signed in), and it is the one link not to give out (share_link makes links to give out). Everything in the store is sealed in the browser: the store cannot read names or models.',
+    'Makes a shared folder. In a folder: "in" is the folder\'s link, and it needs an edit or owner link. A top folder: leave "in" out when the person is signed in on this page (list_shared without a link says so); else "in" is a ticket that a person signed in at vibedit gets at https://vibedit.app/CoreCAD/folders (an agent cannot sign in: ask the person to sign in under Folders, or for a ticket). The answer for a top folder is its owner link, which can do everything; the page keeps it (for the person, when signed in), and it is the one link not to give out (share_link makes links to give out). The store receives sealed data. The cloud host can read the model and links passed to the agent.',
     { in: str('The link of the folder it goes in, or a ticket for a top folder; left out: a top folder of the person signed in.'), name: str('Its name.') },
     ['name']
   ),
   tool(
     'list_shared',
-    'What a link opens: a folder with what is in it (each with its own link), or a file with its versions; its name, the folders above it up to the link\'s own, what the link may do ("view", "edit", "owner"), whether it is in the bin; and the links on it that this link may see (an owner link sees all, with their ids for remove_link). A link never reaches above the folder or file it was made for. Without a link: the places this page knows (the person\'s own folders and what was shared with them, kept for them when they are signed in, else in this browser), and whether they are signed in.',
+    'While away supply a link, since account and browser keys stay in the tab. What a link opens: a folder with what is in it (each with its own link), or a file with its versions; its name, the folders above it up to the link\'s own, what the link may do ("view", "edit", "owner"), whether it is in the bin; and the links on it that this link may see (an owner link sees all, with their ids for remove_link). A link never reaches above the folder or file it was made for. Without a link: the places this page knows (the person\'s own folders and what was shared with them, kept for them when they are signed in, else in this browser), and whether they are signed in.',
     { link: LINK },
     []
   ),
@@ -38,7 +38,7 @@ export const SHARE_TOOLS = [
   ),
   tool(
     'save_shared',
-    'Saves the open project in the store. "to" a folder, with a name: a new file, whose first version it is. "to" the file the open project was opened from (open_shared) or last saved to: a new version of it; refused when someone saved a newer version in the meantime, so that nothing of theirs is lost. Every version is kept.',
+    'Saves the open project in the store. While away the cloud uses the supplied link in memory. "to" a folder, with a name: a new file, whose first version it is. "to" the file the open project was opened from (open_shared) or last saved to: a new version of it; refused when someone saved a newer version in the meantime, so that nothing of theirs is lost. Every version is kept.',
     { to: LINK, name: str('The new file\'s name, when "to" is a folder.') },
     ['to']
   ),

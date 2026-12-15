@@ -1,6 +1,18 @@
 import { parse, serialize } from './doc/schema.js';
 const KEY =
   'corecad.autosave.v1' + (new URLSearchParams(location.search).has('test') ? '.test' : '');
+// A divergent browser revision survives a reload, independently of the current autosave.
+const prefix = KEY + '.conflict.';
+export function keepConflict(hash, packed) {
+  localStorage.setItem(prefix + hash, packed); // quota failure must stop sync before the current project changes
+}
+export function conflicts() {
+  try {
+    return Object.keys(localStorage).filter((k) => k.startsWith(prefix) && /^[a-f0-9]{64}$/.test(k.slice(prefix.length)));
+  } catch {
+    return [];
+  }
+}
 export function restore() {
   const text = localStorage.getItem(KEY);
   return text ? parse(text) : null;

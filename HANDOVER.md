@@ -3,6 +3,8 @@
 For the next agent, on 2026-11-29. `main` is clean, pushed and published
 (https://h0bb3.github.io/corecad/; `src/version.js` names the build).
 
+For cloud persistence, private downloads and headless rendering see [AGENTS.md](AGENTS.md) and [bridge/README.md](bridge/README.md). These supersede the original 24-hour handover notes.
+
 ## Read first
 
 - [docs/STATUS.md](docs/STATUS.md): where it stands, what is decided, what

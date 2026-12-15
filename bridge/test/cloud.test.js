@@ -46,7 +46,7 @@ async function host(options = {}) {
 }
 
 /** A signed-in tab: says `took`, and sends its project (a word) with each answer. `asleep`: takes nothing. */
-function tab(h, { code, cloud = true, auth = 'good', doc = 'tab', asleep = false } = {}) {
+function tab(h, { code, cloud = true, auth = 'good', doc = 'tab', asleep = false, ack = true } = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${h.port}/CoreCAD/ws`, { headers: { Origin: ORIGIN } });
   const t = { ws, code, doc, messages: [], asleep, epoch: 0 };
   t.got = (type) => t.messages.filter((m) => m.type === type);
@@ -64,7 +64,10 @@ function tab(h, { code, cloud = true, auth = 'good', doc = 'tab', asleep = false
       if (m.type === 'away') t.epoch = m.epoch;
       if (m.type === 'cloud') {
         t.epoch = m.epoch;
-        if (m.doc) t.doc = m.doc;
+        if (m.doc) {
+          t.doc = m.doc;
+          if (ack) t.send({ type: 'doc', epoch: t.epoch, doc: t.doc, received: m.received });
+        }
       }
       if (m.type === 'call' && !t.asleep) {
         t.send({ type: 'took', id: m.id });
@@ -111,7 +114,7 @@ test('a closed tab: the commands go on in the cloud on its project, and the tab 
     // the tab again (a reload, the same code): it gets the project as the cloud left it, and the calls are its own again
     const back = await h.tab({ code, doc: 'stale' }).ready;
     await until(() => back.got('cloud').length);
-    assert.deepEqual(back.got('cloud')[0], { type: 'cloud', epoch: 1, calls: 2, doc: 'tab+extrude+extrude+extrude' });
+    assert.deepEqual(back.got('cloud')[0], { type: 'cloud', epoch: 1, calls: 2, doc: 'tab+extrude+extrude+extrude', base: keyOf('tab+extrude'), received: keyOf('tab+extrude+extrude+extrude') });
     assert.equal(back.doc, 'tab+extrude+extrude+extrude');
     assert.deepEqual(h.cloud.forgotten, [keyOf(code)], 'its cloud tab stops');
     assert.equal(textOf(await c.callTool({ name: 'extrude', arguments: { distance: 4 } })), 'tab extrude');
@@ -198,7 +201,7 @@ test('forget: the copy goes at once, and a tab that does not take part never han
   }
 });
 
-test('a kept project goes keepMs after its tab was last connected', async () => {
+test('a kept project outlasts the former expiry timer', async () => {
   const h = await host({ keepMs: 250 }),
     code = newCode();
   try {
@@ -209,8 +212,8 @@ test('a kept project goes keepMs after its tab was last connected', async () => 
     await t.close();
     await wait(500);
     const r = await c.callTool({ name: 'extrude', arguments: {} });
-    assert.match(textOf(r), /No CoreCAD tab is connected/);
-    assert.deepEqual(h.cloud.forgotten, [keyOf(code)]);
+    assert.match(textOf(r), /cloud extrude/);
+    assert.deepEqual(h.cloud.forgotten, []);
     await c.close();
   } finally {
     await h.close();
@@ -255,6 +258,7 @@ test('kept on disk: a restart of the relay loses nothing, and no code is written
     const kept = fs.readFileSync(path.join(dir, files[0]), 'utf8');
     assert.ok(!kept.includes(code) && !files[0].includes(code), 'the code is the key: it is not on disk');
     assert.equal(JSON.parse(kept).identity, 'ann');
+    fs.writeFileSync(path.join(dir, files[0]), JSON.stringify({ ...JSON.parse(kept), at: Date.now() - 90 * 86400000 }));
     h = await host({ keepDir: dir });
     try {
       const c2 = await h.client(code);
@@ -274,7 +278,7 @@ test('kept on disk: a restart of the relay loses nothing, and no code is written
   }
 });
 
-test('a person keeps so many projects: the oldest go first', async () => {
+test('a person keeps so many projects: refuse a new project without evicting any', async () => {
   const h = await host({ maxKeptPerIdentity: 2 });
   try {
     const codes = [newCode(), newCode(), newCode()];
@@ -292,7 +296,31 @@ test('a person keeps so many projects: the oldest go first', async () => {
       answers.push(!(await c.callTool({ name: 'extrude', arguments: {} })).isError);
       await c.close();
     }
-    assert.deepEqual(answers, [false, true, true, true], "Ann's oldest went; Bob's is his own");
+    assert.deepEqual(answers, [true, true, false, true], "Ann keeps both projects; Bob's is his own");
+  } finally {
+    await h.close();
+  }
+});
+
+test('only the owner can replace a cloud tab and an interrupted sync is delivered again', async () => {
+  const h = await host(), code = newCode();
+  try {
+    const t = await h.tab({ code }).ready;
+    await until(() => h.relay.kept.projects === 1);
+    for (const auth of ['other', 'invalid']) await assert.rejects(h.tab({ code, auth }).ready);
+    assert.equal(t.ws.readyState, WebSocket.OPEN);
+    await t.close();
+    const c = await h.client(code);
+    await c.callTool({ name: 'extrude', arguments: {} });
+    const first = await h.tab({ code, ack: false }).ready;
+    await until(() => first.got('cloud').length);
+    first.send({ type: 'doc', doc: 'stale', epoch: first.epoch, received: 'wrong' });
+    await first.close();
+    const back = await h.tab({ code }).ready;
+    await until(() => back.got('cloud').length);
+    assert.equal(back.doc, 'tab+extrude');
+    await back.close();
+    await c.close();
   } finally {
     await h.close();
   }

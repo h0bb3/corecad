@@ -19,14 +19,13 @@ import shutil
 import socket
 import subprocess
 import sys
-import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from browser import Browser, ROOT  # noqa: E402
+from browser import Browser, ROOT, chrome_path  # noqa: E402
 
 
 
@@ -80,8 +79,8 @@ class Mcp:
         assert status == 202, status
         return hello
 
-    def call(self, name, **arguments):
-        return self.request('tools/call', {'name': name, 'arguments': arguments})
+    def call(self, tool, **arguments):
+        return self.request('tools/call', {'name': tool, 'arguments': arguments})
 
 
 LIVE_PAGE = 'https://h0bb3.github.io/corecad/?test=1&connect'
@@ -187,12 +186,15 @@ def run(p, relay_port=None):
     # while a command is being done it says which, and whether it changes the model: the whole model is built again here
     whole = ok(mcp.call('get_document'))
     assert told() == 'An agent is at work · last: get_document', told()
-    seen, done = set(), threading.Event()
-    worker = threading.Thread(target=lambda: (mcp.call('load_document', document=whole), done.set()))
-    worker.start()
-    while not done.is_set():
-        seen.add(p.js('document.getElementById("agent").className + " | " + document.getElementById("agent").textContent.trim()'))
-    worker.join()
+    # A fast rebuild can finish between two DevTools round trips. Observe each UI change in the page.
+    p.js("""(() => {
+        const e = document.getElementById('agent');
+        window.seenStatuses = [];
+        window.statusObserver = new MutationObserver(() => seenStatuses.push(e.className + ' | ' + e.textContent.trim()));
+        statusObserver.observe(e, {attributes:true, childList:true, subtree:true, characterData:true});
+    })()""")
+    ok(mcp.call('load_document', document=whole))
+    seen = set(p.js('statusObserver.disconnect(), seenStatuses'))
     assert 'agent busy | An agent is changing the model · load_document' in seen, seen
     assert told() == 'An agent is at work · last: load_document' and abs(ok(mcp.call('get_state'))['bodies'][0]['volume'] - 23360) < 0.01
     # the connection (its dialog is still open) lists what was done, newest first
@@ -298,7 +300,7 @@ def run(p, relay_port=None):
         assert len(ok(agent.call('get_state'))['parts']) == parts + 1
         assert 'The CoreCAD tab is away' in agent.call('corecad_status')['content'][0]['text']
         shot = agent.call('screenshot')
-        assert shot['isError'] and 'cloud tab' in shot['content'][-1]['text'], shot
+        assert any(c['type'] == 'image' and base64.b64decode(c['data']).startswith(b'\x89PNG') for c in shot['content']), str(shot)[:250]
         p.goto(page_in)
         p.wait(f'window.corecad && corecad.bridge.status === "on" && !corecad.bridge.away && !corecad.busy && corecad.run("get_state").then(s => s.result.parts.length === {parts + 1})', timeout=120)
         assert 'your agent worked on in the cloud: 3 commands' in p.js('document.getElementById("toast").textContent'), p.js('document.getElementById("toast").textContent')
@@ -318,6 +320,53 @@ def run(p, relay_port=None):
         assert len(ok(agent.call('get_state'))['parts']) == parts
         step('a frozen tab: the cloud takes the command; awake again, the tab takes the work back')
 
+        folder = ok(agent.call('add_shared_folder', name='Away'))['link']
+        view = ok(agent.call('share_link', link=folder, access='view'))['link']
+        p.js("""(() => {
+            const d = corecad.doc;
+            d.meta.name = 'Edited locally';
+            localStorage.setItem('corecad.autosave.v1.test', JSON.stringify(d));
+        })()""")
+        p.call('Page.navigate', url='about:blank')
+        time.sleep(0.5)
+        assert ok(agent.call('get_selection'))['tab'] == 'away'
+        engine = json.loads((ROOT / 'assets' / 'engine.corecad').read_text(encoding='utf-8'))
+        ok(agent.call('load_document', document=engine))
+        for _ in range(5):
+            item = ok(agent.call('export', format='step', download=True))
+            if item['bytes'] > 1048576:
+                break
+            ok(agent.call('import', format='corecad', content=engine))
+        assert item['bytes'] > 1048576 and 'text' not in item and 'base64' not in item, item.keys()
+        headers = {'X-CoreCAD-File': item['fileId']}
+        with urllib.request.urlopen(urllib.request.Request(fresh, headers=headers)) as response:
+            data = response.read()
+            assert 'no-store' in response.headers['Cache-Control']
+        try:
+            urllib.request.urlopen(urllib.request.Request(prefix + 'x' * 24, headers=headers))
+            raise AssertionError('export accessible through another MCP address')
+        except urllib.error.HTTPError as error:
+            assert error.code == 404
+        assert data.startswith(b'ISO-10303-21') and hashlib.sha256(data).hexdigest() == item['sha256']
+        assert agent.call('export', format='step').get('isError')
+        step(f"private STEP download ({len(data)} bytes), inline refused")
+        assert agent.call('save_shared', to=view, name='Denied').get('isError')
+        saved = ok(agent.call('save_shared', to=folder, name='Engine'))['saved']
+        assert ok(agent.call('save_shared', to=saved['link']))['saved']['version'] == 2
+        assert ok(agent.call('list_shared', link=saved['link']))['open_project']['saves_after'] == 2
+        step('away: link rights, save as a file, append a version and list it')
+        p.goto(page_in)
+        p.wait('window.corecad && corecad.bridge.status === "on" && !corecad.bridge.away && !corecad.busy && Object.keys(localStorage).some(k => k.includes(".conflict."))', timeout=120)
+        assert p.js('corecad.doc.meta.name') == engine['meta']['name']
+        ok(agent.call('undo'))
+        assert p.js('corecad.doc.meta.name') == 'Edited locally'
+        step('a conflict keeps the local version across sync and as an undo step')
+
+        p.goto(page_in)
+        p.wait('window.corecad && corecad.bridge.status === "on" && !corecad.busy', timeout=120)
+        p.click('#connect-button')
+        p.wait('!!document.querySelector("[data-modal^=recover-]")')
+        p.click('[data-modal="close"]')
         # turned off: the copy is forgotten, and a closed tab is a closed tab again
         p.click('#connect-button')
         p.wait('!!document.querySelector(".bridge-cloud input")')
@@ -340,7 +389,7 @@ def run(p, relay_port=None):
 
     # ---- it stays connected over a reload, because the person left it on
     p.click('[data-modal="close"]')
-    p.goto(page)
+    p.goto(page_in if local else page)
     p.wait('window.corecad && corecad.bridge.status === "on"', timeout=120)
     p.wait('!corecad.busy', timeout=120)
     assert p.js('corecad.bridge.address') == fresh
@@ -387,7 +436,7 @@ def main():
     store_dir, cloud_dir = tempfile.mkdtemp(prefix='corecad-store-'), tempfile.mkdtemp(prefix='corecad-cloud-')
     globals()['cloud_dir'] = cloud_dir
     relay = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')],
-                             env={**os.environ, 'PORT': str(port), 'ALLOW_LOCAL': '1', 'CLOUD': '1', 'TOOK_MS': '2500', 'STORE_DIR': store_dir, 'STORE_DEV': '1', 'CLOUD_DIR': cloud_dir},
+                             env={**os.environ, 'CORECAD_CHROME': os.environ.get('CORECAD_CHROME') or chrome_path(), 'PORT': str(port), 'ALLOW_LOCAL': '1', 'CLOUD': '1', 'TOOK_MS': '2500', 'STORE_DIR': store_dir, 'STORE_DEV': '1', 'CLOUD_DIR': cloud_dir},
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = relay.stdout.readline()

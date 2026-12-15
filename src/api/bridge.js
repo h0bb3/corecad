@@ -17,6 +17,7 @@ const DEFAULT_URL = 'wss://vibedit.app/CoreCAD/ws';
 
 export const INSTRUCTIONS =
   'CoreCAD is a parametric CAD program open in the user\'s browser tab; these tools work in that tab, on the model the user sees. ' +
+  'While away the signed-in cloud copy persists until Disconnect or opt-out. There is no live selection. Screenshots render on the server, export with download returns a private fileId (required over 64 KiB), and list_shared/save_shared use a supplied link. ' +
   'Units are millimetres, Z is up. Start with get_state. A project is made of parts; each part has its own history of features and its own place. ' +
   'The project, each part and group and each feature has a description: what it is, what it is for and why it is made so, as comments are in code. Read them in get_state before changing a model; write one for each thing you make (edit_document, edit_part, edit_feature with "description"), and keep them true when you change it: they are how the next agent, or the user, knows what the model is meant to do. ' +
   'There is one way to do each thing, and a solid is made in these steps: add_part (an empty part), add_sketch (an empty sketch on a plane of it, or on a flat face), add_to_sketch (shapes), then extrude, revolve, sweep (along a path sketch) or loft (through sketches at offsets); fillet and chamfer its edges, shell hollows it, mirror makes a half whole. ' +
@@ -66,6 +67,8 @@ export function toContent(answer) {
   if (!answer?.ok) return { isError: true, content: [{ type: 'text', text: String(answer?.error ?? 'The command failed.') }] };
   const r = answer.result,
     prefix = 'data:image/png;base64,';
+  if (r?.format && r.filename && !r.downloaded && r.bytes > 65536 && (r.text || r.base64))
+    return toContent({ ok: false, error: 'The inline export limit is 64 KiB. Ask for download: true.' });
   if (r && typeof r.png === 'string' && r.png.startsWith(prefix)) {
     const { png, ...rest } = r;
     return { content: [{ type: 'image', data: png.slice(prefix.length), mimeType: 'image/png' }, { type: 'text', text: JSON.stringify(rest) }] };
@@ -107,7 +110,7 @@ const MAX_ANSWER = 6e6; // the relay takes 8 MB; leave room
  * @param {() => string | null} [o.auth]   the person's sign-in, when they are signed in: the cloud stands in only then
  */
 /** onViewer(id, on): a page has begun or stopped watching this tab; onInput(id, data): what it sent (api/mirror.js). */
-export function createBridge({ run, tools, onChange = () => {}, onViewer = () => {}, onInput = () => {}, url = relayUrl(), keySuffix = '', doc = () => null, pack = async () => '', onCloud = () => {}, auth = () => null }) {
+export function createBridge({ run, tools, onChange = () => {}, onViewer = () => {}, onInput = () => {}, url = relayUrl(), keySuffix = '', doc = () => null, pack = async () => '', onCloud = () => {}, context = () => ({}), auth = () => null }) {
   const KEY_CODE = 'corecad.bridge.code' + keySuffix,
     KEY_ON = 'corecad.bridge.on' + keySuffix,
     KEY_CLOUD = 'corecad.bridge.cloud' + keySuffix;
@@ -153,6 +156,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
 
   state.cloud = read(KEY_CLOUD) !== '0';
   let epoch = 0, // handovers to the cloud, as the relay counts them: a project sent is of the latest one
+    sentContext = null,
     sentDoc = null, // the project as last sent
     docTimer = null;
   const sending = () => state.standIn && !state.away && ws?.readyState === WebSocket.OPEN;
@@ -161,15 +165,22 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
   async function packed() {
     const d = doc();
     if (!d || d === sentDoc) return null;
+    const socket = ws, current = epoch;
     const p = await pack(d);
+    if (socket !== ws || current !== epoch || !sending() || doc() !== d) return null;
     sentDoc = d;
     return p.length < MAX_ANSWER ? p : '';
   }
-  async function upload() {
+  async function upload(received) {
+    const socket = ws, current = epoch;
     clearTimeout(docTimer);
     if (!sending()) return;
     const p = await packed();
-    if (p !== null && sending()) say({ type: 'doc', doc: p || null, epoch });
+    if (!sending() || socket !== ws || current !== epoch) return;
+    const extra = context();
+    if (p !== null) say({ type: 'doc', doc: p || null, epoch, received, ...extra });
+    else if (JSON.stringify(extra) !== sentContext) say({ type: 'context', epoch, ...extra });
+    sentContext = JSON.stringify(extra);
   }
   // a tab in the background may be frozen at any moment: what it has goes now, and the relay is told
   if (typeof document !== 'undefined')
@@ -202,7 +213,8 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
           ...(state.cloud && auth() ? { cloud: true, auth: auth() } : {}),
         })
       );
-    socket.onmessage = (e) => {
+    socket.onmessage = async (e) => {
+      if (socket !== ws) return;
       let m;
       try {
         m = JSON.parse(e.data);
@@ -242,12 +254,20 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         changed();
         if (typeof document === 'undefined' || !document.hidden) say({ type: 'back' });
       } else if (m.type === 'cloud') {
-        // the project as the cloud left it (when it changed it): this tab has it again
-        state.away = false;
         epoch = Number(m.epoch) || 0;
+        if (m.doc) {
+          const applied = await onCloud(m);
+          if (socket !== ws) return;
+          if (!applied) {
+            state.note = 'Sync paused. Your cloud changes are safe. Reconnect to retry.';
+            wanted = false;
+            socket.close();
+            return;
+          }
+        }
+        state.away = false;
         sentDoc = null;
-        if (m.doc) onCloud({ doc: m.doc, calls: Number(m.calls) || 0 });
-        else upload();
+        await upload(m.received);
         changed();
       } else if (m.type === 'call') {
         if (state.standIn) say({ type: 'took', id: m.id });
@@ -276,11 +296,12 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     let late = null;
     if (sending()) {
       const p = await packed();
-      if (p !== null) Object.assign(out, { doc: p || null, epoch });
+      if (p !== null) Object.assign(out, { doc: p || null, epoch, ...context() });
+      else if (['set_view', 'set_section', 'set_xray', 'save_shared', 'open_shared'].includes(m.name)) await upload();
     }
     let payload = JSON.stringify(out);
     if (payload.length > MAX_ANSWER && 'doc' in out) {
-      late = { type: 'doc', doc: out.doc, epoch };
+      late = { type: 'doc', doc: out.doc, epoch, ...context() };
       delete out.doc;
       payload = JSON.stringify(out);
     }
@@ -387,6 +408,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     },
     /** The person signed in or out: the relay hears of it in a new hello. */
     relink() {
+      if (state.standIn && !auth() && !state.away) say({ type: 'forget' });
       if (wanted) this.connect();
       else changed();
     },

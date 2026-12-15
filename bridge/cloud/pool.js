@@ -35,12 +35,30 @@ function createCloud(options = {}) {
   /** key (the relay's, for a project) -> { child, calls: Map id -> { resolve, reject, timer }, seq, idle, last } */
   const tabs = new Map();
 
+  // A share call can only use the same three link-authorised operations as the page.
+  // Never forward a URL, cookie, identity or account token from the host.
+  async function share(t, m) {
+    const call = t.calls.get(m.id);
+    if (!call || !['save_shared', 'list_shared'].includes(call.name) ||
+        !(m.op === 'node' || (call.name === 'save_shared' && ['create', 'save'].includes(m.op)))) return;
+    let status = 503, data = '{}';
+    if (opt.store && typeof m.body === 'string' && m.body.length <= 24 * 1048576) {
+      const req = { method: 'POST', headers: {}, body: Buffer.from(m.body, 'base64') };
+      await opt.store.handle(req, { writeHead(n) { status = n; }, end(body) { data = String(body); } }, m.op);
+    }
+    if (t.child.connected) t.child.send({ type: 'store', status, data }, () => {});
+  }
+
   function spawn(code) {
     const env = { CORECAD_MAX_RSS_MB: String(opt.maxRssMb) };
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot; // Windows needs it
     const child = fork(opt.entry, [], { execPath: opt.node, execArgv: [...flags, '--max-old-space-size=768'], env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
     const t = { child, calls: new Map(), seq: 0, idle: null, last: Date.now() };
     child.on('message', (m) => {
+      if (m?.type === 'store') {
+        share(t, m).catch(() => t.child.kill());
+        return;
+      }
       const c = m?.type === 'result' && t.calls.get(m.id);
       if (!c) return;
       t.calls.delete(m.id);
@@ -86,7 +104,9 @@ function createCloud(options = {}) {
 
   return {
     /** Runs a command on the project with this code. `doc`: the project as the relay keeps it (packed). */
-    run(code, doc, name, args) {
+    setStore(store) { opt.store = store; },
+    run(code, doc, name, args, context = {}) {
+      if (name === 'screenshot') return require('./render').render(doc, context.scene, args);
       let t = tabs.get(code);
       if (!t) {
         if (!place()) return Promise.reject(new Error('the cloud is full just now: try again in a few minutes, or open the CoreCAD tab'));
@@ -100,8 +120,8 @@ function createCloud(options = {}) {
           reject(new Error(`no answer within ${Math.round(opt.callTimeoutMs / 1000)} s`));
           stop(code);
         }, opt.callTimeoutMs);
-        t.calls.set(id, { resolve, reject, timer });
-        t.child.send({ type: 'call', id, name, arguments: args, doc });
+        t.calls.set(id, { resolve, reject, timer, name });
+        t.child.send({ type: 'call', id, name, arguments: args, doc, context });
       });
     },
     /** The cloud tab for this code stops (the person's tab has the project again). */
