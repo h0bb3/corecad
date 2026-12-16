@@ -131,7 +131,8 @@ Node, on the project as the tab last sent it.
   over. A `go` that comes later than half of `asks` after the tab asked may
   have waited out a freeze, so the tab asks again (t608). A `go` is a lease:
   the relay gives no call to the cloud until half of `asks` (and 250 ms)
-  after its last `go`.
+  after its last `go`. A tab that asks about the same call a fifth time
+  hears `gone`, and the call goes to the cloud.
 - With `keepDir` (`CLOUD_DIR` for `server.js`) each kept project is also a
   file, `<sha256 of the code>.json` ({ v, doc, identity, epoch, fresh,
   base, calls, at, tools, instructions, opened, scene, files }), atomically replaced before success and

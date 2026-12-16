@@ -523,14 +523,27 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     socket.onerror = () => {};
   }
 
-  async function answer(socket, m) {
-    if (socket !== ws) return; // this connection is over: the relay gave its calls to the cloud or told the agent
-    const started = Date.now();
-    let result;
+  // One call at a time, each after the one before it has been answered. A call whose connection is over by its turn
+  // is not started: the relay has given it to the cloud, or told the agent (t608).
+  let turn = Promise.resolve();
+  function answer(socket, m) {
     asked.push(m);
     state.busy = asked.length;
     state.running = asked[0].name; // commands are done one at a time, in the order they were asked
     changed();
+    const mine = turn.then(() => {
+      if (socket === ws) return answerNow(socket, m);
+      asked.splice(asked.indexOf(m), 1);
+      state.busy = asked.length;
+      state.running = asked[0]?.name ?? null;
+      changed();
+    });
+    turn = mine.catch(() => {});
+    return mine;
+  }
+  async function answerNow(socket, m) {
+    const started = Date.now();
+    let result;
     try {
       // Only the commands that were announced; run() refuses anything else by name anyway.
       result = toContent(tools.some((t) => t.name === m.name) ? await run(m.name, m.arguments ?? {}) : { ok: false, error: `CoreCAD has no tool "${m.name}".` });

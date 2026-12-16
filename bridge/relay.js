@@ -671,12 +671,18 @@ function createRelay(options = {}) {
       if (m?.type === 'took') {
         // the tab has the call: it is awake. A tab that asks runs it only on `go`: while the call is still the tab's
         // to do. One the cloud took meanwhile (the tab was frozen with it), or that ran out, is `gone` (t608).
+        // Asked again: its last `go` came too late for it. A few times that starts its time to answer again (it is
+        // awake); after that the call is the cloud's (`gone`, and handed over once the last `go`'s lease is out), so a
+        // tab whose every `go` comes too late leaves it to the cloud, not to the call's time-out.
         const p = room.pending.get(m.id),
-          go = !!p && !room.away;
+          again = !!p && p.took && m.ask === true,
+          spent = again && p.rearmed >= 3,
+          go = !!p && !room.away && !spent;
         if (m.ask === true && go) room.leaseUntil = Math.max(room.leaseUntil ?? 0, Date.now() + goMs() + 250);
         if (m.ask === true) send(ws, { type: go ? 'go' : 'gone', id: m.id });
-        // each `go` starts the hidden tab's time to answer again: a tab that asks again is awake
-        if (go && (!p.took || m.ask === true)) {
+        if (spent && !room.away) handover(room, () => room.pending.get(m.id) === p);
+        if (go && (!p.took || again)) {
+          if (again) p.rearmed++;
           p.took = true;
           if (room.hidden) p.hurry();
         }
@@ -731,9 +737,11 @@ function createRelay(options = {}) {
     return new Promise((resolve) => {
       const id = ++room.seq,
         timers = [];
-      let hurried = null;
+      let hurried = null,
+        armed = 0;
       const p = {
         took: false,
+        rearmed: 0,
         done(result) {
           timers.forEach(clearTimeout);
           clearTimeout(hurried);
@@ -743,7 +751,8 @@ function createRelay(options = {}) {
         /** The tab has it but is hidden: it may be frozen before it answers. */
         hurry() {
           clearTimeout(hurried);
-          if (handsOver(room)) hurried = setTimeout(() => handover(room, () => room.pending.get(id) === p), opt.hiddenAnswerMs);
+          const mine = ++armed; // a handover this arming put off for a lease does not outlive a newer arming
+          if (handsOver(room)) hurried = setTimeout(() => handover(room, () => room.pending.get(id) === p && armed === mine), opt.hiddenAnswerMs);
         },
         /** The cloud does it instead. */
         move() {

@@ -228,6 +228,35 @@ test('two calls while frozen after asking about the first: done once each, in th
   }
 });
 
+test('a call waiting behind a slow one is not started once its connection is gone (t608)', async (t) =>
+  scene(t, async (s) => {
+    const order = [];
+    let open;
+    const gate = new Promise((r) => (open = r));
+    const b = await connected(s.dir, s.port, { token: 'good' }, { run: async (name, args) => (order.push(args.n), args.n === 'A' && (await gate), { ok: true, result: { n: args.n } }) });
+    const sock = sockets.at(-1);
+    const call = async (n) => {
+      const c = new Client({ name: 'test-client', version: '1.0.0' });
+      await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${s.port}/CoreCAD/mcp/${b.state.code}`)));
+      try {
+        return textOf(await c.callTool({ name: 'extrude', arguments: { n } }));
+      } finally {
+        await c.close();
+      }
+    };
+    const a = call('A');
+    await until(() => order.length === 1);
+    const second = call('B');
+    await until(() => b.state.busy === 2); // B has its `go` and waits behind A
+    sock.terminate(); // the connection breaks: the relay gives A and B to the cloud
+    assert.match(await second, /^Note: the CoreCAD tab is away|cloud extrude/);
+    await a;
+    open();
+    await wait(300);
+    assert.deepEqual(order, ['A'], 'B, the cloud\'s now, is not done in the tab too');
+    b.disconnect();
+  }));
+
 test('New address while the bridge is down: the old address stops working once it is back', async (t) =>
   scene(t, async (s) => {
     const who = { token: 'good' };

@@ -280,6 +280,33 @@ test('a hidden tab that asks again gets its time to answer again: the first `go`
   }
 });
 
+test('a hidden tab whose every `go` comes too late leaves the call to the cloud, not to its time-out (t608)', async () => {
+  const h = await host({ tookMs: 1000, hiddenAnswerMs: 1500, callTimeoutMs: 20_000 }),
+    code = newCode();
+  try {
+    const t = await asker(h, code).ready;
+    t.send({ type: 'hidden', on: true });
+    const c = await h.client(code);
+    t.answerGo = false; // each `go` reaches it too late, so it asks again, and again
+    const started = Date.now();
+    const a = c.callTool({ name: 'extrude', arguments: { n: 'A' } });
+    await until(() => t.calls?.size === 1);
+    const [id] = t.calls.keys();
+    const again = setInterval(() => t.send({ type: 'took', id, ask: true }), 700);
+    try {
+      assert.match(textOf(await a), /cloud extrude/);
+    } finally {
+      clearInterval(again);
+    }
+    assert.ok(Date.now() - started < 12_000, 'well before callTimeoutMs');
+    assert.equal(h.cloud.runs.length, 1);
+    await c.close();
+    await t.close();
+  } finally {
+    await h.close();
+  }
+});
+
 test('forget: the copy goes at once, and a tab that does not take part never hands over', async () => {
   const h = await host();
   try {
