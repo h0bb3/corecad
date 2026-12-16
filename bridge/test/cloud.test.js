@@ -245,7 +245,7 @@ test('kept on disk: a restart of the relay loses nothing, and no code is written
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-kept-')),
     code = newCode();
   try {
-    let h = await host({ keepDir: dir });
+    let h = await host({ keepDir: dir, dormantAfterMs: 0 });
     const t = await h.tab({ code }).ready;
     const c = await h.client(code);
     await c.callTool({ name: 'extrude', arguments: {} });
@@ -258,8 +258,9 @@ test('kept on disk: a restart of the relay loses nothing, and no code is written
     const kept = fs.readFileSync(path.join(dir, files[0]), 'utf8');
     assert.ok(!kept.includes(code) && !files[0].includes(code), 'the code is the key: it is not on disk');
     assert.equal(JSON.parse(kept).identity, 'ann');
+    // 90 days old: kept as it was (with resting addresses off here; test/owner.test.js has them on)
     fs.writeFileSync(path.join(dir, files[0]), JSON.stringify({ ...JSON.parse(kept), at: Date.now() - 90 * 86400000 }));
-    h = await host({ keepDir: dir });
+    h = await host({ keepDir: dir, dormantAfterMs: 0 });
     try {
       const c2 = await h.client(code);
       assert.match(textOf(await c2.callTool({ name: 'extrude', arguments: {} })), /cloud extrude on tab\+extrude$/, 'after the restart, on the project as it was');

@@ -13,6 +13,13 @@
 // and change the CAD model open in it; they cannot do anything else in the
 // browser). It is never written to disk here and not logged.
 //
+// A signed-in person also reaches their kept projects without a code (t551): a socket whose first message
+// is `owner` (with their sign-in, from an allowed page, like a tab's hello) lists them by an id that is not
+// the code (`copies`), hands one over (`copy`: its packed project, to download or open), or deletes it
+// (`deleted`). Only the identity that kept a project sees or touches it. And a kept project's address RESTS
+// after `dormantAfterMs` without a tab or a call: the MCP address then refuses work in the cloud until the
+// tab connects again, and the project stays for its owner. Nothing is deleted by time.
+//
 // A tab may also be WATCHED: another page (a headset, a phone) connects with the same code
 // and says `watch`. What the tab shows goes to its viewers, and what a viewer points at goes
 // to the tab. The relay does not read either: it only passes them on. A viewer has no tools.
@@ -36,6 +43,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const zlib = require('node:zlib');
 
 if (typeof globalThis.crypto === 'undefined' || typeof globalThis.crypto.randomUUID !== 'function') {
   globalThis.crypto = require('node:crypto').webcrypto; // the SDK's transport expects it
@@ -73,6 +81,8 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ..
  * @param {number} [options.hiddenAnswerMs]  a hidden tab that took a call must answer it this soon
  * @param {number} [options.maxKept]         how many projects may be kept
  * @param {number} [options.maxKeptBytes]    how much they may take in all
+ * @param {number} [options.dormantAfterMs]  a kept project's address rests after this long without a tab or a call
+ *   (0: never); the project stays
  */
 function createRelay(options = {}) {
   const opt = {
@@ -98,6 +108,7 @@ function createRelay(options = {}) {
     keepDir: null,
     maxKeptPerIdentity: 10,
     maxKeptBytesPerIdentity: 32 * 1024 * 1024,
+    dormantAfterMs: 30 * 24 * 3600 * 1000,
     ...options,
   };
   /** code -> { code, ws, tools, instructions, pending: Map, seq, alive, since } */
@@ -221,7 +232,9 @@ function createRelay(options = {}) {
   function callCloud(key, name, args) {
     const k = opt.cloud ? kept.get(key) : null;
     if (!k?.doc) return Promise.resolve(text(`No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true));
+    if (resting(k)) return Promise.resolve(text(RESTING, true));
     k.busy++;
+    k.at = Date.now(); // a call is a use: the address does not rest while an agent works through it
     const job = k.queue.then(async () => {
       try {
         if (kept.get(key) !== k) throw Error('Disconnected');
@@ -289,6 +302,9 @@ function createRelay(options = {}) {
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   };
   const HOW = `Open ${opt.homepage} in a browser, choose Connect, and keep that tab open.`;
+  /** The address of a kept project rests when neither its tab nor an agent has used it for dormantAfterMs. */
+  const resting = (k) => !!opt.dormantAfterMs && !k.connected && Number.isFinite(k.at) && Date.now() - k.at > opt.dormantAfterMs;
+  const RESTING = `This address has not been used for a long time and rests: its project is kept for its owner, but nothing runs here until the CoreCAD tab connects again. ${HOW}`;
 
   function originAllowed(origin) {
     if (opt.origins.includes(origin)) return true;
@@ -418,6 +434,75 @@ function createRelay(options = {}) {
     return room;
   }
 
+  /** The id a person sees for a kept project: from its key, so that neither the code nor the key is shown. */
+  const copyId = (key) => createHash('sha256').update('corecad-copy:' + key).digest('hex').slice(0, 32);
+  const names = new WeakMap();
+  /** The project's name, read from its packed document (gzip, base64), once for each version of it. */
+  function nameOf(k) {
+    const was = names.get(k);
+    if (was?.doc === k.doc) return was.name;
+    let name = '';
+    try {
+      const d = JSON.parse(zlib.gunzipSync(Buffer.from(k.doc, 'base64'), { maxOutputLength: 64 * 1024 * 1024 }).toString('utf8'));
+      name = String(d?.meta?.name ?? '').slice(0, 120);
+    } catch {
+      /* not a document the relay can read: no name */
+    }
+    names.set(k, { doc: k.doc, name });
+    return name;
+  }
+  /** A signed-in person asks about their kept projects (t551): `op` list, get (with `id`) or delete (with `id`).
+   *  One question a socket; the answer, then the relay closes it. */
+  function sayOwner(ws, m) {
+    let who = null;
+    if (cloudOffered && typeof m.auth === 'string' && m.auth.length <= 4096)
+      try {
+        who = opt.identify(m.auth) || null;
+      } catch {
+        who = null;
+      }
+    if (!who) return close(ws, 4403, 'Sign in to see your cloud copies.');
+    const mine = [...kept].filter(([, k]) => k.identity === who && k.doc);
+    const found = typeof m.id === 'string' ? mine.find(([key]) => copyId(key) === m.id) : null;
+    const done = (message) => {
+      send(ws, message);
+      close(ws, 1000, 'done');
+    };
+    if (m.op === 'list')
+      return done({
+        type: 'copies',
+        dormantAfterMs: opt.dormantAfterMs || 0,
+        copies: mine.map(([key, k]) => ({
+          id: copyId(key),
+          name: nameOf(k),
+          at: k.at,
+          bytes: k.doc.length,
+          exports: Object.keys(k.files ?? {}).length,
+          connected: !!k.connected,
+          fresh: !!k.fresh, // the cloud changed it since a tab last had it
+          resting: resting(k),
+        })),
+      });
+    if (!found) return close(ws, 4404, 'No such cloud copy of yours.');
+    const [key, k] = found;
+    if (m.op === 'get') return done({ type: 'copy', id: m.id, name: nameOf(k), doc: k.doc });
+    if (m.op === 'delete') {
+      const room = [...rooms.values()].find((r) => r.key === key);
+      try {
+        forget(key);
+      } catch {
+        return close(ws, 4413, 'Cannot delete the cloud copy.');
+      }
+      if (room) {
+        // as when that tab says `forget`: it is no longer stood in for, and gets back what the cloud did
+        room.cloud = false;
+        if (room.away) giveBack(room, k);
+      }
+      return done({ type: 'deleted', id: m.id });
+    }
+    return close(ws, 4400, 'Ask for list, get or delete.');
+  }
+
   /** A tab has connected. `ws` is an accepted socket of the `ws` package; `req` its upgrade request. */
   function acceptBrowser(ws, req) {
     if (!originAllowed(String(req?.headers?.origin ?? ''))) return close(ws, 4403, 'this page may not use the bridge');
@@ -446,6 +531,7 @@ function createRelay(options = {}) {
       if (!room) {
         clearTimeout(waiting);
         if (m?.type === 'watch') viewer = sayWatch(ws, m);
+        else if (m?.type === 'owner') sayOwner(ws, m);
         else room = sayHello(ws, m);
         return;
       }
@@ -553,6 +639,7 @@ function createRelay(options = {}) {
         `A CoreCAD tab is connected (for ${Math.round((Date.now() - now.since) / 1000)} s) with ${now.tools.length} tools. Start with get_state.` +
         (handsOver(now) ? ' If the tab goes away (closed, asleep, or in the background on a phone), the commands go on in the cloud tab, on the same project.' : '')
       );
+    if (k?.doc && resting(k) && !now) return RESTING;
     if (k?.doc)
       return `The CoreCAD tab is away${now ? ' and coming back' : ''}. Its project is in the cloud tab, where the tools work on it as in the tab, including screenshots, private export downloads and list_shared/save_shared with a link. There is no live selection. The project is saved until Disconnect or cloud opt-out and syncs when the tab returns.`;
     return `No CoreCAD tab is connected to this address. ${HOW}`;

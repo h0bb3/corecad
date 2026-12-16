@@ -1519,6 +1519,13 @@ main {
   color: light-dark(#5d7378, #97afb4);
   font-family: Consolas, monospace;
 }
+.cloud-copies {
+  font-family: inherit;
+  font-size: 12px;
+}
+.cloud-copies li {
+  margin: 0 0 10px;
+}
 .bridge-recent li.refused {
   color: light-dark(#a8572c, #e58e64);
 }

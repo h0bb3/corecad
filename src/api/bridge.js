@@ -645,6 +645,42 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       if (forgetList().length) flush(); // a deletion the person asked for, from an earlier visit
       if (read(KEY_ON) === '1') this.connect();
     },
+    /** The signed-in person's cloud copies, also those of codes this browser no longer has (t551): `op` list, get
+     *  (with `id`) or delete (with `id`). Resolves with the relay's answer; rejects with a sentence for the person. */
+    copies(op, id) {
+      return new Promise((resolve, reject) => {
+        const a = auth();
+        if (!a) return reject(Error('Sign in under Folders to see your cloud copies.'));
+        let socket,
+          answer = null;
+        try {
+          socket = new WebSocket(url);
+        } catch {
+          return reject(Error('The bridge cannot be reached.'));
+        }
+        const guard = setTimeout(() => socket.close(), 20000);
+        socket.onopen = () => socket.send(JSON.stringify({ type: 'owner', op, ...(id ? { id } : {}), auth: a }));
+        socket.onmessage = (e) => {
+          try {
+            answer = JSON.parse(e.data);
+          } catch {
+            /* not for us */
+          }
+        };
+        socket.onclose = (e) => {
+          clearTimeout(guard);
+          if (answer) return resolve(answer);
+          // a relay from before t551 takes the question for a hello without a code
+          reject(Error(e.code === 4401 ? 'This server does not list cloud copies yet.' : e.code === 4404 ? 'That cloud copy is gone.' : e.reason ? e.reason : 'The bridge cannot be reached.'));
+        };
+        socket.onerror = () => {};
+      });
+    },
+    /** The id the relay shows for this address's own copy (relay.js copyId), to mark it in the list. */
+    async copyId() {
+      const hex = async (t) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t))), (b) => b.toString(16).padStart(2, '0')).join('');
+      return (await hex('corecad-copy:' + (await hex(code)))).slice(0, 32);
+    },
     /** Tries the waiting deletions again now (the Connect dialog's Retry). */
     retryForget() {
       forgetTry = 0;

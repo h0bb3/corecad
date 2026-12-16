@@ -5455,7 +5455,7 @@ function cloudChoice(b) {
   return `<label class="bridge-cloud" title="Your agent works on when this tab is closed, asleep or in the background: on the server, on a copy of this project"><input type="checkbox" data-modal="cloud" ${b.cloud ? 'checked' : ''} title="Let the cloud stand in for this tab" />
     <span><b>Keep working when this tab is away</b>: The server can read your model and links given to the agent. It keeps the model and private exports unencrypted until you turn this off or disconnect. Changes sync when you return. If both copies changed, the cloud version opens and your local copy stays here for download.</span></label>${
     b.status === 'on' && b.cloud && !b.standIn ? '<p class="bridge-note">The server did not take your sign-in for this: sign out and in again under Folders.</p>' : ''
-  }`;
+  }<p class="bridge-note">The server keeps a copy for each address you used with the cloud, also ones this browser has lost. <button class="start-link" data-modal="copies" title="List the cloud copies kept for your sign-in: download, open or delete them, also those of addresses this browser no longer has">Your cloud copies</button></p>`;
 }
 function connectBody(b) {
   const cloud = cloudOn(b);
@@ -5522,6 +5522,7 @@ function openConnect() {
         openConnect();
       } else if (action === 'forget-retry') bridge.retryForget();
       else if (action === 'signin') share?.signIn();
+      else if (action === 'copies') openCopies();
       else closeModal();
     },
     true
@@ -5552,6 +5553,84 @@ function openConnect() {
   }
 }
 const qrMade = new Map();
+/** The signed-in person's cloud copies (t551): each address they used with the cloud, also ones this browser has
+ *  lost. Download it, open it here (one undo step), or delete it: its address then stops working. */
+async function openCopies(list = null, error = '') {
+  const show = (body) =>
+    showModal(
+      'Your cloud copies',
+      body,
+      '<button data-modal="back" title="Back to the connection">Back</button><button data-modal="close" class="primary" title="Close this dialog · Esc">Close</button>',
+      copiesAction,
+      true
+    );
+  if (!list && !error) {
+    show('<p class="bridge-status connecting" role="status"><i></i>Asking the server…</p>');
+    modal.kind = 'copies';
+    try {
+      const [answer, mine] = await Promise.all([bridge.copies('list'), bridge.copyId()]);
+      list = (answer.copies ?? []).map((c) => ({ ...c, mine: c.id === mine }));
+      list.restDays = Math.round((answer.dormantAfterMs ?? 0) / 86400000);
+    } catch (e) {
+      error = e.message;
+    }
+    if (modal?.kind !== 'copies') return; // closed meanwhile
+  }
+  copiesShown = list ?? [];
+  const day = (t) => new Date(t).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+  const rows = (list ?? [])
+    .map((c) => {
+      const notes = [
+        c.mine ? 'this address' : '',
+        c.connected ? 'a tab is connected' : '',
+        c.resting ? 'resting: its address does nothing until its tab connects again' : '',
+        c.fresh ? 'has cloud work no tab has yet' : '',
+      ].filter(Boolean);
+      return `<li class="cloud-copy"><b>${esc(c.name || 'Untitled')}</b> · last used ${esc(day(c.at))} · ${Math.max(1, Math.round(c.bytes / 1024))} KB${c.exports ? ` · ${c.exports} ${c.exports === 1 ? 'export' : 'exports'}` : ''}${
+        notes.length ? `<br><span class="hint">${esc(notes.join(' · '))}</span>` : ''
+      }<br><button class="start-link" data-modal="copy-get-${c.id}" title="Download this project as a .corecad file">Download</button> · <button class="start-link" data-modal="copy-open-${c.id}" title="Open this project here, in place of the one open now (Undo takes it back). Save it under Folders to keep it there.">Open here</button>${
+        c.mine
+          ? ' · <span class="hint">to delete it, turn the cloud off above</span>'
+          : ` · <button class="start-link" data-modal="copy-delete-${c.id}" title="Delete this copy and its exports from the server. Its address stops working.">Delete</button>`
+      }</li>`;
+    })
+    .join('');
+  show(
+    error
+      ? `<p class="bridge-note" role="alert">${esc(error)}</p>`
+      : `<p>The server keeps these projects for your sign-in. An address you no longer have still reaches its copy, so delete the ones you do not use: download or open one first to keep it, then save it under Folders.${
+          list.restDays ? ` An address nobody has used for ${list.restDays} days rests: the project stays, but nothing runs there until its tab connects again.` : ''
+        }</p>${rows ? `<ul class="bridge-recent cloud-copies">${rows}</ul>` : '<p class="hint">None.</p>'}`
+  );
+  modal.kind = 'copies';
+}
+let copiesShown = [];
+async function copiesAction(action) {
+  if (action === 'back') return closeModal(), openConnect();
+  const m = /^copy-(get|open|delete)-([0-9a-f]{32})$/.exec(action);
+  if (!m) return closeModal();
+  const [, op, id] = m,
+    c = copiesShown.find((x) => x.id === id);
+  if (!c) return;
+  try {
+    if (op === 'delete') {
+      if (!confirm(`Delete the cloud copy "${c.name || 'Untitled'}" for good? Download it first if you want to keep it. Its address stops working.`)) return;
+      await bridge.copies('delete', id);
+      toast('The cloud copy is deleted, and its address no longer works.');
+      return openCopies();
+    }
+    const { doc, name } = await bridge.copies('get', id);
+    const d = parseDoc(await gunzipText(doc));
+    if (op === 'get') return download(projectBlob(d), filename(d) + ' (cloud copy).corecad');
+    if (editor || draft || mover) return toast('Finish your edit first.');
+    if (!confirm(`Open "${name || 'Untitled'}" here, in place of the project open now? Undo takes it back.`)) return;
+    if (!store.commit(d, 'A cloud copy, opened')) store.open(d);
+    closeModal();
+    toast('The cloud copy is open. Save it under Folders to keep it there.');
+  } catch (e) {
+    toast('Could not do it: ' + e.message);
+  }
+}
 let qrShown = false, // the person asked to see the watching page's code in this dialog
   qrFor = ''; // for this code
 /** What is pasted into an agent's chat: the address and what it is, so that the agent adds it itself or, where

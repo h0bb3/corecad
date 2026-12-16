@@ -13,7 +13,8 @@
 // STORE_DIR: where the store keeps its files; without it there is no store.
 // CLOUD=1: commands go on in a cloud tab when a signed-in tab is away (cloud/pool.js; needs `npm install`
 // here, with the CoreCAD checkout this is part of). Signed in, here: STORE_DEV=1 and a sign-in "dev" or
-// "dev.<anything>". CLOUD_DIR: where the projects are kept (else in memory only).
+// "dev.<anything>". CLOUD_DIR: where the projects are kept (else in memory only). DORMANT_DAYS: a kept project's
+// address rests after so many days without a tab or a call (default 30; 0: never); the project stays.
 // STORE_DEV=1: "Authorization: Bearer dev" (or "Bearer dev.<anything>", a sign-in as the page keeps one) is a
 // signed-in person (development, tests).
 // Put it behind TLS (a reverse proxy): the code in the address is the key.
@@ -119,6 +120,7 @@ if (require.main === module) {
             identify: (token) => (process.env.STORE_DEV === '1' && /^dev(\.[A-Za-z0-9_.-]+)?$/.test(token) ? 'dev' : null),
             ...(process.env.CLOUD_DIR ? { keepDir: process.env.CLOUD_DIR } : {}),
             ...(process.env.TOOK_MS ? { tookMs: Number(process.env.TOOK_MS) } : {}),
+            ...(process.env.DORMANT_DAYS ? { dormantAfterMs: Number(process.env.DORMANT_DAYS) * 86400000 } : {}),
           }
         : {}),
     },
