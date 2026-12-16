@@ -52,7 +52,7 @@ const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 /** A code: 20 to 64 URL-safe characters. Short codes are refused: they could be guessed. */
 const CODE_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;

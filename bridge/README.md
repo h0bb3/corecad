@@ -252,6 +252,9 @@ decides is who may do what:
 | relay | `{ type: 'viewer', id, on }` a page has begun or stopped watching |
 | tab | `{ type: 'show', data, to? }` for its viewers (for one of them): passed on as it is |
 | relay | `{ type: 'input', from, data }` what a viewer sent |
+| tab | `{ type: 'forget' }` the cloud is off, or Disconnect: the kept copy goes now |
+| relay | `{ type: 'forgot' }` the copy is gone; until it hears this, the tab keeps the code on its list of copies to delete |
+| relay | `{ type: 'deleted' }`, then close 4410: since 0.6.0, its owner deleted this copy elsewhere; the tab takes a new address |
 
 Between a watching page and the relay:
 
@@ -269,3 +272,34 @@ A relay before 0.2.0 closes a `watch` with 4401; the tab sees no `viewers` in
 The relay closes a tab with a reason: 4400 bad hello, 4401 no valid code,
 4403 page not allowed, 4408 no hello in time, 4409 replaced, 4413 message too
 large, 4429 full.
+
+## Cloud copies by sign-in (relay 0.6.0)
+
+A signed-in person reaches their kept projects without a code: a socket to
+`{base}/ws` whose first message is `owner` (from an allowed page, like a
+tab's hello) asks one question, gets one answer, and is closed. A copy is
+named by an `id` that is not the code (a hash of the kept key), and only the
+identity that kept a project sees or touches it.
+
+| From | Message |
+|---|---|
+| page | `{ type: 'owner', auth, op: 'list' }` |
+| relay | `{ type: 'copies', dormantAfterMs, copies: [{ id, name, at, bytes, exports, connected, fresh, resting }] }` |
+| page | `{ type: 'owner', auth, op: 'get', id }` |
+| relay | `{ type: 'copy', id, name, doc }` the packed project (gzip, base64), to download or open |
+| page | `{ type: 'owner', auth, op: 'delete', id }` |
+| relay | `{ type: 'deleted', id }` the copy and its address are gone |
+
+The relay closes an `owner` socket with 4403 when the sign-in is missing or
+not valid (or the relay keeps no cloud copies), 4404 when the id is not a
+copy of this person's, 4400 for an `op` other than list, get or delete, and
+4413 when the copy cannot be deleted. A tab connected under a deleted copy's
+address, elsewhere, hears `deleted` and is closed with 4410.
+
+**Addresses rest.** A kept project's address rests after `dormantAfterMs`
+without a tab or a call (`DORMANT_DAYS` for `server.js`: default 30, 0 never).
+A resting address refuses work in the cloud: tool calls answer with an error
+that says so, `corecad_status` says it rests, and GET or DELETE of an export
+answers 423. A code and a file id do not wake it; only its tab connecting
+again does. Nothing is deleted by time: the project stays for its owner, who
+sees `resting` in the list.
