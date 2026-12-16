@@ -438,3 +438,27 @@ test('a copy left behind before t554, with the tab off: New address without conn
     b.renew();
     assert.equal(b.state.forgetting, 0, 'a code this page just made, never connected, holds nothing');
   }));
+
+test('its owner deletes this address\'s copy from another tab: this tab is told, and takes a new address', async (t) =>
+  scene(t, async (s) => {
+    const who = { token: 'good' };
+    const b = await connected(s.dir, s.port, who);
+    const old = b.state.code;
+    const ownerAsk = (m) =>
+      new Promise((resolve) => {
+        const ws = new globalThis.WebSocket(`ws://127.0.0.1:${s.port}/CoreCAD/ws`);
+        let answer = null;
+        ws.on('open', () => ws.send(JSON.stringify({ type: 'owner', auth: 'good', ...m })));
+        ws.on('message', (d) => (answer = JSON.parse(String(d))));
+        ws.on('close', () => resolve(answer));
+      });
+    const [copy] = (await ownerAsk({ op: 'list' })).copies;
+    assert.ok(copy.connected);
+    await ownerAsk({ op: 'delete', id: copy.id });
+    await until(() => b.state.status === 'off');
+    assert.notEqual(b.state.code, old, 'a new address');
+    assert.match(b.state.note, /deleted with its cloud copy/);
+    assert.equal(b.state.forgetting, 0);
+    assert.ok(!keptFile(s.dir, old));
+    assert.match(textOf(await ask(s.port, old)), /No CoreCAD tab is connected/);
+  }));

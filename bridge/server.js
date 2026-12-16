@@ -120,7 +120,7 @@ if (require.main === module) {
             identify: (token) => (process.env.STORE_DEV === '1' && /^dev(\.[A-Za-z0-9_.-]+)?$/.test(token) ? 'dev' : null),
             ...(process.env.CLOUD_DIR ? { keepDir: process.env.CLOUD_DIR } : {}),
             ...(process.env.TOOK_MS ? { tookMs: Number(process.env.TOOK_MS) } : {}),
-            ...(process.env.DORMANT_DAYS ? { dormantAfterMs: Number(process.env.DORMANT_DAYS) * 86400000 } : {}),
+            ...(process.env.DORMANT_DAYS ? { dormantAfterMs: Math.max(0, Number(process.env.DORMANT_DAYS) || 0) * 86400000 } : {}),
           }
         : {}),
     },

@@ -34,7 +34,9 @@ const packed = (name) => zlib.gzipSync(JSON.stringify({ meta: { name }, parts: [
 
 async function host(options = {}) {
   const cloud = { forgotten: [] };
-  cloud.run = async (code, doc, name) => ({ content: [{ type: 'text', text: `cloud ${name}` }] }); // changes nothing: no work to give back
+  // changes nothing (no work to give back); `asFile` makes an export, as a download would
+  cloud.run = async (code, doc, name, args) =>
+    args?.asFile ? { file: Buffer.from('synthetic export').toString('base64'), metadata: { format: 'step' } } : { content: [{ type: 'text', text: `cloud ${name}` }] };
   cloud.forget = (key) => cloud.forgotten.push(key);
   const identify = (t) => ({ good: 'ann', other: 'bob' })[t] ?? null;
   const h = await start({ port: 0, relayOptions: { cloud, identify, tookMs: 200, hiddenAnswerMs: 300, callTimeoutMs: 3000, pingMs: 100, ...options } });
@@ -42,7 +44,7 @@ async function host(options = {}) {
   return h;
 }
 /** A signed-in tab that sends its project and answers calls. */
-function tab(h, { code, auth = 'good', doc }) {
+function tab(h, { code, auth = 'good', doc, name }) {
   const ws = new WebSocket(`ws://127.0.0.1:${h.port}/CoreCAD/ws`, { headers: { Origin: ORIGIN } });
   const t = { ws, messages: [] };
   t.ready = new Promise((resolve, reject) => {
@@ -51,7 +53,7 @@ function tab(h, { code, auth = 'good', doc }) {
       const m = JSON.parse(String(data));
       t.messages.push(m);
       if (m.type === 'ready') {
-        if (m.standIn && !m.away) ws.send(JSON.stringify({ type: 'doc', doc, epoch: m.epoch }));
+        if (m.standIn && !m.away) ws.send(JSON.stringify({ type: 'doc', doc, epoch: m.epoch, ...(name === undefined ? {} : { name }) }));
         resolve(t);
       }
       if (m.type === 'call') {
@@ -59,7 +61,7 @@ function tab(h, { code, auth = 'good', doc }) {
         ws.send(JSON.stringify({ type: 'result', id: m.id, content: [{ type: 'text', text: `tab ${m.name}` }] }));
       }
     });
-    ws.on('close', () => reject(new Error('closed')));
+    ws.on('close', (c) => ((t.closedWith = c), reject(new Error('closed'))));
     ws.on('error', () => {});
   });
   t.ready.catch(() => {});
@@ -77,19 +79,19 @@ function owner(h, message, origin = ORIGIN) {
     ws.on('error', () => {});
   });
 }
-async function ask(h, code, name = 'extrude') {
+async function ask(h, code, name = 'extrude', args = {}) {
   const c = new Client({ name: 'test-client', version: '1.0.0' });
   await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${h.port}/CoreCAD/mcp/${code}`)));
   try {
-    return await c.callTool({ name, arguments: {} });
+    return await c.callTool({ name, arguments: args });
   } finally {
     await c.close();
   }
 }
 /** A copy kept for `auth` under a new code, its tab gone. */
-async function keptCopy(h, auth, name) {
+async function keptCopy(h, auth, name, doc = packed(name), said) {
   const code = newCode(),
-    t = await tab(h, { code, auth, doc: packed(name) }).ready;
+    t = await tab(h, { code, auth, doc, name: said }).ready;
   await wait(30);
   await t.close();
   return code;
@@ -112,8 +114,8 @@ test('a person lists only their own copies, by an id that is neither the code no
     assert.ok(ids.every((id) => /^[0-9a-f]{32}$/.test(id)));
     assert.ok(list.copies.every((c) => c.bytes > 0 && !c.connected && !c.resting && Number.isFinite(c.at)));
     assert.equal((await owner(h, { auth: 'other', op: 'list' })).copies.length, 1);
-    assert.deepEqual(await owner(h, { op: 'list' }), { closed: 4403, reason: 'Sign in to see your cloud copies.' }, 'signed out: nothing');
-    assert.deepEqual(await owner(h, { auth: 'nobody', op: 'list' }), { closed: 4403, reason: 'Sign in to see your cloud copies.' });
+    assert.deepEqual(await owner(h, { op: 'list' }), { closed: 4403, reason: 'Sign in again to see your cloud copies.' }, 'signed out: nothing');
+    assert.deepEqual(await owner(h, { auth: 'nobody', op: 'list' }), { closed: 4403, reason: 'Sign in again to see your cloud copies.' });
     assert.equal((await owner(h, { auth: 'good', op: 'list' }, 'https://example.com')).closed, 4403, 'only from an allowed page');
   } finally {
     await h.close();
@@ -147,7 +149,7 @@ test('get hands over the project; delete removes it, its files and its address; 
   }
 });
 
-test('deleting the copy of a tab that is connected: the tab stays, and is no longer stood in for', async () => {
+test('deleting the copy of a tab that is connected elsewhere: that tab hears it, and the address goes', async () => {
   const h = await host();
   try {
     const code = newCode(),
@@ -156,11 +158,80 @@ test('deleting the copy of a tab that is connected: the tab stays, and is no lon
     const [c] = (await owner(h, { auth: 'good', op: 'list' })).copies;
     assert.ok(c.connected);
     await owner(h, { auth: 'good', op: 'delete', id: c.id });
-    assert.equal(textOf(await ask(h, code)), 'tab extrude', 'the tab answers as before');
-    await t.close();
-    assert.match(textOf(await ask(h, code)), /No CoreCAD tab is connected/, 'and nothing stands in when it goes');
+    await until(() => t.closedWith === 4410);
+    assert.ok(t.messages.some((m) => m.type === 'deleted'), 'told why');
+    assert.match(textOf(await ask(h, code)), /No CoreCAD tab is connected/, 'the address finds nothing');
   } finally {
     await h.close();
+  }
+});
+
+test('the name is the one the tab says; a project too big to read for it has none', async () => {
+  const h = await host();
+  try {
+    await keptCopy(h, 'good', '', 'not-a-packed-document', 'Said by the tab');
+    const huge = zlib.gzipSync(JSON.stringify({ meta: { name: 'Hidden' }, pad: 'x'.repeat(6 * 1024 * 1024) })).toString('base64');
+    await keptCopy(h, 'good', '', huge);
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies.map((c) => c.name).sort(), ['', 'Said by the tab']);
+  } finally {
+    await h.close();
+  }
+});
+
+test('use is kept over a restart: calls, a tab that leaves, and copies from before resting addresses', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-used-'));
+  const opts = { keepDir: dir, dormantAfterMs: 600, usedWriteMs: 0 };
+  let h = await host(opts);
+  try {
+    // a call (a read: it changes nothing) is a use, written
+    const called = await keptCopy(h, 'good', 'Called');
+    await wait(500);
+    assert.match(textOf(await ask(h, called)), /cloud extrude/);
+    await wait(300);
+    await h.close();
+    h = await host(opts);
+    assert.match(textOf(await ask(h, called)), /cloud extrude/, 'used 300 ms before the restart: awake');
+    // a tab connected for longer than the limit: its leaving is a use, written
+    const left = newCode(),
+      t = await tab(h, { code: left, doc: packed('Left') }).ready;
+    await wait(700);
+    await t.close();
+    await wait(30);
+    await h.close();
+    h = await host(opts);
+    assert.match(textOf(await ask(h, left)), /cloud extrude/, 'its tab just left: awake');
+    // a record from before t551 (no `used`), however old: counted from the restart
+    const old = await keptCopy(h, 'good', 'Old');
+    await h.close();
+    const f = path.join(dir, keyOf(old) + '.json'),
+      r = JSON.parse(fs.readFileSync(f, 'utf8'));
+    delete r.used;
+    fs.writeFileSync(f, JSON.stringify({ ...r, at: Date.now() - 90 * 86400000 }));
+    h = await host(opts);
+    assert.match(textOf(await ask(h, old)), /cloud extrude/, 'from before: counted from the restart');
+  } finally {
+    await h.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a resting address does not hand out or delete its exports, and they do not wake it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-restx-'));
+  const h = await host({ keepDir: dir, dormantAfterMs: 400 });
+  try {
+    const code = await keptCopy(h, 'good', 'Exported');
+    const made = JSON.parse(textOf(await ask(h, code, 'extrude', { asFile: true })).replace(/^Note:[^\n]*?\. (?=\{)/, '').match(/\{.*\}/s)[0]);
+    const url = `http://127.0.0.1:${h.port}/CoreCAD/mcp/${code}`,
+      headers = { 'X-CoreCAD-File': made.fileId };
+    assert.equal((await fetch(url, { headers })).status, 200, 'awake: it is handed out');
+    await wait(550);
+    assert.equal((await fetch(url, { headers })).status, 423);
+    assert.equal((await fetch(url, { method: 'DELETE', headers })).status, 423);
+    assert.match(textOf(await ask(h, code)), /rests/, 'still resting');
+    assert.equal(fs.readdirSync(dir).filter((f) => f.endsWith('.bin')).length, 1, 'the export is kept');
+  } finally {
+    await h.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

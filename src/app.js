@@ -5579,14 +5579,16 @@ async function openCopies(list = null, error = '') {
   copiesShown = list ?? [];
   const day = (t) => new Date(t).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
   const rows = (list ?? [])
+    .filter((c) => /^[0-9a-f]{32}$/.test(c.id))
     .map((c) => {
+      const exports = Number(c.exports) || 0;
       const notes = [
         c.mine ? 'this address' : '',
         c.connected ? 'a tab is connected' : '',
         c.resting ? 'resting: its address does nothing until its tab connects again' : '',
         c.fresh ? 'has cloud work no tab has yet' : '',
       ].filter(Boolean);
-      return `<li class="cloud-copy"><b>${esc(c.name || 'Untitled')}</b> · last used ${esc(day(c.at))} · ${Math.max(1, Math.round(c.bytes / 1024))} KB${c.exports ? ` · ${c.exports} ${c.exports === 1 ? 'export' : 'exports'}` : ''}${
+      return `<li class="cloud-copy"><b>${esc(c.name || 'Untitled')}</b> · last used ${esc(day(c.at))} · ${Math.max(1, Math.round(c.bytes / 1024))} KB${exports ? ` · ${exports} ${exports === 1 ? 'export' : 'exports'}` : ''}${
         notes.length ? `<br><span class="hint">${esc(notes.join(' · '))}</span>` : ''
       }<br><button class="start-link" data-modal="copy-get-${c.id}" title="Download this project as a .corecad file">Download</button> · <button class="start-link" data-modal="copy-open-${c.id}" title="Open this project here, in place of the one open now (Undo takes it back). Save it under Folders to keep it there.">Open here</button>${
         c.mine
@@ -5614,7 +5616,11 @@ async function copiesAction(action) {
   if (!c) return;
   try {
     if (op === 'delete') {
-      if (!confirm(`Delete the cloud copy "${c.name || 'Untitled'}" for good? Download it first if you want to keep it. Its address stops working.`)) return;
+      const also = [
+        c.fresh ? 'It has cloud work that no tab has yet: that work is lost too.' : '',
+        c.connected ? 'A tab is connected to it: that tab is disconnected and gets a new address.' : '',
+      ].filter(Boolean);
+      if (!confirm(`Delete the cloud copy "${c.name || 'Untitled'}" for good? Download it first if you want to keep it. Its address stops working.${also.length ? '\n\n' + also.join('\n') : ''}`)) return;
       await bridge.copies('delete', id);
       toast('The cloud copy is deleted, and its address no longer works.');
       return openCopies();
@@ -5624,11 +5630,19 @@ async function copiesAction(action) {
     if (op === 'get') return download(projectBlob(d), filename(d) + ' (cloud copy).corecad');
     if (editor || draft || mover) return toast('Finish your edit first.');
     if (!confirm(`Open "${name || 'Untitled'}" here, in place of the project open now? Undo takes it back.`)) return;
-    if (!store.commit(d, 'A cloud copy, opened')) store.open(d);
+    if (!store.commit(d, 'A cloud copy, opened')) {
+      // it cannot be an undo step: the project open now is kept under Connect for download, as with cloud sync
+      if (!confirm('This project cannot be opened as an undo step. Open it anyway? The project open now is kept under Connect, to download.')) return;
+      const local = await gzipText(serializeDoc(store.state.doc));
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(local));
+      keepConflict(Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(''), local);
+      store.open(d);
+    }
     closeModal();
     toast('The cloud copy is open. Save it under Folders to keep it there.');
   } catch (e) {
     toast('Could not do it: ' + e.message);
+    if (modal?.kind === 'copies') openCopies(); // the list as it is now
   }
 }
 let qrShown = false, // the person asked to see the watching page's code in this dialog

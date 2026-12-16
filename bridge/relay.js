@@ -109,6 +109,7 @@ function createRelay(options = {}) {
     maxKeptPerIdentity: 10,
     maxKeptBytesPerIdentity: 32 * 1024 * 1024,
     dormantAfterMs: 30 * 24 * 3600 * 1000,
+    usedWriteMs: 3600_000, // how often a use alone is written to disk
     ...options,
   };
   /** code -> { code, ws, tools, instructions, pending: Map, seq, alive, since } */
@@ -148,15 +149,32 @@ function createRelay(options = {}) {
     }
     fs.renameSync(tmp, file);
   }
+  /** What is written for a kept project: v1, with its name (as the tab gave it) and `used` (when a tab or a call
+   *  last used it: a record without it is from before resting addresses, and starts counting at the restart). */
+  const record = ({ doc, identity, epoch, fresh, base, calls, at, tools, instructions, opened, scene, files, name }) =>
+    JSON.stringify({ v: 1, doc, identity, epoch, fresh, base, calls, at, used: at, tools, instructions, opened, scene, files, name });
+  /** A use of a kept project (a call, its tab going): when it was, also on disk now and then, so that a restart
+   *  does not make a used address rest. Not a write of the project: no quota is asked. */
+  function used(key, k, now = false) {
+    k.at = Date.now();
+    if (!opt.keepDir || kept.get(key) !== k || (!now && k.at - (k.atWritten ?? 0) < opt.usedWriteMs)) return;
+    try {
+      atomic(fileOf(key), record(k));
+      k.atWritten = k.at;
+    } catch {
+      /* the time is a hint; the project itself is safe */
+    }
+  }
   function save(key, k, changes) {
     const next = { ...k, ...changes, at: Date.now() };
-    const { doc, identity, epoch, fresh, base, calls, at, tools, instructions, opened, scene, files } = next;
+    const { doc, identity } = next;
     const delta = doc.length - k.doc.length;
     const mine = [...kept.values()].filter((p) => p.identity === identity);
     if (!doc || doc.length >= 6e6 || (!kept.has(key) && (mine.length >= opt.maxKeptPerIdentity || kept.size >= opt.maxKept)) ||
         (delta > 0 && (keptBytes + delta > opt.maxKeptBytes || mine.reduce((n, p) => n + p.doc.length, delta) > opt.maxKeptBytesPerIdentity)))
       throw Error('Cloud storage is full or the project is too large. The previous copy is safe.');
-    if (opt.keepDir) atomic(fileOf(key), JSON.stringify({ v: 1, doc, identity, epoch, fresh, base, calls, at, tools, instructions, opened, scene, files }));
+    if (opt.keepDir) atomic(fileOf(key), record(next));
+    next.atWritten = next.at;
     keptBytes += delta;
     Object.assign(k, next);
     kept.set(key, k);
@@ -202,8 +220,9 @@ function createRelay(options = {}) {
             Object.keys(r.files ?? {}).some((id) => !/^[a-f0-9]{48}$/.test(id))) throw Error('invalid project');
         kept.set(key, {
           ...blank(), doc: r.doc, identity: r.identity, epoch: Number(r.epoch) || 0, fresh: !!r.fresh, base: r.base,
-          calls: Number(r.calls) || 0, at: Number(r.at), tools: Array.isArray(r.tools) ? r.tools : [],
+          calls: Number(r.calls) || 0, at: r.used === undefined ? Date.now() : Number(r.used), tools: Array.isArray(r.tools) ? r.tools : [],
           instructions: String(r.instructions ?? ''), opened: r.opened, scene: r.scene, files: r.files,
+          ...(typeof r.name === 'string' ? { name: r.name.slice(0, 120) } : {}),
         });
         keptBytes += r.doc.length;
       } catch {
@@ -221,6 +240,7 @@ function createRelay(options = {}) {
       const context = JSON.stringify([m.scene, m.opened]);
       if (context.length > 16384) throw Error('Cloud view too large.');
       save(room.key, k, { doc: m.doc, identity: room.identity, tools: room.tools, instructions: room.instructions,
+        ...(typeof m.name === 'string' ? { name: m.name.slice(0, 120) } : {}),
         opened: m.opened, scene: m.scene, fresh: false, base: undefined, connected: true });
       room.syncing = false;
     } catch {
@@ -234,7 +254,7 @@ function createRelay(options = {}) {
     if (!k?.doc) return Promise.resolve(text(`No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true));
     if (resting(k)) return Promise.resolve(text(RESTING, true));
     k.busy++;
-    k.at = Date.now(); // a call is a use: the address does not rest while an agent works through it
+    used(key, k); // a call is a use: the address does not rest while an agent works through it
     const job = k.queue.then(async () => {
       try {
         if (kept.get(key) !== k) throw Error('Disconnected');
@@ -289,7 +309,7 @@ function createRelay(options = {}) {
       room.away = false;
       opt.cloud?.forget?.(room.key);
       // Keep offering this revision until the page confirms it has saved the result locally.
-      room.syncing = !!k?.fresh;
+      room.syncing = !!k?.fresh && kept.get(room.key) === k; // a copy deleted meanwhile waits for nothing
       send(room.ws, { type: 'cloud', epoch: k?.epoch ?? 0, calls: k?.calls ?? 0,
         ...(k?.fresh ? { doc: k.doc, base: k.base, received: keyOf(k.doc), opened: k.opened } : {}) });
     };
@@ -332,7 +352,7 @@ function createRelay(options = {}) {
       for (const v of watching(room.code)) send(v.ws, { type: 'host', on: false });
       const k = kept.get(room.key);
       if (k) {
-        k.at = Date.now();
+        used(room.key, k, true);
         k.connected = false;
         // from here the cloud has the project: what the tab sent before is older than what it does
         if (handsOver(room) && !room.away) {
@@ -441,9 +461,10 @@ function createRelay(options = {}) {
   function nameOf(k) {
     const was = names.get(k);
     if (was?.doc === k.doc) return was.name;
-    let name = '';
+    if (typeof k.name === 'string') return k.name;
+    let name = ''; // a project kept before tabs said its name: read it, unless it is big (then it has none here)
     try {
-      const d = JSON.parse(zlib.gunzipSync(Buffer.from(k.doc, 'base64'), { maxOutputLength: 64 * 1024 * 1024 }).toString('utf8'));
+      const d = JSON.parse(zlib.gunzipSync(Buffer.from(k.doc, 'base64'), { maxOutputLength: 4 * 1024 * 1024 }).toString('utf8'));
       name = String(d?.meta?.name ?? '').slice(0, 120);
     } catch {
       /* not a document the relay can read: no name */
@@ -461,7 +482,7 @@ function createRelay(options = {}) {
       } catch {
         who = null;
       }
-    if (!who) return close(ws, 4403, 'Sign in to see your cloud copies.');
+    if (!who) return close(ws, 4403, cloudOffered ? 'Sign in again to see your cloud copies.' : 'This server keeps no cloud copies.');
     const mine = [...kept].filter(([, k]) => k.identity === who && k.doc);
     const found = typeof m.id === 'string' ? mine.find(([key]) => copyId(key) === m.id) : null;
     const done = (message) => {
@@ -494,9 +515,10 @@ function createRelay(options = {}) {
         return close(ws, 4413, 'Cannot delete the cloud copy.');
       }
       if (room) {
-        // as when that tab says `forget`: it is no longer stood in for, and gets back what the cloud did
-        room.cloud = false;
-        if (room.away) giveBack(room, k);
+        // A tab is connected under that address, elsewhere: the owner deleted it, so the address goes too.
+        // The tab hears why and takes a new address (src/api/bridge.js); what the cloud did is gone with the copy.
+        send(room.ws, { type: 'deleted' });
+        close(room.ws, 4410, 'Its owner deleted this cloud copy and its address.');
       }
       return done({ type: 'deleted', id: m.id });
     }
@@ -687,6 +709,7 @@ function createRelay(options = {}) {
     if (id && ['GET', 'DELETE'].includes(req.method)) {
       const key = keyOf(code), k = kept.get(key);
       if (!opt.keepDir || !/^[0-9a-f]{48}$/.test(id) || !k?.files?.[id]) return fail(404, 'No such export.');
+      if (resting(k)) return fail(423, RESTING); // a code and a file id do not wake it: only its tab does
       try {
         if (req.method === 'DELETE') {
           const files = { ...k.files };

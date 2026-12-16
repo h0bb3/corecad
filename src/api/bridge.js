@@ -181,6 +181,8 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     sentContext = null,
     sentDoc = null, // the project as last sent
     docTimer = null;
+  /** What goes with the project: the page's context, and its name (for the person's list of cloud copies). */
+  const extras = () => ({ ...context(), name: String(doc()?.meta?.name ?? '').slice(0, 120) });
   const sending = () => state.standIn && !state.away && ws?.readyState === WebSocket.OPEN;
   const say = (m) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
   /** The project packed, when it is not the one last sent (else null); '' when it is too big to send. */
@@ -199,7 +201,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     if (!sending()) return;
     const p = await packed();
     if (!sending() || socket !== ws || current !== epoch) return;
-    const extra = context();
+    const extra = extras();
     if (p !== null) say({ type: 'doc', doc: p || null, epoch, received, ...extra });
     else if (JSON.stringify(extra) !== sentContext) say({ type: 'context', epoch, ...extra });
     sentContext = JSON.stringify(extra);
@@ -504,12 +506,12 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     let late = null;
     if (sending()) {
       const p = await packed();
-      if (p !== null) Object.assign(out, { doc: p || null, epoch, ...context() });
+      if (p !== null) Object.assign(out, { doc: p || null, epoch, ...extras() });
       else if (['set_view', 'set_section', 'set_xray', 'save_shared', 'open_shared'].includes(m.name)) await upload();
     }
     let payload = JSON.stringify(out);
     if (payload.length > MAX_ANSWER && 'doc' in out) {
-      late = { type: 'doc', doc: out.doc, epoch, ...context() };
+      late = { type: 'doc', doc: out.doc, epoch, ...extras() };
       delete out.doc;
       payload = JSON.stringify(out);
     }
@@ -540,6 +542,19 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     state.viewing = false;
     state.away = false;
     state.standIn = false;
+    if (e?.code === 4410) {
+      // its owner deleted this address's cloud copy (Your cloud copies, in another tab): the address is gone
+      writeCodes(KEY_KEPT, codes(KEY_KEPT).filter((x) => x !== code));
+      code = newCode();
+      madeHere.add(code);
+      write(KEY_CODE, code);
+      wanted = false;
+      write(KEY_ON, null);
+      state.status = 'off';
+      attempt = 0;
+      state.note = 'This address was deleted with its cloud copy, from Your cloud copies. A new address is ready: Connect to use it.';
+      return changed();
+    }
     // 44xx: the relay refused this tab (the page is not allowed, the bridge is full): trying again will not help now.
     const refused = e?.code >= 4400 && e.code < 4500 && e.code !== 4408;
     // refused as the owner's (a copy made before the list of copies was kept, and the sign-in gone): one to delete
