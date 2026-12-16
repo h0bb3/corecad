@@ -35,9 +35,14 @@ class Relay:
         self.env = {**os.environ, 'CORECAD_CHROME': os.environ.get('CORECAD_CHROME') or chrome_path(), 'PORT': str(port), 'ALLOW_LOCAL': '1',
                     'CLOUD': '1', 'TOOK_MS': '2500', 'STORE_DIR': store_dir, 'STORE_DEV': '1', 'CLOUD_DIR': cloud_dir}
 
-    def up(self):
-        self.proc = subprocess.Popen([self.node, str(ROOT / 'bridge' / 'server.js')], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    def up(self, cloud=True):
+        # cloud=False: the cloud refuses to start (its Node is not there), as a host whose isolation check fails
+        env = self.env if cloud else {**self.env, 'CORECAD_NODE': str(pathlib.Path(tempfile.gettempdir()) / 'no-such-node')}
+        self.proc = subprocess.Popen([self.node, str(ROOT / 'bridge' / 'server.js')], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         line = self.proc.stdout.readline()
+        if not cloud:
+            assert 'the cloud is off' in line, 'the cloud started: ' + line
+            line = self.proc.stdout.readline()
         assert 'listening' in line, 'the relay did not start: ' + line
 
     def down(self):
@@ -169,6 +174,31 @@ def run(p, relay, cloud_dir):
     assert r.get('isError') and 'No CoreCAD tab' in r['content'][0]['text'], r
     close()
     step('Disconnect while the relay is down: the copy goes when it is back, and the tab stays off')
+
+    # ---- the cloud off when the person disconnects (it refused to start): the copy is still on the relay's disk,
+    # so the deletion is not done, and the tab keeps it and tries again; it goes once the cloud is back (t603)
+    dialog()
+    tap('[data-modal="toggle"]')
+    p.wait('corecad.bridge.status === "on" && corecad.bridge.standIn', timeout=20)
+    address = p.js('corecad.bridge.address')
+    wait_kept([code_key(address)])
+    relay.down()
+    relay.up(cloud=False)
+    p.wait('corecad.bridge.status === "on" && !corecad.bridge.standIn', timeout=60)
+    p.js('document.querySelector("#modal-root .panel-body").scrollTop = 1e4')
+    tap('[data-modal="toggle"]')
+    p.wait('corecad.bridge.status === "off" && corecad.bridge.forgettingThis', timeout=20)
+    p.wait('!!document.querySelector(".bridge-forget") && document.querySelector(".bridge-forget").textContent.includes("this address is not deleted yet")', timeout=20)
+    time.sleep(3)  # the relay has answered meanwhile
+    assert p.js('corecad.bridge.forgettingThis'), 'not let go: the relay could not delete it'
+    assert kept() == [code_key(address)], kept()
+    relay.down()
+    relay.up()
+    p.wait('corecad.bridge.forgetting === 0', timeout=90)
+    wait_kept([])
+    assert p.js('corecad.bridge.status') == 'off'
+    close()
+    step('Disconnect while the cloud is off: not said to be done; the copy goes when the cloud is back')
 
     errors = [e for e in p.errors() if 'WebSocket' not in e]
     assert not errors, errors

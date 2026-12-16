@@ -58,8 +58,8 @@ function fakeCloud() {
   return c;
 }
 /** The relay with a cloud and a keepDir; `port` to start it again where it was. */
-async function host(dir, port = 0) {
-  const cloud = fakeCloud();
+async function host(dir, port = 0, { off = false } = {}) {
+  const cloud = off ? null : fakeCloud(); // off: as a host whose cloud refused to start, keepDir still given
   const identify = (t) => ({ good: 'ann', other: 'bob' })[t] ?? null;
   const h = await start({ port, relayOptions: { cloud, identify, keepDir: dir, tookMs: 200, hiddenAnswerMs: 300, callTimeoutMs: 3000, pingMs: 100 } });
   h.cloud = cloud;
@@ -112,6 +112,7 @@ async function scene(t, body) {
     },
     down: async () => h.close(),
     up: async () => (h = await host(dir, port)),
+    upOff: async () => (h = await host(dir, port, { off: true })),
   };
   try {
     await body(ctx);
@@ -461,4 +462,22 @@ test('its owner deletes this address\'s copy from another tab: this tab is told,
     assert.equal(b.state.forgetting, 0);
     assert.ok(!keptFile(s.dir, old));
     assert.match(textOf(await ask(s.port, old)), /No CoreCAD tab is connected/);
+  }));
+
+test('Disconnect while the cloud is off: the deletion is not said to be done, and goes when the cloud is back (t603)', async (t) =>
+  scene(t, async (s) => {
+    const b = await connected(s.dir, s.port, { token: 'good' });
+    const code = b.state.code;
+    await s.down();
+    await s.upOff();
+    await until(() => b.state.status === 'on' && !b.state.standIn);
+    b.disconnect();
+    await until(() => b.state.forgetWhy === 'offline' && !b.state.forgetBusy);
+    assert.ok(b.state.forgettingThis, 'still owed');
+    assert.ok(keptFile(s.dir, code), 'and still there');
+    await s.down();
+    await s.up();
+    await until(() => b.state.forgetting === 0);
+    assert.ok(!keptFile(s.dir, code));
+    assert.equal(b.state.status, 'off');
   }));

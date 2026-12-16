@@ -483,7 +483,9 @@ function createRelay(options = {}) {
       } catch {
         who = null;
       }
-    if (!who) return close(ws, 4403, cloudOffered ? 'Sign in again to see your cloud copies.' : 'This server keeps no cloud copies.');
+    if (!who)
+      return close(ws, 4403, cloudOffered ? 'Sign in again to see your cloud copies.'
+        : opt.keepDir ? 'The cloud is off here just now: cloud copies cannot be listed.' : 'This server keeps no cloud copies.');
     const mine = [...kept].filter(([, k]) => k.identity === who && k.doc);
     const found = typeof m.id === 'string' ? mine.find(([key]) => copyId(key) === m.id) : null;
     const done = (message) => {
@@ -601,6 +603,11 @@ function createRelay(options = {}) {
         // the person turned the cloud off, or disconnected: the copy goes now
         const k = kept.get(room.key);
         room.cloud = false;
+        // The cloud is off here (none, or it refused to start), so the kept copies were not read in, but this one is
+        // still on disk from when it ran. The relay cannot tell whose it is now, so it deletes nothing, and must not
+        // say it did (t603): 1013 (try again later) keeps it in the tab's list, which tries again until the cloud is back.
+        if (!k && !cloudOffered && opt.keepDir && fs.existsSync(fileOf(room.key)))
+          return close(ws, 1013, 'The cloud is off here just now: its copy stays until it is back.');
         try { forget(room.key); } catch { return close(ws, 4413, 'Cannot delete the cloud copy.'); }
         send(ws, { type: 'forgot' }); // the tab keeps the code in its list of copies to delete until it hears this
         if (room.away) giveBack(room, k);
