@@ -5640,7 +5640,7 @@ async function copiesAction(action) {
       ].filter(Boolean);
       if (!confirm(`Delete the cloud copy "${c.name || 'Untitled'}" and its exports? Download the project first if you want to keep it. Its address is not used again: a tab that still has it keeps its local project and gets a new address.${also.length ? '\n\n' + also.join('\n') : ''}`)) return;
       await bridge.copies('delete', id);
-      toast('The server reports deletion. Another tab can upload its local project again.');
+      toast('The server reports deletion. A tab that still has its address keeps its local project and gets a new address.');
       return openCopies();
     }
     const { doc, name } = await bridge.copies('get', id);

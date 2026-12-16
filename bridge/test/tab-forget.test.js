@@ -40,9 +40,41 @@ globalThis.localStorage = {
   },
   removeItem: (k) => storage.delete(k),
 };
+// The page's sockets, newest last. `frozen` holds what comes in, as a browser holds a frozen tab's messages, until
+// `thaw()`; `freezeAfterTook` freezes it right after the tab says `took`, and `holdTook` also keeps that `took` from
+// the relay until `release()`, as a slow network would (t608).
+const sockets = [];
 globalThis.WebSocket = class extends WS {
   constructor(url) {
     super(url, { headers: { Origin: ORIGIN } });
+    this.frozen = false;
+    this.held = [];
+    this.freezeAfterTook = false;
+    this.holdTook = false;
+    this.out = [];
+    sockets.push(this);
+  }
+  get onmessage() {
+    return super.onmessage;
+  }
+  set onmessage(f) {
+    super.onmessage = (ev) => (this.frozen ? this.held.push(() => f(ev)) : f(ev));
+  }
+  send(data, ...rest) {
+    if (this.holdTook && /"type":"took"/.test(data)) {
+      this.holdTook = false;
+      this.frozen = true;
+      return void this.out.push(data);
+    }
+    super.send(data, ...rest);
+    if (this.freezeAfterTook && /"type":"took"/.test(data)) (this.freezeAfterTook = false), (this.frozen = true);
+  }
+  release() {
+    for (const data of this.out.splice(0)) super.send(data);
+  }
+  thaw() {
+    this.frozen = false;
+    for (const deliver of this.held.splice(0)) deliver();
   }
 };
 
@@ -121,6 +153,80 @@ async function scene(t, body) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test('a tab frozen with a call: the cloud does it, and the thawed tab does not do it again (t608)', async (t) =>
+  scene(t, async (s) => {
+    let runs = 0;
+    const b = await connected(s.dir, s.port, { token: 'good' }, { run: async (name) => (runs++, { ok: true, result: { tab: name } }) });
+    const code = b.state.code,
+      sock = sockets.at(-1);
+    assert.equal(sock.readyState, WS.OPEN);
+    // frozen before it read the call: the relay gives it to the cloud after tookMs
+    sock.frozen = true;
+    assert.match(textOf(await ask(s.port, code)), /^Note: the CoreCAD tab is away/);
+    sock.thaw();
+    await until(() => b.state.status === 'on' && !b.state.away);
+    await wait(300);
+    assert.equal(runs, 0, 'the call the cloud did is not done again in the tab');
+    // awake: the next call is the tab's own, asked and done once
+    assert.match(textOf(await ask(s.port, code)), /"tab":"extrude"/);
+    assert.equal(runs, 1);
+    // frozen after it asked, hidden: the relay's `go` waits out the freeze, the cloud takes the call meanwhile,
+    // and the thawed tab asks again before it acts on that old `go`: `gone`
+    sock.send(JSON.stringify({ type: 'hidden', on: true }));
+    sock.freezeAfterTook = true;
+    assert.match(textOf(await ask(s.port, code)), /^Note: the CoreCAD tab is away/);
+    sock.thaw();
+    await until(() => b.state.status === 'on' && !b.state.away);
+    await wait(300);
+    assert.equal(runs, 1, 'not done again');
+    // frozen after it asked, in view: nothing hands over, and the old `go` is asked again and done once
+    sock.send(JSON.stringify({ type: 'hidden', on: false }));
+    sock.freezeAfterTook = true;
+    const pending = ask(s.port, code);
+    await until(() => sock.frozen);
+    await wait(400);
+    sock.thaw();
+    assert.match(textOf(await pending), /"tab":"extrude"/);
+    assert.equal(runs, 2);
+    b.disconnect();
+  }));
+
+test('two calls while frozen after asking about the first: done once each, in the order they came (t608)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-order-'));
+  const identify = (t) => ({ good: 'ann' })[t] ?? null;
+  const h = await start({ port: 0, relayOptions: { cloud: fakeCloud(), identify, keepDir: dir, tookMs: 2000, hiddenAnswerMs: 3000, callTimeoutMs: 20_000, pingMs: 100 } });
+  const order = [];
+  try {
+    const b = await connected(dir, h.port, { token: 'good' }, { run: async (name, args) => (order.push(args.n), { ok: true, result: { n: args.n } }) });
+    const sock = sockets.at(-1);
+    const call = async (n) => {
+      const c = new Client({ name: 'test-client', version: '1.0.0' });
+      await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${h.port}/CoreCAD/mcp/${b.state.code}`)));
+      try {
+        return textOf(await c.callTool({ name: 'extrude', arguments: { n } }));
+      } finally {
+        await c.close();
+      }
+    };
+    // A's `took` is slow to reach the relay and the tab freezes meanwhile; B comes in before A's `go`
+    sock.holdTook = true;
+    const a = call('A');
+    await until(() => sock.frozen);
+    const second = call('B');
+    await until(() => sock.held.length === 1);
+    await wait(1300); // longer than goMs (1 s), shorter than tookMs (2 s): nothing hands over
+    sock.release();
+    await until(() => sock.held.length === 2); // then A's `go`, behind B's call
+    sock.thaw(); // B's `took` goes out before A is asked about again: the relay says go to B first
+    assert.deepEqual([await a, await second].map((x) => JSON.parse(x).n), ['A', 'B']);
+    assert.deepEqual(order, ['A', 'B']);
+    b.disconnect();
+  } finally {
+    await h.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('New address while the bridge is down: the old address stops working once it is back', async (t) =>
   scene(t, async (s) => {

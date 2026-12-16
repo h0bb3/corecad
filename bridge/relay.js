@@ -29,7 +29,9 @@
 // each answer and after each change by hand. When the tab is away (it is closed, or does not say `took`
 // within a few seconds of a call: asleep, or frozen in the background on a phone), the calls go to a cloud
 // tab, CoreCAD's own code on the project as the tab last sent it. When the tab is there again it gets the
-// project as the cloud left it. The host keeps projects and private exports unencrypted
+// project as the cloud left it. A tab that asks (`took` with `ask`, a page since relay 0.6.2) runs a call only
+// when the relay answers `go`; `gone` says the cloud has it, or it is over, so a tab that thaws with a call it
+// read too late does not do it a second time (t608). The host keeps projects and private exports unencrypted
 // under keepDir, keyed by the SHA-256 of the code. A resting address retains its copy.
 // The tab queues forget until the relay confirms removal. The relay sees links sent
 // through MCP. While away, the sharing client runs here and sees the model before encryption.
@@ -52,7 +54,7 @@ const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 
-const VERSION = '0.6.1';
+const VERSION = '0.6.2';
 /** A code: 20 to 64 URL-safe characters. Short codes are refused: they could be guessed. */
 const CODE_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -354,8 +356,14 @@ function createRelay(options = {}) {
     return job;
   }
   /** The tab does not answer: the cloud takes over, with the calls the tab has not answered, in order. */
-  function handover(room) {
+  // A `go` is a lease: the tab may start that call until goMs after it asked (the page's own clock), so no call is
+  // given to the cloud before the last `go` plus that long has passed, or a call the tab was just told to run would be
+  // done by both (t608). `still` says whether the reason to hand over holds when the lease is out.
+  const goMs = () => Math.min(opt.tookMs, opt.hiddenAnswerMs) / 2;
+  function handover(room, still = () => true) {
     if (room.away || !handsOver(room) || rooms.get(room.code) !== room) return;
+    const lease = (room.leaseUntil ?? 0) - Date.now();
+    if (lease > 0) return void setTimeout(() => still() && handover(room, still), lease).unref?.();
     room.away = true;
     const k = kept.get(room.key);
     k.epoch++;
@@ -516,7 +524,9 @@ function createRelay(options = {}) {
     // the cloud worked on its project while it was away: it gets that first (`away`: send nothing before it)
     const giving = !!(k && (k.fresh || k.busy));
     // cloud: the relay has one (for those signed in); standIn: it stands in for this tab
-    send(ws, { type: 'ready', version: VERSION, viewers: watching(room.code).map((v) => v.id), cloud: cloudOffered, standIn: room.cloud, epoch: k?.epoch ?? 0, away: giving });
+    // asks: a tab that says `took` with `ask` is answered `go` or `gone`; the number is how soon the relay may give a
+    // call it took to the cloud, so that a `go` older than about half of it is asked again (t608)
+    send(ws, { type: 'ready', version: VERSION, viewers: watching(room.code).map((v) => v.id), cloud: cloudOffered, standIn: room.cloud, epoch: k?.epoch ?? 0, away: giving, asks: Math.min(opt.tookMs, opt.hiddenAnswerMs) });
     for (const v of watching(room.code)) send(v.ws, { type: 'host', on: true });
     if (giving) {
       room.away = true;
@@ -659,9 +669,14 @@ function createRelay(options = {}) {
         return;
       }
       if (m?.type === 'took') {
-        // the tab has the call: it is awake
-        const p = room.pending.get(m.id);
-        if (p && !p.took) {
+        // the tab has the call: it is awake. A tab that asks runs it only on `go`: while the call is still the tab's
+        // to do. One the cloud took meanwhile (the tab was frozen with it), or that ran out, is `gone` (t608).
+        const p = room.pending.get(m.id),
+          go = !!p && !room.away;
+        if (m.ask === true && go) room.leaseUntil = Math.max(room.leaseUntil ?? 0, Date.now() + goMs() + 250);
+        if (m.ask === true) send(ws, { type: go ? 'go' : 'gone', id: m.id });
+        // each `go` starts the hidden tab's time to answer again: a tab that asks again is awake
+        if (go && (!p.took || m.ask === true)) {
           p.took = true;
           if (room.hidden) p.hurry();
         }
@@ -716,20 +731,24 @@ function createRelay(options = {}) {
     return new Promise((resolve) => {
       const id = ++room.seq,
         timers = [];
+      let hurried = null;
       const p = {
         took: false,
         done(result) {
           timers.forEach(clearTimeout);
+          clearTimeout(hurried);
           room.pending.delete(id);
           resolve(result);
         },
         /** The tab has it but is hidden: it may be frozen before it answers. */
         hurry() {
-          if (handsOver(room)) timers.push(setTimeout(() => handover(room), opt.hiddenAnswerMs));
+          clearTimeout(hurried);
+          if (handsOver(room)) hurried = setTimeout(() => handover(room, () => room.pending.get(id) === p), opt.hiddenAnswerMs);
         },
         /** The cloud does it instead. */
         move() {
           timers.forEach(clearTimeout);
+          clearTimeout(hurried);
           room.pending.delete(id);
           callCloud(room.key, name, args).then(resolve);
         },
@@ -741,7 +760,7 @@ function createRelay(options = {}) {
         )
       );
       // a tab that takes part says `took` at once; one that does not is asleep or frozen
-      if (handsOver(room)) timers.push(setTimeout(() => !p.took && handover(room), opt.tookMs));
+      if (handsOver(room)) timers.push(setTimeout(() => !p.took && handover(room, () => room.pending.get(id) === p && !p.took), opt.tookMs));
       room.pending.set(id, p);
       if (!send(room.ws, { type: 'call', id, name, arguments: args })) handsOver(room) ? p.move() : p.done(text('The CoreCAD tab could not be reached. ' + HOW, true));
     });

@@ -11,7 +11,9 @@
 // The cloud (bridge/relay.js, "THE CLOUD"): where the relay offers it, the person is signed in (their
 // sign-in goes in the hello) and has not turned it off, the tab sends its project (packed) with each
 // answer and after changes by hand, and says `took` as soon as a call comes. A tab that is away (closed, asleep, frozen in the background) is then stood in
-// for by a cloud tab on that project, and gets its work back (`cloud`) when it is there again.
+// for by a cloud tab on that project, and gets its work back (`cloud`) when it is there again. A relay that says
+// `asks` (0.6.2) answers each `took` with `go` or `gone`, and the tab runs a call only on a `go` that came soon after
+// it asked: a tab frozen with a call in hand finds the cloud did it, and does not do it again (t608).
 //
 // Deleting that copy (New address, Disconnect, the cloud turned off, signing out) must not depend on the
 // tab being connected at that moment. The code goes in a list in this browser (KEY_FORGET) and stays
@@ -180,6 +182,11 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
   };
 
   state.cloud = read(KEY_CLOUD) !== '0';
+  // asks: the relay answers `took` (0.6.2), and a `go` counts only if it came within goMs of asking (t608). The relay
+  // holds off any handover until goMs after its last `go`, so a `go` that counts is never one the cloud does too.
+  let asks = false,
+    goMs = 0;
+  const waiting = new Map(); // call id -> { m, at }: calls this tab asked to run, on this socket
   let epoch = 0, // handovers to the cloud, as the relay counts them: a project sent is of the latest one
     sentContext = null,
     sentDoc = null, // the project as last sent
@@ -443,6 +450,9 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         for (const id of m.viewers ?? []) watched(id, true);
         state.offered = !!m.cloud;
         state.standIn = !!m.standIn;
+        asks = Number(m.asks) > 0;
+        goMs = Number(m.asks) / 2;
+        waiting.clear();
         madeHere.delete(code);
         if (state.standIn) keptAdd(code);
         state.away = !!m.away; // the cloud worked while this tab was away: its work comes first
@@ -486,8 +496,27 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         await upload(m.received);
         changed();
       } else if (m.type === 'call') {
+        if (state.standIn && asks) {
+          // run it when the relay says it is still ours: frozen with it, the cloud may have done it meanwhile
+          waiting.set(m.id, { m, at: Date.now() });
+          say({ type: 'took', id: m.id, ask: true });
+          return;
+        }
         if (state.standIn) say({ type: 'took', id: m.id });
         answer(socket, m);
+      } else if (m.type === 'go' || m.type === 'gone') {
+        const w = waiting.get(m.id);
+        if (!w) return;
+        // A `go` that waited out a freeze may be older than the relay's handover: ask again. Date.now, not a monotonic
+        // clock, since that may stand still while the device sleeps. A `go` for a call behind one still waiting is
+        // asked again too, so that calls are done in the order they came (the relay answers in order).
+        if (m.type === 'go' && (Date.now() - w.at > goMs || waiting.keys().next().value !== m.id)) {
+          w.at = Date.now();
+          say({ type: 'took', id: m.id, ask: true });
+          return;
+        }
+        waiting.delete(m.id);
+        if (m.type === 'go') answer(socket, w.m);
       }
     };
     socket.onclose = (e) => closed(socket, e);
@@ -495,6 +524,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
   }
 
   async function answer(socket, m) {
+    if (socket !== ws) return; // this connection is over: the relay gave its calls to the cloud or told the agent
     const started = Date.now();
     let result;
     asked.push(m);
@@ -544,6 +574,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
   function closed(socket, e) {
     if (socket !== ws && socket !== undefined) return; // an old socket: a newer one is in charge
     ws = null;
+    waiting.clear();
     for (const id of [...watching]) watched(id, false);
     state.viewing = false;
     state.away = false;

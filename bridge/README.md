@@ -124,6 +124,14 @@ Node, on the project as the tab last sent it.
   together 500 and 128 MB.
 - Such a tab sends its project (gzip, base64) with each answer and a moment
   after each change by hand, and says `took` as soon as a call comes.
+  Since 0.6.2 `ready` says `asks` (ms: the smaller of the two hand-over
+  times below), and a page that knows it says `took` with `ask: true` and
+  runs the call only when the relay answers `go`: the call is still the
+  tab's. `gone` says the cloud has it (the tab was frozen with it) or it is
+  over. A `go` that comes later than half of `asks` after the tab asked may
+  have waited out a freeze, so the tab asks again (t608). A `go` is a lease:
+  the relay gives no call to the cloud until half of `asks` (and 250 ms)
+  after its last `go`.
 - With `keepDir` (`CLOUD_DIR` for `server.js`) each kept project is also a
   file, `<sha256 of the code>.json` ({ v, doc, identity, epoch, fresh,
   base, calls, at, tools, instructions, opened, scene, files }), atomically replaced before success and
@@ -327,6 +335,8 @@ decides is who may do what:
 | relay | `{ type: 'input', from, data }` what a viewer sent |
 | tab | `{ type: 'forget' }` requests removal of the kept copy and private exports |
 | relay | `{ type: 'forgot' }` the copy and its exports are gone; the tab clears the pending request |
+| tab | `{ type: 'took', id, ask? }` it has the call; since 0.6.2 with `ask: true` it waits for the answer below |
+| relay | `{ type: 'go', id }` or `{ type: 'gone', id }`, since 0.6.2 and only to `ask`: run it, or do not (the cloud has it, or it is over) |
 | relay | close 1013 instead, since 0.6.1: the cloud is off and the copy is still on the relay's disk; nothing is deleted, and the tab keeps the code and tries again |
 | relay | `{ type: 'deleted' }`, then close 4410: since 0.6.0, its owner deleted this copy elsewhere; the tab takes a new address. Since 0.6.1 also in answer to a `hello` under such an address, and to the `hello` of a queued `forget` (which the tab then counts as done) |
 

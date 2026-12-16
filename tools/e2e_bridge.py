@@ -342,9 +342,8 @@ def run(p, relay_port=None):
         while 'is saving the cloud changes' in (said := agent.call('get_state')['content'][0]['text']) and time.time() < end:
             time.sleep(0.25)
         assert not said.startswith('Note') and 'is saving the cloud changes' not in said, said[:200]
-        # Known to fail here on Chrome 147, and on 160 when the machine is slow: the thawed tab still runs the call it
-        # got before it froze, which the relay had already given the cloud, so the work is done twice (t601: the
-        # relay should answer the tab's `took`). That is a real fault, not this test's.
+        # The thawed tab reads the call it got before it froze, after the relay gave it to the cloud: it asks (`took`
+        # with `ask`), hears `gone`, and does not do it again (t608). Before relay 0.6.2 the work was done twice here.
         ok(agent.call('undo'))
         assert len(ok(agent.call('get_state'))['parts']) == parts
         step('a frozen tab: the cloud takes the command; awake again, the tab takes the work back')

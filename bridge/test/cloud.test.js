@@ -172,6 +172,114 @@ test('a hidden tab that took a call and does not answer it hands over too', asyn
   }
 });
 
+test('a tab that asks is answered: go while the call is its own, gone once the cloud took it; one that does not ask hears nothing (t608)', async () => {
+  const h = await host(),
+    code = newCode();
+  try {
+    const t = await h.tab({ code }).ready;
+    assert.equal(t.got('ready')[0].asks, 200, 'how soon the relay may give a call it took to the cloud: min(tookMs, hiddenAnswerMs)');
+    const c = await h.client(code);
+    // a tab from before 0.6.2 says `took` without asking: nothing comes back to it, as before
+    assert.equal(textOf(await c.callTool({ name: 'extrude', arguments: {} })), 'tab extrude');
+    assert.deepEqual([...t.got('go'), ...t.got('gone')], []);
+    // a tab that asks, in time: `go`, and it answers
+    t.asleep = true;
+    const asking = (d) => {
+      const m = JSON.parse(d.toString());
+      if (m.type === 'call') t.send({ type: 'took', id: m.id, ask: true });
+      if (m.type === 'go') t.send({ type: 'result', id: m.id, content: [{ type: 'text', text: 'tab went' }] });
+    };
+    t.ws.on('message', asking);
+    assert.equal(textOf(await c.callTool({ name: 'extrude', arguments: {} })), 'tab went');
+    assert.equal(t.got('go').length, 1);
+    // frozen with the call: the cloud does it after tookMs; thawed, the tab asks and hears `gone`
+    t.ws.off('message', asking);
+    const r = await c.callTool({ name: 'extrude', arguments: {} });
+    assert.match(textOf(r), /cloud extrude/);
+    const late = t.got('call').at(-1).id;
+    t.send({ type: 'took', id: late, ask: true });
+    await until(() => t.got('gone').length === 1);
+    assert.deepEqual(t.got('gone'), [{ type: 'gone', id: late }]);
+    assert.equal(h.cloud.runs.length, 1, 'done once, by the cloud');
+    // and a call nobody asked for is gone too
+    t.send({ type: 'took', id: 9999, ask: true });
+    await until(() => t.got('gone').length === 2);
+    await c.close();
+    await t.close();
+  } finally {
+    await h.close();
+  }
+});
+
+/** A tab that asks before each call and answers on `go` (after `slow` ms), as the page since 0.6.2. */
+function asker(h, code, { slow = 0 } = {}) {
+  const t = h.tab({ code, asleep: true });
+  t.ran = [];
+  t.answerGo = true;
+  t.ws.on('message', (d) => {
+    const m = JSON.parse(d.toString());
+    if (m.type === 'call') (t.calls ??= new Map()).set(m.id, m);
+    if (m.type === 'go' && t.answerGo)
+      setTimeout(() => {
+        t.ran.push(t.calls.get(m.id).arguments.n);
+        t.send({ type: 'result', id: m.id, content: [{ type: 'text', text: `tab ${t.calls.get(m.id).arguments.n}` }] });
+      }, slow);
+  });
+  return t;
+}
+
+test('a `go` is a lease: another call\'s handover waits for it, and the reason is checked again (t608)', async () => {
+  const h = await host({ tookMs: 1000, hiddenAnswerMs: 30_000, callTimeoutMs: 20_000 }),
+    code = newCode();
+  try {
+    const t = await asker(h, code).ready;
+    const c = await h.client(code);
+    const started = Date.now();
+    const a = c.callTool({ name: 'extrude', arguments: { n: 'A' } });
+    await wait(20);
+    const b = c.callTool({ name: 'extrude', arguments: { n: 'B' } });
+    await until(() => t.calls?.size === 2);
+    // the tab thaws just inside A's tookMs, and asks about B just after B's: B's timer must not take A from it
+    await wait(Math.max(0, 970 - (Date.now() - started)));
+    const [ida, idb] = [...t.calls.keys()];
+    t.send({ type: 'took', id: ida, ask: true });
+    await wait(80);
+    t.send({ type: 'took', id: idb, ask: true });
+    assert.deepEqual([textOf(await a), textOf(await b)], ['tab A', 'tab B']);
+    assert.deepEqual(h.cloud.runs, [], 'the cloud did neither');
+    assert.deepEqual(t.got('away'), []);
+    await c.close();
+    await t.close();
+  } finally {
+    await h.close();
+  }
+});
+
+test('a hidden tab that asks again gets its time to answer again: the first `go` does not hand it over (t608)', async () => {
+  const h = await host({ tookMs: 1000, hiddenAnswerMs: 1500, callTimeoutMs: 20_000 }),
+    code = newCode();
+  try {
+    const t = await asker(h, code, { slow: 500 }).ready; // it runs past the first `go`'s hiddenAnswerMs
+    t.send({ type: 'hidden', on: true });
+    const c = await h.client(code);
+    t.answerGo = false; // it asks, gets `go`, and freezes before it reads it
+    const a = c.callTool({ name: 'extrude', arguments: { n: 'A' } });
+    await until(() => t.calls?.size === 1);
+    const [id] = t.calls.keys();
+    t.send({ type: 'took', id, ask: true });
+    await until(() => t.got('go').length === 1);
+    await wait(1300); // thawed near the end of hiddenAnswerMs: that `go` is old, so it asks again, and runs the new one
+    t.answerGo = true;
+    t.send({ type: 'took', id, ask: true });
+    assert.equal(textOf(await a), 'tab A');
+    assert.deepEqual(h.cloud.runs, []);
+    await c.close();
+    await t.close();
+  } finally {
+    await h.close();
+  }
+});
+
 test('forget: the copy goes at once, and a tab that does not take part never hands over', async () => {
   const h = await host();
   try {
