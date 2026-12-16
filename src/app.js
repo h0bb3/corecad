@@ -5461,7 +5461,7 @@ function cloudChoice(b) {
   return `<label class="bridge-cloud" title="Your agent works on when this tab is closed, asleep or in the background: on the server, on a copy of this project"><input type="checkbox" data-modal="cloud" ${b.cloud ? 'checked' : ''} title="Let the cloud stand in for this tab" />
     <span><b>Keep working when this tab is away</b>: The server can read your model and links given to the agent. It stores your model and private cloud exports unencrypted. Changes sync when you return. If both copies changed, the cloud version opens and you can download the local copy.</span></label>${
     b.status === 'on' && b.cloud && !b.standIn ? '<p class="bridge-note">The server did not take your sign-in for this: sign out and in again under Folders.</p>' : ''
-  }<p class="bridge-note">This tab requests deletion when you turn this off, sign out or choose Disconnect or New address. If the cloud service is down, the copy can remain even after a reply. A tab that reconnects can upload its local project again. Check for copies from lost addresses under <button class="start-link" data-modal="copies" title="List the cloud copies kept for your sign-in: download, open or delete them, also those of addresses this browser no longer has">Your cloud copies</button>.</p>`;
+  }<p class="bridge-note">This tab requests deletion when you turn this off, sign out or choose Disconnect or New address. If the server's cloud is off, the deletion waits until it is back. Another tab that still has this address can upload its local project under it again. Check for copies from lost addresses under <button class="start-link" data-modal="copies" title="List the cloud copies kept for your sign-in: download, open or delete them, also those of addresses this browser no longer has">Your cloud copies</button>.</p>`;
 }
 function connectBody(b) {
   const cloud = cloudOn(b);
@@ -5611,14 +5611,14 @@ async function openCopies(list = null, error = '') {
       }<span class="copy-actions"><button class="start-link" data-modal="copy-get-${c.id}" title="Download this project as a .corecad file">Download</button><button class="start-link" data-modal="copy-open-${c.id}" title="Open this project here, in place of the one open now (Undo takes it back). Save it under Folders to keep it there.">Open here</button>${
         c.mine
           ? '</span><span class="hint">To request deletion of this copy, go Back and uncheck "Keep working when this tab is away".</span>'
-          : `<button class="start-link copy-delete" data-modal="copy-delete-${c.id}" title="Delete this copy and its exports. A reconnecting tab can upload the project again.">Delete</button></span>`
+          : `<button class="start-link copy-delete" data-modal="copy-delete-${c.id}" title="Delete this copy and its exports. Its address is not used again: a tab that still has it keeps its local project and gets a new address.">Delete</button></span>`
       }</li>`;
     })
     .join('');
   show(
     error
       ? `<p class="bridge-note" role="alert">${esc(error)}</p>`
-      : `<p class="copies-intro">This list includes copies for addresses you may have lost. Names can be out of date. Download a project before deleting it if you want to keep it. A tab that was offline can upload its local project again when it reconnects.${
+      : `<p class="copies-intro">This list includes copies for addresses you may have lost. Download a project before deleting it if you want to keep it. A deleted copy's address is not used again: a tab that still has it keeps its local project and gets a new address.${
           list.restDays ? ` After ${list.restDays} days of inactivity, the address rests until its tab reconnects. The server keeps the project.` : ''
         }</p>${rows ? `<ul class="bridge-recent cloud-copies">${rows}</ul>` : '<p class="hint">None.</p>'}`
   );
@@ -5638,7 +5638,7 @@ async function copiesAction(action) {
         c.fresh ? 'It has cloud work that no tab has yet: that work is lost too.' : '',
         c.connected ? 'A tab is connected to it: that tab is disconnected and gets a new address.' : '',
       ].filter(Boolean);
-      if (!confirm(`Delete the cloud copy "${c.name || 'Untitled'}" and its exports? Download the project first if you want to keep it. A tab that reconnects can upload its local project under the same address.${also.length ? '\n\n' + also.join('\n') : ''}`)) return;
+      if (!confirm(`Delete the cloud copy "${c.name || 'Untitled'}" and its exports? Download the project first if you want to keep it. Its address is not used again: a tab that still has it keeps its local project and gets a new address.${also.length ? '\n\n' + also.join('\n') : ''}`)) return;
       await bridge.copies('delete', id);
       toast('The server reports deletion. Another tab can upload its local project again.');
       return openCopies();

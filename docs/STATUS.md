@@ -1980,9 +1980,10 @@ through.
 the original design. The host now keeps the model and private cloud exports
 unencrypted until deletion. A resting address retains its copy. The tab requests
 deletion of its copy when you disconnect, get a new address, turn off cloud
-work or sign out. With the cloud service off, the relay can acknowledge a
-request while the file remains on disk. An older or disconnected tab can
-recreate a deleted copy under the same address when it reconnects.
+work or sign out. Since relay 0.6.1 a request made while the cloud service
+is off waits until it is back, and a copy deleted under Your cloud copies
+takes its address with it, so a tab that missed the deletion cannot make
+it again (t603, t604).
 See [the bridge](../bridge/README.md) for the current protocol.
 
 The owner: when the tab is closed or loses contact (out of focus, the

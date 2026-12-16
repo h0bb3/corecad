@@ -46,9 +46,10 @@ without encryption.
 To stop keeping a cloud copy, clear that option in **Connect**.
 The tab also requests removal of its current copy when you sign out,
 choose **Disconnect** or get a **New address**.
-The old address may still work. If the cloud service is down, the server
-can acknowledge the request while the file remains on disk. A tab that
-was offline during deletion can upload the project again when it reconnects.
+The old address may still work. If the cloud service is down, the deletion
+waits until it is back. Another tab that still has the address can upload
+its project under it again. A copy you delete under **Your cloud copies**
+takes its address with it: a tab that still has it gets a new address.
 A resting address also retains its copy.
 Check **Connect → Your cloud copies** after the service and your tabs
 reconnect. The list includes copies for addresses this browser has lost.

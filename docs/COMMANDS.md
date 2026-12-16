@@ -765,8 +765,9 @@ folders, reached by link. Eight commands, and `import` with a link.
   **Connect**. The tab also requests deletion of its current copy when
   you sign out, choose **Disconnect** or get a **New address**.
   The old address may still work. When the cloud service is unavailable,
-  the relay can acknowledge deletion without removing the file. A tab
-  that reconnects can upload the project again under the same address.
+  the deletion waits until it is back. Another tab that still has the
+  address can upload the project again under it. Deleting a copy under
+  **Your cloud copies** retires its address (relay 0.6.1).
   A resting address keeps its copy. Check **Connect → Your cloud copies**
   after the service and your tabs reconnect.
   MCP calls still pass through the relay.

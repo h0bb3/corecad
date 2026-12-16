@@ -27,7 +27,7 @@ const DEFAULT_URL = 'wss://vibedit.app/CoreCAD/ws';
 
 export const INSTRUCTIONS =
   'CoreCAD is a parametric CAD program open in the user\'s browser tab; these tools work in that tab, on the model the user sees. ' +
-  'The relay sees complete links passed through MCP. With cloud work on, the host stores the model and private cloud exports unencrypted. A resting address keeps its copy. The tab requests deletion of its copy when you disconnect, choose New address, sign out or turn off cloud work. If the cloud service is down, the copy may remain despite a reply. A reconnecting tab can upload its local project under the same address. ' +
+  'The relay sees complete links passed through MCP. With cloud work on, the host stores the model and private cloud exports unencrypted. A resting address keeps its copy. The tab requests deletion of its copy when you disconnect, choose New address, sign out or turn off cloud work. If the cloud service is down, the deletion waits until it is back. Another tab with the same address can upload its local project under it again, except after a delete under Your cloud copies. ' +
   'While the tab is away, there is no live selection. Screenshots render on the server, export with download returns a private fileId (required over 64 KiB), and list_shared/save_shared use a supplied link. ' +
   'Units are millimetres, Z is up. Start with get_state. A project is made of parts; each part has its own history of features and its own place. ' +
   'The project, each part and group and each feature has a description: what it is, what it is for and why it is made so, as comments are in code. Read them in get_state before changing a model; write one for each thing you make (edit_document, edit_part, edit_feature with "description"), and keep them true when you change it: they are how the next agent, or the user, knows what the model is meant to do. ' +
@@ -558,7 +558,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       write(KEY_ON, null);
       state.status = 'off';
       attempt = 0;
-      state.note = 'This tab marked the old address as deleted with its cloud copy. Another tab that still has the old address can reuse it. Choose Connect to use a new address.';
+      state.note = 'This address was deleted with its cloud copy, and it is not used again. The project is still in this tab. Choose Connect to use a new address.';
       return changed();
     }
     // 44xx: the relay refused this tab (the page is not allowed, the bridge is full): trying again will not help now.
