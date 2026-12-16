@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
+const net = require('node:net');
 const { start } = require('../server.js');
 
 const ORIGIN = 'https://h0bb3.github.io';
@@ -30,9 +31,13 @@ const textOf = (r) => r.content.map((c) => c.text ?? `[${c.type}]`).join(' ');
 
 // What a browser gives the page: storage, and a WebSocket that says where the page comes from.
 const storage = new Map();
+let storageFull = false; // a browser whose storage is full, or refused
 globalThis.localStorage = {
   getItem: (k) => (storage.has(k) ? storage.get(k) : null),
-  setItem: (k, v) => storage.set(k, String(v)),
+  setItem: (k, v) => {
+    if (storageFull) throw new Error('QuotaExceededError');
+    storage.set(k, String(v));
+  },
   removeItem: (k) => storage.delete(k),
 };
 globalThis.WebSocket = class extends WS {
@@ -62,7 +67,7 @@ async function host(dir, port = 0) {
 }
 let n = 0;
 /** A tab: its bridge, signed in as `who.token` (null: signed out). */
-function tab(port, who) {
+function tab(port, who, extra = {}) {
   const b = createBridge({
     run: async (name) => ({ ok: true, result: { tab: name } }),
     tools: [{ name: 'extrude', description: 'Extrudes a sketch.', input: { type: 'object', properties: {} } }],
@@ -72,6 +77,7 @@ function tab(port, who) {
     pack: async (d) => d,
     onCloud: async () => true,
     auth: () => who.token,
+    ...extra,
   });
   return b;
 }
@@ -86,8 +92,8 @@ async function ask(port, code) {
 }
 const keptFile = (dir, code) => fs.existsSync(path.join(dir, keyOf(code) + '.json'));
 /** A tab connected and stood in for, with its copy on the relay's disk. */
-async function connected(dir, port, who) {
-  const b = tab(port, who);
+async function connected(dir, port, who, extra) {
+  const b = tab(port, who, extra);
   b.connect();
   await until(() => b.state.status === 'on' && b.state.standIn);
   await until(() => keptFile(dir, b.state.code));
@@ -180,6 +186,7 @@ test('the cloud turned off while the bridge is down: the tab connects again only
     assert.ok(!b.state.standIn);
     assert.ok(!keptFile(s.dir, code), 'no copy, and none made again');
     b.disconnect();
+    await until(() => b.state.forgetting === 0 && !b.state.forgetBusy);
   }));
 
 test('signed out or as someone else: the deletion waits for the owner, and goes after the sign-in', async (t) =>
@@ -197,8 +204,9 @@ test('signed out or as someone else: the deletion waits for the owner, and goes 
     assert.ok(keptFile(s.dir, old));
     who.token = 'other';
     b.relink();
-    await wait(300);
-    await until(() => !b.state.forgetWhy || b.state.forgetWhy === 'signin');
+    await until(() => b.state.forgetBusy);
+    await until(() => !b.state.forgetBusy);
+    assert.equal(b.state.forgetWhy, 'signin');
     assert.equal(b.state.forgetting, 1, 'nor by another person');
     assert.ok(keptFile(s.dir, old));
     who.token = 'good';
@@ -232,6 +240,8 @@ test('the waiting list outlasts a reload: a new page delivers it', async (t) =>
     again.resume();
     await until(() => again.state.forgetting === 0);
     assert.ok(!keptFile(s.dir, old));
+    await b.retryForget(); // the first page, still open: nothing left for it
+    assert.equal(b.state.forgetting, 0);
   }));
 
 test('connected: the forget is answered, and nothing waits', async (t) =>
@@ -245,4 +255,163 @@ test('connected: the forget is answered, and nothing waits', async (t) =>
     assert.match(textOf(await ask(s.port, old)), /No CoreCAD tab is connected/);
     b.disconnect();
     await until(() => b.state.forgetting === 0);
+  }));
+
+// ---- between the tab and the relay, a line that can be held up or cut, as a network does
+function proxy(target) {
+  const p = { stall: false, socks: new Set(), held: [] };
+  p.server = net.createServer((c) => {
+    c.on('error', () => {});
+    if (p.stall) return p.held.push(c);
+    const u = net.connect(target, '127.0.0.1');
+    u.on('error', () => {});
+    c.pipe(u);
+    u.pipe(c);
+    p.socks.add(c);
+    p.socks.add(u);
+    c.on('close', () => u.destroy());
+    u.on('close', () => c.destroy());
+  });
+  p.cut = () => {
+    for (const x of p.socks) x.destroy();
+    p.socks.clear();
+  };
+  p.release = () => {
+    for (const x of p.held) x.destroy();
+    p.held = [];
+    p.stall = false;
+  };
+  p.close = () => (p.cut(), p.release(), p.server.close());
+  return new Promise((r) => p.server.listen(0, '127.0.0.1', () => ((p.port = p.server.address().port), r(p))));
+}
+async function lined(t, body) {
+  return scene(t, async (s) => {
+    const p = await proxy(s.port);
+    try {
+      await body({ ...s, p, h: s.h });
+    } finally {
+      p.close();
+    }
+  });
+}
+const offline = async (s, b) => {
+  s.p.stall = true;
+  s.p.cut();
+  await until(() => b.state.status === 'retrying');
+};
+
+test('signed out while offline: the copy waits for the owner, and goes after the sign-in', async (t) =>
+  lined(t, async (s) => {
+    const who = { token: 'good' };
+    const b = await connected(s.dir, s.p.port, who);
+    const code = b.state.code;
+    await offline(s, b);
+    who.token = null;
+    b.relink();
+    assert.ok(b.state.forgettingThis, 'queued, though the tab was not connected');
+    s.p.release();
+    await until(() => b.state.forgetWhy === 'signin');
+    assert.ok(keptFile(s.dir, code));
+    who.token = 'good';
+    b.relink();
+    await until(() => b.state.forgetting === 0);
+    assert.ok(s.h.cloud.forgotten.includes(keyOf(code)), 'deleted (signed in again with the cloud on, the tab then makes a new copy)');
+    b.disconnect();
+    await until(() => b.state.forgetting === 0 && !b.state.forgetBusy);
+  }));
+
+test('a copy made before the list was kept: refused as the owner\'s, it is still deleted by New address', async (t) =>
+  lined(t, async (s) => {
+    const who = { token: 'good' };
+    const b = await connected(s.dir, s.p.port, who);
+    const code = b.state.code;
+    b.disconnect();
+    await until(() => b.state.forgetting === 0);
+    // the same code connected again, as before t554: then the list of copies is forgotten and the sign-in expires
+    storage.set('corecad.bridge.code' + `.forgettest${n}`, code);
+    const legacy = createBridge({ run: async () => ({ ok: true }), tools: [{ name: 'extrude', description: 'x', input: { type: 'object' } }], url: `ws://127.0.0.1:${s.p.port}/CoreCAD/ws`, keySuffix: `.forgettest${n}`, doc: () => 'synthetic-project', pack: async (d) => d, auth: () => who.token });
+    legacy.connect();
+    await until(() => legacy.state.standIn && keptFile(s.dir, code));
+    storage.delete('corecad.bridge.kept' + `.forgettest${n}`);
+    who.token = null;
+    legacy.connect(); // signed out: refused as the owner's
+    await until(() => legacy.state.status === 'off');
+    legacy.renew();
+    assert.equal(legacy.state.forgetting, 1, 'the refusal marked it as a copy to delete');
+    who.token = 'good';
+    legacy.relink();
+    await until(() => legacy.state.forgetting === 0);
+    assert.ok(!keptFile(s.dir, code));
+    assert.match(textOf(await ask(s.port, code)), /No CoreCAD tab is connected/);
+  }));
+
+test('a browser that refuses to store the list: a connected New address still deletes the copy', async (t) =>
+  lined(t, async (s) => {
+    const who = { token: 'good' };
+    const b = await connected(s.dir, s.p.port, who);
+    const old = b.state.code;
+    storageFull = true;
+    try {
+      b.renew();
+      await until(() => b.state.forgetting === 0 && !keptFile(s.dir, old));
+    } finally {
+      storageFull = false;
+    }
+    assert.match(textOf(await ask(s.port, old)), /No CoreCAD tab is connected/);
+    b.disconnect();
+    await until(() => b.state.forgetting === 0 && !b.state.forgetBusy);
+  }));
+
+test('the cloud worked while the tab was away: its work comes in before the copy goes', async (t) =>
+  lined(t, async (s) => {
+    const who = { token: 'good' },
+      work = [];
+    const b = await connected(s.dir, s.p.port, who, { onCloud: async (m) => (work.push(m.doc), true) });
+    const code = b.state.code;
+    await offline(s, b);
+    assert.match(textOf(await ask(s.port, code)), /cloud extrude/, 'the agent goes on in the cloud');
+    b.setCloud(false);
+    s.p.release();
+    await until(() => b.state.forgetting === 0 && b.state.status === 'on');
+    assert.deepEqual(work, ['synthetic-project+extrude'], 'the cloud\'s work was brought in, once');
+    assert.ok(!keptFile(s.dir, code));
+    b.disconnect();
+    await until(() => b.state.forgetting === 0 && !b.state.forgetBusy);
+  }));
+
+test('work that cannot be brought in keeps the copy, and says so', async (t) =>
+  lined(t, async (s) => {
+    const who = { token: 'good' };
+    let take = false;
+    const b = await connected(s.dir, s.p.port, who, { onCloud: async () => take });
+    const code = b.state.code;
+    await offline(s, b);
+    await ask(s.port, code);
+    b.disconnect();
+    s.p.release();
+    await until(() => b.state.forgetWhy === 'unsynced');
+    assert.ok(keptFile(s.dir, code), 'nothing lost');
+    take = true;
+    await b.retryForget();
+    assert.equal(b.state.forgetting, 0);
+    assert.ok(!keptFile(s.dir, code));
+  }));
+
+test('the connection goes while an earlier deletion is being delivered: nothing hangs', async (t) =>
+  lined(t, async (s) => {
+    const who = { token: 'good' };
+    const b = await connected(s.dir, s.p.port, who);
+    const old = b.state.code;
+    storage.set('corecad.bridge.forget' + `.forgettest${n}`, JSON.stringify(['EarlierCodeEarlierCode12345']));
+    s.p.stall = true; // the earlier code's own socket is held up
+    b.renew();
+    await wait(200);
+    s.p.cut(); // and the tab's own connection, handed over for the old code, dies meanwhile
+    await wait(500);
+    s.p.release();
+    await until(() => b.state.forgetting === 0 && !keptFile(s.dir, old), 60000);
+    assert.ok(!b.state.forgetBusy);
+    assert.match(textOf(await ask(s.port, old)), /No CoreCAD tab is connected/);
+    b.disconnect();
+    await until(() => b.state.forgetting === 0 && !b.state.forgetBusy);
   }));

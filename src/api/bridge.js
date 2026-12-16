@@ -147,7 +147,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       return [];
     }
   };
-  const writeCodes = (k, a) => write(k, a.length ? JSON.stringify([...new Set(a)].slice(-16)) : null);
+  const writeCodes = (k, a) => write(k, a.length ? JSON.stringify([...new Set(a)].slice(-64)) : null);
   let code = read(KEY_CODE);
   if (!CODE.test(code ?? '')) {
     code = newCode();
@@ -166,7 +166,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     asked = [],
     watching = new Set();
   const changed = () => onChange(view());
-  const view = () => ({ ...state, forgetting: codes(KEY_FORGET).length, forgettingThis: codes(KEY_FORGET).includes(code), forgetBusy: !!flushing, code, url, address: addressFor(url, code), wanted });
+  const view = () => ({ ...state, forgetting: forgetList().length, forgettingThis: forgetList().includes(code), forgetBusy: !!flushing, code, url, address: addressFor(url, code), wanted });
   const watched = (id, on) => {
     if (on === watching.has(id)) return;
     on ? watching.add(id) : watching.delete(id);
@@ -216,32 +216,57 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
   let flushing = null,
     forgetTimer = null,
     forgetTry = 0;
-  /** The relay may keep a copy under `c`: the cloud stood in for it, or stands in now (or may, for a
-   *  copy made before this list was kept: signed in with the cloud on). */
-  const mayKeep = (c) => codes(KEY_KEPT).includes(c) || (c === code && (state.standIn || (state.cloud && !!auth())));
-  const queue = (c) => writeCodes(KEY_FORGET, [...codes(KEY_FORGET), c]);
+  const pendingHere = new Set(); // what the browser refused to store: this page keeps it while it is open
+  const forgetList = () => [...new Set([...codes(KEY_FORGET), ...pendingHere])];
+  const keptAdd = (c) => codes(KEY_KEPT).includes(c) || writeCodes(KEY_KEPT, [...codes(KEY_KEPT), c]);
+  /** The relay may keep a copy under `c`: the cloud stood in for it, or the relay refused it as another
+   *  sign-in's (4403), or the cloud stands in now; or may (a copy made before this list was kept: signed
+   *  in, the cloud on, and connected or left connected). */
+  const mayKeep = (c) =>
+    codes(KEY_KEPT).includes(c) || (c === code && (state.standIn || (state.cloud && !!auth() && (wanted || read(KEY_ON) === '1'))));
+  const queue = (c) => {
+    writeCodes(KEY_FORGET, [...codes(KEY_FORGET), c]);
+    if (!codes(KEY_FORGET).includes(c)) pendingHere.add(c); // only where the browser would not keep it
+  };
   const done = (c) => {
+    pendingHere.delete(c);
     writeCodes(KEY_FORGET, codes(KEY_FORGET).filter((x) => x !== c));
     writeCodes(KEY_KEPT, codes(KEY_KEPT).filter((x) => x !== c));
   };
-  /** Says `forget` for code `c`: on `socket` (this tab's own, past its hello) or on a socket of its own.
-   *  'ok' only when the relay has taken it; else 'offline', 'signin' (4403: the owner's sign-in is needed)
-   *  or 'refused'. */
+  /** Says `forget` for code `c`: on `socket` (this tab's own, past its hello) or, when there is none (or it
+   *  went meanwhile), on a socket of its own. 'ok' only when the relay has taken it; else 'offline',
+   *  'signin' (4403: the owner's sign-in is needed), 'refused', or 'unsynced' (the cloud's work on this
+   *  tab's own project could not be brought in: the copy stays, so that nothing is lost). */
   function deliver(c, socket = null) {
     return new Promise((resolve) => {
       let sent = false,
         got = false,
+        over = false,
+        unsynced = false,
+        awaitWork = false,
         guard = null;
+      const finish = (r) => {
+        if (over) return;
+        over = true;
+        clearTimeout(guard);
+        resolve(r);
+      };
       const say = () => {
+        if (over) return;
+        if (!forgetList().includes(c)) {
+          // another tab of this browser has delivered it meanwhile
+          socket.close(1000);
+          return finish('ok');
+        }
         sent = true;
         socket.send(JSON.stringify({ type: 'forget' }));
         socket.close(1000); // after the forget: the relay echoes the close only when it has read what came before
       };
       const end = (e) => {
-        clearTimeout(guard);
         const n = e?.code ?? 0;
-        if (sent && (got || (e?.wasClean && n === 1000))) return resolve('ok');
-        resolve(n === 4403 ? 'signin' : n >= 4400 && n < 4500 && ![4408, 4409, 4429].includes(n) ? 'refused' : 'offline');
+        if (sent && (got || (e?.wasClean && n === 1000))) return finish('ok');
+        if (unsynced) return finish('unsynced');
+        finish(n === 4403 ? 'signin' : n >= 4400 && n < 4500 && ![4408, 4409, 4429].includes(n) ? 'refused' : 'offline');
       };
       const heard = (e) => {
         let m;
@@ -251,23 +276,50 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
           return;
         }
         if (m.type === 'forgot') got = true;
-        else if (m.type === 'ready' && !sent) say();
-        // anything else (a call, the cloud's work) is not for this socket: it goes when the copy goes
+        else if (m.type === 'ready' && !sent) {
+          // The cloud worked on this tab's own project while it was away: that work comes in first (as
+          // when the tab connects), and only then does the copy go. Under an old address it is let go.
+          if (m.away && c === code) awaitWork = true;
+          else say();
+        } else if (m.type === 'cloud' && awaitWork && !sent) {
+          awaitWork = false;
+          if (!m.doc) return say();
+          Promise.resolve()
+            .then(() => onCloud(m))
+            .then(
+              (applied) => (applied ? say() : ((unsynced = true), socket.close())),
+              () => ((unsynced = true), socket.close())
+            );
+        }
+        // anything else (a call for the old address) is not for this socket: it ends when the copy goes
       };
+      // a guard of its own: a socket that never closes cleanly must not hold up the list for ever
+      const arm = () =>
+        (guard = setTimeout(() => {
+          try {
+            socket.close();
+          } catch {
+            /* closed already */
+          }
+          finish(unsynced ? 'unsynced' : 'offline');
+        }, 20000));
+      if (socket && socket.readyState !== OPEN) socket = null; // it went meanwhile: a socket of its own then
       if (socket) {
         socket.onmessage = heard;
         socket.onclose = end;
         socket.onerror = () => {};
-        guard = setTimeout(() => socket.close(), 15000);
+        arm();
         return say();
       }
       try {
         socket = new WebSocket(url);
       } catch {
-        return resolve('offline');
+        return finish('offline');
       }
-      guard = setTimeout(() => socket.close(), 15000);
+      arm();
       socket.onopen = () => {
+        // The relay lets only its owner's sign-in delete a copy, so the sign-in goes along even with the
+        // cloud turned off; this socket asks for nothing else.
         const a = auth();
         socket.send(
           JSON.stringify({
@@ -286,21 +338,24 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     });
   }
   /** Delivers every waiting `forget`; `main`: {code, socket}, this tab's own connection for that code. Tries
-   *  again after an outage; after a refusal it waits for a sign-in, Connect or the next page load. */
+   *  again after an outage; after a refusal it waits for a sign-in, Connect, Try again or the next page load. */
   function flush(main = null) {
     clearTimeout(forgetTimer);
     if (flushing) return main ? flushing.then(() => flush(main)) : flushing;
     flushing = (async () => {
-      let why = '';
-      for (const c of codes(KEY_FORGET)) {
+      const whys = new Set(),
+        list = forgetList();
+      if (main && !list.includes(main.code)) list.push(main.code);
+      for (const c of list) {
+        if (c !== main?.code && !forgetList().includes(c)) continue; // delivered by another tab meanwhile
         const r = await deliver(c, main?.code === c ? main.socket : null);
         if (r === 'ok') done(c);
-        else why = why === 'signin' || why === 'refused' ? why : r;
+        else whys.add(r);
       }
-      if (main && main.socket.readyState !== 3) main.socket.close(); // its code was not in the list after all
-      state.forgetWhy = why;
-      if (!why) forgetTry = 0;
-      else if (why === 'offline') {
+      if (main && main.socket.readyState !== 3) main.socket.close();
+      state.forgetWhy = ['unsynced', 'signin', 'refused', 'offline'].find((w) => whys.has(w)) ?? '';
+      if (!whys.size) forgetTry = 0;
+      if (whys.has('offline')) {
         const wait = RETRY_S[Math.min(forgetTry++, RETRY_S.length - 1)];
         forgetTimer = setTimeout(flush, wait * 1000);
       }
@@ -308,14 +363,15 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       flushing = null;
       changed();
       // a connection that waited for the deletion of its own code's copy
-      if (wanted && !ws && !codes(KEY_FORGET).includes(code) && state.status !== 'on') open();
+      if (wanted && !ws && !forgetList().includes(code) && state.status !== 'on') open();
     });
     changed();
     return flushing;
   }
-  /** This tab's connection, when it is connected under code `c`: taken from the bridge, to say `forget` on. */
+  /** This tab's connection, when it is connected under code `c` and has no cloud work coming in: taken
+   *  from the bridge, to say `forget` on. Else null: a socket of its own does it, and brings that work in. */
   function hand(c) {
-    if (c !== code || state.status !== 'on' || ws?.readyState !== OPEN) return null;
+    if (c !== code || state.status !== 'on' || state.away || ws?.readyState !== OPEN) return null;
     const socket = ws;
     ws = null;
     for (const id of [...watching]) watched(id, false);
@@ -324,17 +380,18 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     state.standIn = false;
     return { code: c, socket };
   }
-  if (typeof window !== 'undefined') window.addEventListener?.('online', () => codes(KEY_FORGET).length && flush());
+  if (typeof window !== 'undefined') window.addEventListener?.('online', () => forgetList().length && flush());
 
   function open() {
     clearTimeout(timer);
-    if (codes(KEY_FORGET).includes(code)) {
+    if (forgetList().includes(code)) {
       // the copy under this code is to go first: a connection now would make it again
       state.status = 'retrying';
-      state.note =
-        state.forgetWhy === 'signin'
-          ? 'The cloud copy of this address waits to be deleted: sign in under Folders as the account that made it.'
-          : 'Deleting the cloud copy of this address first. It goes when the bridge answers.';
+      state.note = {
+        signin: 'The cloud copy of this address waits to be deleted: sign in under Folders as the account that made it.',
+        refused: 'The bridge refused to delete the cloud copy of this address. Try again under Connect.',
+        unsynced: "The cloud's work on this project could not be brought into this tab, so its cloud copy is kept. Try again under Connect.",
+      }[state.forgetWhy] ?? 'Deleting the cloud copy of this address first. It goes when the bridge answers.';
       changed();
       if (!flushing) flush();
       return;
@@ -375,7 +432,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         for (const id of m.viewers ?? []) watched(id, true);
         state.offered = !!m.cloud;
         state.standIn = !!m.standIn;
-        if (state.standIn && !codes(KEY_KEPT).includes(code)) writeCodes(KEY_KEPT, [...codes(KEY_KEPT), code]);
+        if (state.standIn) keptAdd(code);
         state.away = !!m.away; // the cloud worked while this tab was away: its work comes first
         epoch = Number(m.epoch) || 0;
         sentDoc = null;
@@ -481,6 +538,8 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     state.standIn = false;
     // 44xx: the relay refused this tab (the page is not allowed, the bridge is full): trying again will not help now.
     const refused = e?.code >= 4400 && e.code < 4500 && e.code !== 4408;
+    // refused as the owner's (a copy made before the list of copies was kept, and the sign-in gone): one to delete
+    if (e?.code === 4403 && /owner/i.test(e.reason ?? '')) keptAdd(code);
     if (refused && e.code !== 4409) state.note = 'The bridge refused the connection: ' + (e.reason || 'no reason given') + '.';
     if (!wanted || refused) {
       wanted = wanted && !refused;
@@ -567,17 +626,18 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     },
     /** The person signed in or out: the relay hears of it in a new hello. */
     relink() {
-      if (state.standIn && !auth() && !state.away) {
-        // signed out: this connection still has the owner's sign-in, so the forget goes on it
+      if (!auth() && (state.standIn || codes(KEY_KEPT).includes(code))) {
+        // signed out: a connection that is on still has the owner's sign-in, so the forget goes on it; else it
+        // waits for that sign-in (the Connect dialog says so)
         queue(code);
         flush(hand(code));
-      } else if (auth() && codes(KEY_FORGET).length) flush(); // a sign-in may let a waiting deletion through
+      } else if (auth() && forgetList().length) flush(); // a sign-in may let a waiting deletion through
       if (wanted) this.connect();
       else changed();
     },
     /** Connects again if the person had it connected when the page was last open. */
     resume() {
-      if (codes(KEY_FORGET).length) flush(); // a deletion the person asked for, from an earlier visit
+      if (forgetList().length) flush(); // a deletion the person asked for, from an earlier visit
       if (read(KEY_ON) === '1') this.connect();
     },
     /** Tries the waiting deletions again now (the Connect dialog's Retry). */

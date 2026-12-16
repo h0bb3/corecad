@@ -2336,6 +2336,7 @@ function renderNumbers() {
 }
 function closeModal() {
   const opener = modal?.opener;
+  document.getElementById('qr-big')?.remove(); // the watching page's code, made big from the Connect dialog, goes with it
   id('modal-root').innerHTML = '';
   modal = null;
   // Saving can rebuild the list after the handler closes the dialog.
@@ -5426,18 +5427,26 @@ function secondSeat(b) {
 /** In the Connect dialog: a deletion of a cloud copy that the server has not taken yet (src/api/bridge.js). */
 function forgetLine(b) {
   if (!b.forgetting) return '';
-  const what = b.forgettingThis && b.forgetting === 1 ? 'The cloud copy of this address' : b.forgetting === 1 ? 'The cloud copy of the old address' : `The cloud copies of ${b.forgetting} earlier addresses`;
+  const others = b.forgetting - (b.forgettingThis ? 1 : 0),
+    what =
+      b.forgettingThis && !others ? 'The cloud copy of this address'
+      : b.forgettingThis ? `The cloud copies of this address and ${others} earlier ${others === 1 ? 'one' : 'ones'}`
+      : others === 1 ? 'The cloud copy of the old address'
+      : `The cloud copies of ${others} earlier addresses`,
+    are = b.forgetting === 1 ? 'is' : 'are';
   if (b.forgetBusy && !b.forgetWhy) return `<p class="bridge-note bridge-forget" role="status">${what}: deleting…</p>`;
   const why =
     b.forgetWhy === 'signin'
       ? 'Sign in under Folders as the account that used it. Until then the server keeps the copy, and whoever has that address can still use it.'
       : b.forgetWhy === 'refused'
       ? 'The server refused it. Until it is deleted, whoever has that address can still use it.'
+      : b.forgetWhy === 'unsynced'
+      ? "The cloud worked on this project while the tab was away, and that work could not be brought in here, so nothing is deleted yet. Finish any edit, then try again."
       : 'It is deleted when this tab reaches the server. Until then, whoever has that address can still use it.';
-  return `<p class="bridge-note bridge-forget" role="status"><b>${what} is not deleted yet.</b> ${why} <button class="start-link" data-modal="forget-retry" title="Try to reach the server and delete it now">Try again</button></p>`;
+  return `<p class="bridge-note bridge-forget" role="status"><b>${what} ${are} not deleted yet.</b> ${why} <button class="start-link" data-modal="forget-retry" title="Try to reach the server and delete it now">Try again</button></p>`;
 }
 /** The cloud stands in for this tab when it is away: offered by the relay, signed in, and not turned off. */
-const cloudOn = (b) => b.offered && b.cloud && !!share?.signedIn();
+const cloudOn = (b) => (b.offered || b.status !== 'on') && b.cloud && !!share?.signedIn(); // not connected: whether the relay has one is not known
 /** In the Connect dialog, where the relay has a cloud: whether it stands in for this tab when the tab is away. */
 function cloudChoice(b) {
   if (!b.offered) return '';
@@ -5471,7 +5480,7 @@ function connectBody(b) {
     ${conflicts().map((key, i) => `<p class="bridge-note">Local copy before cloud sync ${i + 1} · <button class="start-link" data-modal="recover-${key}">Download</button> · <button class="start-link" data-modal="discard-${key}">Delete</button></p>`).join('')}
     ${secondSeat(b)}
     <p class="bridge-note">To watch a tab that is open on another computer from this device, open <a href="view.html" title="The page that watches a CoreCAD tab: it reads the code of that tab's Connect dialog through a camera, or takes its address">the watching page</a>.</p>
-    <p class="bridge-note">Whoever has this address can read and change this model${cloud ? ', also while this tab is closed, because the cloud is on' : ' while this tab is connected'}. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model. <b>New address</b> makes the old one useless.</p>`;
+    <p class="bridge-note">Whoever has this address can read and change this model${cloud ? ', also while this tab is closed, because the cloud is on' : ' while this tab is connected'}. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model.${b.forgetting ? '' : ' <b>New address</b> makes the old one useless.'}</p>`;
 }
 function openConnect() {
   const b = bridge.state,
@@ -5480,6 +5489,7 @@ function openConnect() {
   if (modal?.kind !== 'connect' || qrFor !== b.code) {
     qrShown = false;
     id('qr-big')?.remove();
+    if (qrFor !== b.code) qrMade.clear(); // the code of an old address is not kept drawn
   }
   qrFor = b.code;
   showModal(

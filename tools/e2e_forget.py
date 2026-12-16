@@ -94,8 +94,13 @@ def run(p, relay, cloud_dir):
     tap('[data-modal="hide-qr"]')
     p.wait('!document.getElementById("bridge-qr")')
     tap('[data-modal="show-qr"]')
-    p.wait('!!document.getElementById("bridge-qr")')
-    close()
+    p.wait('!!document.getElementById("bridge-qr") && document.getElementById("bridge-qr").width > 20', timeout=30)
+    p.js('document.getElementById("bridge-qr").click()')
+    p.wait('!!document.getElementById("qr-big")')
+    p.call('Input.dispatchKeyEvent', type='keyDown', key='Escape', code='Escape', windowsVirtualKeyCode=27)
+    p.call('Input.dispatchKeyEvent', type='keyUp', key='Escape', code='Escape', windowsVirtualKeyCode=27)
+    p.wait('!document.getElementById("bridge-address")')
+    assert not p.js('!!document.getElementById("qr-big")'), 'the big code goes with the dialog'
     dialog()
     assert not p.js('!!document.getElementById("bridge-qr")'), 'closed and opened again: hidden again'
     p.screenshot(ROOT / '.scratch' / 'e2e_forget_qr_hidden.png')
@@ -124,6 +129,7 @@ def run(p, relay, cloud_dir):
     relay.down()
     p.wait('corecad.bridge.status === "retrying"', timeout=20)
     tap('[data-modal="renew"]')
+    assert not p.js('!!document.getElementById("bridge-qr")'), 'a new address: no code drawn'
     p.wait('corecad.bridge.code !== ' + repr(old))
     p.wait('!!document.querySelector(".bridge-forget") && document.querySelector(".bridge-forget").textContent.includes("not deleted yet")', timeout=20)
     line = p.js('document.querySelector(".bridge-forget").textContent')
