@@ -2,6 +2,25 @@
 
 Read [HANDOVER.md](HANDOVER.md) and [docs/STATUS.md](docs/STATUS.md) before changing the project. Follow their page stamping, tests and publication steps.
 
+## Publishing
+
+This describes the existing routine. It grants no permission of its own, and an approval covers only what it was given for.
+
+- **Who:** the agent that makes a change takes it all the way: tests, review, commit, push, publish and the check afterwards. A change is finished when it is published and checked, not when it sits on a branch. The owner reviews afterwards. Do not ask again for a step of this routine, or for a delivery the owner has already approved.
+- **The page (GitHub Pages, this repo):** work in your own branch or clone. Run the tests in HANDOVER.md "Routine" and `python tools/stamp.py`, then commit and push straight to `main`. There is no pull request or required review. Fetch first, never force, and never push the same revision in parallel with another agent: agree who pushes. Check: poll `src/version.js` until it shows your stamp, then run `python tools/e2e_api.py "https://h0bb3.github.io/corecad/?test=1"` and `python tools/e2e_bridge.py --live`.
+- **The relay (`bridge/`):** the code lives here, and the running copy is in the private `h0bb3/vibedit`. Change and push it here first, with a raised `VERSION`, then publish the copy as HANDOVER.md "Routine" and vibedit's CLAUDE.md "Publicering" say: its tests and `tools/ci.sh`, its merge and push, and its restart. Its rules apply there. Check: the live relay reports the new version, and an MCP client gets an answer.
+- **Review:** a change to sign-in, access, the relay's storage or anything else that affects security gets an independent review before it is published. The reviewer is a different agent on a model at least as strong as the author's, and the review uses synthetic data only. A visible change to the page is also checked by a different agent in screenshots of the published page, at 390 px and on desktop.
+- **Needs the owner's yes first**, even within this routine:
+  - a new shortcut (HANDOVER.md "The owner's rules");
+  - anything sent to other people in the owner's name;
+  - money or purchases;
+  - deleting data, or changing how long data is kept;
+  - secrets and credentials;
+  - other people's projects, or anything else without a mandate;
+  - a new risk that an earlier approval did not cover.
+
+  Ask once, with the context needed to decide.
+
 ## Cloud handover (t549)
 
 - The signed-in copy in the relay's keepDir is durable until explicit removal. Reject writes over quota, never age out or evict projects. Keep the existing v1 records readable. Only the same verified store identity can reattach, replace or forget one.

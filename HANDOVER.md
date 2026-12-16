@@ -46,8 +46,10 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
   and `python tools/e2e_bridge.py --live`.
 - The relay runs as a copy in the private `h0bb3/vibedit`
   (`src/corecad-relay.js`). A relay change: edit `bridge/relay.js` here,
-  run `npm test` in `bridge/`, copy it under the three header lines there,
-  open a pull request; the owner merges and deploys.
+  raise its `VERSION`, run `npm test` in `bridge/`, push it here, then copy
+  it under the three header lines there and publish it as vibedit's own
+  CLAUDE.md "Publicering" says. The agent that made the change does this
+  and checks it afterwards (AGENTS.md "Publishing").
 - Write patch scripts to files with the Write tool: shell here-documents
   break backslashes.
 
