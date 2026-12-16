@@ -148,9 +148,11 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     }
   };
   const writeCodes = (k, a) => write(k, a.length ? JSON.stringify([...new Set(a)].slice(-64)) : null);
+  const madeHere = new Set(); // codes this page made that no relay has said ready to: no copy can be under them
   let code = read(KEY_CODE);
   if (!CODE.test(code ?? '')) {
     code = newCode();
+    madeHere.add(code);
     write(KEY_CODE, code);
   }
   let ws = null,
@@ -220,10 +222,10 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
   const forgetList = () => [...new Set([...codes(KEY_FORGET), ...pendingHere])];
   const keptAdd = (c) => codes(KEY_KEPT).includes(c) || writeCodes(KEY_KEPT, [...codes(KEY_KEPT), c]);
   /** The relay may keep a copy under `c`: the cloud stood in for it, or the relay refused it as another
-   *  sign-in's (4403), or the cloud stands in now; or may (a copy made before this list was kept: signed
-   *  in, the cloud on, and connected or left connected). */
+   *  sign-in's (4403), or the cloud stands in now; or may (a copy made before this list was kept: signed in
+   *  with the cloud on, under a code this page did not just make). A forget with no copy behind it costs little. */
   const mayKeep = (c) =>
-    codes(KEY_KEPT).includes(c) || (c === code && (state.standIn || (state.cloud && !!auth() && (wanted || read(KEY_ON) === '1'))));
+    codes(KEY_KEPT).includes(c) || (c === code && (state.standIn || (state.cloud && !!auth() && !madeHere.has(c))));
   const queue = (c) => {
     writeCodes(KEY_FORGET, [...codes(KEY_FORGET), c]);
     if (!codes(KEY_FORGET).includes(c)) pendingHere.add(c); // only where the browser would not keep it
@@ -254,9 +256,9 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       const say = () => {
         if (over) return;
         if (!forgetList().includes(c)) {
-          // another tab of this browser has delivered it meanwhile
+          // another tab of this browser has delivered it meanwhile (and may have made a new copy since)
           socket.close(1000);
-          return finish('ok');
+          return finish('gone');
         }
         sent = true;
         socket.send(JSON.stringify({ type: 'forget' }));
@@ -350,6 +352,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         if (c !== main?.code && !forgetList().includes(c)) continue; // delivered by another tab meanwhile
         const r = await deliver(c, main?.code === c ? main.socket : null);
         if (r === 'ok') done(c);
+        else if (r === 'gone') pendingHere.delete(c);
         else whys.add(r);
       }
       if (main && main.socket.readyState !== 3) main.socket.close();
@@ -432,6 +435,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         for (const id of m.viewers ?? []) watched(id, true);
         state.offered = !!m.cloud;
         state.standIn = !!m.standIn;
+        madeHere.delete(code);
         if (state.standIn) keptAdd(code);
         state.away = !!m.away; // the cloud worked while this tab was away: its work comes first
         epoch = Number(m.epoch) || 0;
@@ -594,6 +598,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       if (keep) queue(old);
       const main = keep ? hand(old) : null;
       code = newCode();
+      madeHere.add(code);
       write(KEY_CODE, code);
       if (keep) flush(main);
       if (wanted) this.connect();

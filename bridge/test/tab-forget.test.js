@@ -415,3 +415,26 @@ test('the connection goes while an earlier deletion is being delivered: nothing 
     b.disconnect();
     await until(() => b.state.forgetting === 0 && !b.state.forgetBusy);
   }));
+
+test('a copy left behind before t554, with the tab off: New address without connecting deletes it', async (t) =>
+  scene(t, async (s) => {
+    const code = 'LeftBehindCodeLeftBehind1234';
+    // a tab of the old kind made the copy, and its forget was lost: nothing in this browser says so
+    const ws = new globalThis.WebSocket(`ws://127.0.0.1:${s.port}/CoreCAD/ws`);
+    await new Promise((resolve) => {
+      ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', code, tools: [{ name: 'extrude', description: 'x', inputSchema: { type: 'object' } }], cloud: true, auth: 'good' })));
+      ws.on('message', (d) => JSON.parse(String(d)).type === 'ready' && (ws.send(JSON.stringify({ type: 'doc', doc: 'synthetic-project', epoch: 0 })), resolve()));
+    });
+    await until(() => keptFile(s.dir, code));
+    ws.close();
+    const suffix = `.forgettest${++n}`;
+    storage.set('corecad.bridge.code' + suffix, code);
+    const b = createBridge({ run: async () => ({ ok: true }), tools: [{ name: 'extrude', description: 'x', input: { type: 'object' } }], url: `ws://127.0.0.1:${s.port}/CoreCAD/ws`, keySuffix: suffix, auth: () => 'good' });
+    b.renew();
+    assert.equal(b.state.forgetting, 1, 'signed in with the cloud on: the code it had may hold a copy');
+    await until(() => b.state.forgetting === 0 && !b.state.forgetBusy);
+    assert.ok(!keptFile(s.dir, code));
+    assert.match(textOf(await ask(s.port, code)), /No CoreCAD tab is connected/);
+    b.renew();
+    assert.equal(b.state.forgetting, 0, 'a code this page just made, never connected, holds nothing');
+  }));
