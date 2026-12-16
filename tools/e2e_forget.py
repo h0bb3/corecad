@@ -90,6 +90,10 @@ def run(p, relay, cloud_dir):
     tap('[data-modal="show-qr"]')
     p.wait('!!document.getElementById("bridge-qr") && document.getElementById("bridge-second").value.endsWith("#" + corecad.bridge.code)')
     assert all(p.js('[...document.querySelectorAll("#modal-root button, #modal-root input, #modal-root canvas")].map(e => !!e.title)')), 'every control explains itself'
+    # the code comes into view where it was asked for, with Hide under the finger: not back to the dialog's top
+    p.wait('document.activeElement?.dataset.modal === "hide-qr"')
+    top, room = p.js('(() => { const v = document.querySelector("#modal-root .panel-body").getBoundingClientRect(), q = document.getElementById("bridge-qr").getBoundingClientRect(); return [q.top - v.top, v.bottom - q.top]; })()')
+    assert top >= -1 and room > 120, f'the code is in view ({top:.0f}, {room:.0f})'
     p.screenshot(ROOT / '.scratch' / 'e2e_forget_qr_shown.png')
     tap('[data-modal="hide-qr"]')
     p.wait('!document.getElementById("bridge-qr")')
@@ -181,7 +185,7 @@ def main():
     relay = Relay(node, port, store_dir, cloud_dir)
     relay.up()
     try:
-        with Browser(size=(1400, 900)) as b:
+        with Browser(size=tuple(int(n) for n in __import__('os').environ.get('CORECAD_SIZE', '1400x900').split('x'))) as b:
             try:
                 run(b.page, relay, cloud_dir)
             except Exception as e:

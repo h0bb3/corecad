@@ -179,7 +179,7 @@ input[type='checkbox'] {
   font: 12px ui-monospace, Consolas, monospace;
 }
 .bridge-note {
-  color: light-dark(#6b7b80, #91a2a7);
+  color: light-dark(#5d7378, #91a2a7);
   font-size: 12.5px;
 }
 .modal ol {
@@ -1524,7 +1524,24 @@ main {
   font-size: 12px;
 }
 .cloud-copies li {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.modal .cloud-copies .hint {
+  display: block;
+  margin: 2px 0 0;
+}
+.copy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.copy-actions .start-link {
+  min-height: 36px;
+  padding: 0 2px;
+}
+.copy-actions .copy-delete {
+  margin-left: 12px;
 }
 .bridge-recent li.refused {
   color: light-dark(#a8572c, #e58e64);
@@ -1948,7 +1965,7 @@ main {
   margin: -8px 0 4px;
   font-size: 11px;
   line-height: 1.5;
-  color: light-dark(#71888b, #80979a);
+  color: light-dark(#5d7378, #80979a);
 }
 /* a joint, moved by hand in a part's actions */
 .joint-row {

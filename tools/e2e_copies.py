@@ -21,6 +21,7 @@ from e2e_bridge import Mcp, code_key, node_path  # noqa: E402
 from e2e_forget import Relay  # noqa: E402
 
 LOST = 'LostCodeLostCodeLost12345'
+LONG = 'Lost one ' + 'Bracket' * 14  # a name with no place to break
 
 
 def step(text):
@@ -52,7 +53,7 @@ def run(p, relay, cloud_dir):
     # a copy under an address this browser does not have: as one made in a browser that was cleared since
     p.js("""(async () => {
         const d = (await corecad.run('get_document', {})).result.document ?? (await corecad.run('get_document', {})).result;
-        d.meta = { ...d.meta, name: 'Lost one' };
+        d.meta = { ...d.meta, name: %s };
         const z = new Uint8Array(await new Response(new Blob([JSON.stringify(d)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
         let s = '';
         for (const b of z) s += String.fromCharCode(b);
@@ -62,7 +63,7 @@ def run(p, relay, cloud_dir):
             ws.onmessage = (e) => { if (JSON.parse(e.data).type === 'ready') { ws.send(JSON.stringify({ type: 'doc', doc: btoa(s), epoch: 0 })); setTimeout(() => (ws.close(), ok()), 300); } };
         });
         window.__lostMade = true;
-    })()""" % json.dumps(LOST))
+    })()""" % (json.dumps(LONG), json.dumps(LOST)))
     p.wait('window.__lostMade === true', timeout=20)
     end = time.time() + 10
     while len(kept()) < 2 and time.time() < end:
@@ -74,9 +75,12 @@ def run(p, relay, cloud_dir):
     p.wait('document.querySelectorAll(".cloud-copy").length === 2', timeout=20)
     rows = p.js('[...document.querySelectorAll(".cloud-copy")].map(e => e.textContent)')
     assert any('Lost one' in r and 'Delete' in r for r in rows), rows
-    assert any('this address' in r and 'turn the cloud off' in r for r in rows), rows
+    assert any('this address' in r and 'go Back and uncheck' in r for r in rows), rows
     assert LOST not in p.js('document.getElementById("modal-root").innerHTML'), 'no code in the list'
     assert all(p.js('[...document.querySelectorAll("#modal-root button")].map(e => !!e.title)')), 'every control explains itself'
+    assert p.js('(() => { const b = document.querySelector("#modal-root .panel-body"); return b.scrollWidth <= b.clientWidth + 1; })()'), 'a long name wraps'
+    assert min(p.js('[...document.querySelectorAll(".copy-actions button")].map(e => e.getBoundingClientRect().height)')) >= 36, 'actions a finger can hit'
+    assert any('go Back and uncheck' in r for r in rows), rows
     p.screenshot(ROOT / '.scratch' / 'e2e_copies_list.png')
     step('Your cloud copies: both listed, this address marked, the lost one deletable, no code shown')
 
@@ -84,9 +88,9 @@ def run(p, relay, cloud_dir):
     p.js('window.confirm = () => true')
     lost_id = p.js('[...document.querySelectorAll("[data-modal^=copy-open-]")].find(b => b.closest("li").textContent.includes("Lost one")).dataset.modal.slice(10)')
     tap(f'[data-modal="copy-open-{lost_id}"]')
-    p.wait('corecad.doc.meta.name === "Lost one"', timeout=20)
+    p.wait('corecad.doc.meta.name.startsWith("Lost one")', timeout=20)
     p.js('corecad.run("undo", {})')
-    p.wait('corecad.doc.meta.name !== "Lost one"')
+    p.wait('!corecad.doc.meta.name.startsWith("Lost one")')
     step('Open here: the lost project opens as one undo step')
 
     # ---- delete it
@@ -121,7 +125,7 @@ def main():
     relay = Relay(node, port, store_dir, cloud_dir)
     relay.up()
     try:
-        with Browser(size=(1400, 900)) as b:
+        with Browser(size=tuple(int(n) for n in __import__('os').environ.get('CORECAD_SIZE', '1400x900').split('x'))) as b:
             try:
                 run(b.page, relay, cloud_dir)
             except Exception as e:

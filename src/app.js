@@ -2389,7 +2389,9 @@ view.canvas.addEventListener('touchend', (e) => {
 function showModal(title, body, buttons, handler, wide = false) {
   const opener = modal?.opener ?? document.activeElement;
   const previous = modal && document.activeElement.dataset.modal;
-  modal = { handler, opener };
+  // the same dialog drawn again (news from the connection, a section opened): it stays where it was scrolled to
+  const scrolled = modal?.title === title ? $('#modal-root .panel-body')?.scrollTop ?? 0 : 0;
+  modal = { handler, opener, title };
   id(
     'modal-root'
   ).innerHTML = `<div class="modal-backdrop"><section role="dialog" aria-modal="true" aria-label="${esc(
@@ -2398,6 +2400,7 @@ function showModal(title, body, buttons, handler, wide = false) {
     title
   )}<div class="panel-body">${body}</div><div class="panel-actions">${buttons}</div></section></div>`;
   fitNoteDialog();
+  if (scrolled) $('#modal-root .panel-body').scrollTop = scrolled;
   const current = modal;
   queueMicrotask(() => {
     if (modal !== current) return;
@@ -2405,6 +2408,7 @@ function showModal(title, body, buttons, handler, wide = false) {
     const note = id('note-reply') ?? id('note-text');
     const input = $('#modal-root input:not([type=checkbox]):enabled');
     if (same) same.focus({ preventScroll: true });
+    else if (scrolled && input) input.focus({ preventScroll: true }); // not back to the top of a dialog read further down
     else if (note) note.focus({ preventScroll: window.visualViewport?.height >= 470 });
     else if (input) {
       input.focus();
@@ -5421,7 +5425,7 @@ function secondSeat(b) {
   return `<div class="bridge-second"><canvas id="bridge-qr" width="1" height="1" title="Scan this with the headset or a phone. Click to make it big: a headset's camera needs that."></canvas><div>
     <p><b>See it on another device</b>: a headset or a phone opens this address and shows this model as it is here, at its real size in a headset. It can point, measure and cut the model open; it cannot change it.</p>
     <input id="bridge-second" readonly value="${esc(address)}" title="The address of the page that watches this tab. Treat it like a password: it holds the same code." />
-    <p>Click the code to show it over the whole screen: a headset's camera reads it best that way. <button class="start-link" data-modal="hide-qr" title="Hide the code and the address of the watching page">Hide code</button></p>
+    <p><span id="bridge-qr-help">Click the code to show it over the whole screen: a headset's camera reads it best that way.</span> <button class="start-link" data-modal="hide-qr" title="Hide the code and the address of the watching page">Hide code</button></p>
     ${viewers}</div></div>`;
 }
 /** In the Connect dialog: a deletion of a cloud copy that the server has not taken yet (src/api/bridge.js). */
@@ -5520,6 +5524,10 @@ function openConnect() {
         qrShown = action === 'show-qr';
         if (!qrShown) id('qr-big')?.remove();
         openConnect();
+        setTimeout(() => {
+          $(`#modal-root [data-modal="${qrShown ? 'hide-qr' : 'show-qr'}"]`)?.focus({ preventScroll: true });
+          $('#modal-root .bridge-second')?.scrollIntoView({ block: qrShown ? 'start' : 'nearest' });
+        });
       } else if (action === 'forget-retry') bridge.retryForget();
       else if (action === 'signin') share?.signIn();
       else if (action === 'copies') openCopies();
@@ -5534,7 +5542,12 @@ function openConnect() {
     const text = secondAddress(b),
       have = qrMade.get(text);
     if (have) slot.replaceWith(have);
-    else drawQR(slot, text).then((ok) => ok && qrMade.set(text, slot));
+    else
+      drawQR(slot, text).then((ok) => {
+        if (ok) return qrMade.set(text, slot);
+        const help = id('bridge-qr-help');
+        if (help) help.textContent = 'The QR code could not be made here: copy the address above instead.';
+      });
     // a headset's camera needs it big: a click shows it over the whole page, and another takes it away
     id('bridge-qr').onclick = () => {
       const big = document.createElement('div'),
@@ -5589,11 +5602,11 @@ async function openCopies(list = null, error = '') {
         c.fresh ? 'has cloud work no tab has yet' : '',
       ].filter(Boolean);
       return `<li class="cloud-copy"><b>${esc(c.name || 'Untitled')}</b> · last used ${esc(day(c.at))} · ${Math.max(1, Math.round(c.bytes / 1024))} KB${exports ? ` · ${exports} ${exports === 1 ? 'export' : 'exports'}` : ''}${
-        notes.length ? `<br><span class="hint">${esc(notes.join(' · '))}</span>` : ''
-      }<br><button class="start-link" data-modal="copy-get-${c.id}" title="Download this project as a .corecad file">Download</button> · <button class="start-link" data-modal="copy-open-${c.id}" title="Open this project here, in place of the one open now (Undo takes it back). Save it under Folders to keep it there.">Open here</button>${
+        notes.length ? `<span class="hint">${esc(notes.join(' · '))}</span>` : ''
+      }<span class="copy-actions"><button class="start-link" data-modal="copy-get-${c.id}" title="Download this project as a .corecad file">Download</button><button class="start-link" data-modal="copy-open-${c.id}" title="Open this project here, in place of the one open now (Undo takes it back). Save it under Folders to keep it there.">Open here</button>${
         c.mine
-          ? ' · <span class="hint">to delete it, turn the cloud off above</span>'
-          : ` · <button class="start-link" data-modal="copy-delete-${c.id}" title="Delete this copy and its exports from the server. Its address stops working.">Delete</button>`
+          ? '</span><span class="hint">To delete this copy, go Back and uncheck "Keep working when this tab is away".</span>'
+          : `<button class="start-link copy-delete" data-modal="copy-delete-${c.id}" title="Delete this copy and its exports from the server. Its address stops working.">Delete</button></span>`
       }</li>`;
     })
     .join('');
