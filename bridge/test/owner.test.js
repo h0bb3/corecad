@@ -268,6 +268,60 @@ test('what is remembered of deleted addresses is bounded; a delete that cannot b
   }
 });
 
+test('a delete cut short after its mark is finished at the start; the address says it was deleted (t604)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-cut-'));
+  let h = await host({ keepDir: dir });
+  try {
+    const code = await keptCopy(h, 'good', 'Cut short');
+    await ask(h, code, 'extrude', { asFile: true }); // an export of it on disk
+    const key = keyOf(code), mine = () => fs.readdirSync(dir).filter((f) => f.startsWith(key)).sort();
+    assert.equal(mine().filter((f) => f.endsWith('.bin')).length, 1);
+    await h.close();
+    fs.writeFileSync(path.join(dir, key + '.deleted'), ''); // the mark was written, then the host stopped
+    h = await host({ keepDir: dir });
+    assert.deepEqual(mine(), [key + '.deleted'], 'the project and its export are gone');
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies, []);
+    assert.match(textOf(await ask(h, code, 'corecad_status')), /its owner deleted it/);
+    assert.match(textOf(await ask(h, code)), /No CoreCAD tab is connected to this address: its owner deleted it/);
+    assert.equal((await hello(h, code, packed('Back'))).closedWith, 4410);
+  } finally {
+    await h.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('one person deletes at most maxDeletesPerHour copies an hour; the rest stay, and say why (t604)', async () => {
+  const h = await host({ maxDeletesPerHour: 1 });
+  try {
+    const [a, b] = [await keptCopy(h, 'good', 'A'), await keptCopy(h, 'good', 'B')];
+    const bobs = await keptCopy(h, 'other', 'Bob');
+    assert.equal((await owner(h, { auth: 'good', op: 'delete', id: copyIdOf(a) })).type, 'deleted');
+    assert.equal((await owner(h, { auth: 'good', op: 'delete', id: copyIdOf(b) })).closed, 4429);
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies.map((c) => c.name), ['B']);
+    assert.equal((await owner(h, { auth: 'other', op: 'delete', id: copyIdOf(bobs) })).type, 'deleted', 'another person is not held up');
+    later(LONG * 60); // an hour of the relay's clock
+    assert.equal((await owner(h, { auth: 'good', op: 'delete', id: copyIdOf(b) })).type, 'deleted');
+  } finally {
+    await h.close();
+  }
+});
+
+test('a page that renames and sends its project without a name: the list reads the name from the project (t604)', async () => {
+  const h = await host();
+  try {
+    const code = newCode(),
+      t = await tab(h, { code, doc: packed('Old'), name: 'Old' }).ready;
+    await keptFor(h, 'good', code);
+    t.ws.send(JSON.stringify({ type: 'doc', doc: packed('Renamed'), epoch: 0 }));
+    for (const end = realNow() + 20_000; realNow() < end; await wait(50))
+      if ((await owner(h, { auth: 'good', op: 'list' })).copies[0].name === 'Renamed') break;
+    assert.equal((await owner(h, { auth: 'good', op: 'list' })).copies[0].name, 'Renamed');
+    await t.close();
+  } finally {
+    await h.close();
+  }
+});
+
 test('the list shows the name the cloud gave the project, also from a cloud tab that does not say it (t604)', async () => {
   const h = await host();
   try {

@@ -84,6 +84,7 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ..
  * @param {number} [options.dormantAfterMs]  a kept project's address rests after this long without a tab or a call
  *   (0: never); the project stays
  * @param {number} [options.maxDeleted]      how many addresses whose copy its owner deleted are remembered (t604)
+ * @param {number} [options.maxDeletesPerHour] how many copies one person may delete in an hour (in memory only)
  */
 function createRelay(options = {}) {
   const opt = {
@@ -112,6 +113,7 @@ function createRelay(options = {}) {
     dormantAfterMs: 30 * 24 * 3600 * 1000,
     usedWriteMs: 3600_000, // how often a use alone is written to disk
     maxDeleted: 20_000,
+    maxDeletesPerHour: 60, // so that no one person can push the others' marks out (maxDeleted)
     ...options,
   };
   /** code -> { code, ws, tools, instructions, pending: Map, seq, alive, since } */
@@ -201,22 +203,41 @@ function createRelay(options = {}) {
   // with an address older than that is a tab with a new copy again, as before 0.6.1.
   const deleted = new Map(); // key -> when, oldest first
   const deletedFile = (key) => path.join(opt.keepDir, key + '.deleted');
-  function rememberDeleted(key) {
+  const DELETED = `No CoreCAD tab is connected to this address: its owner deleted it, with its cloud copy. A new address is under Connect in CoreCAD.`;
+  /** Before an owner's delete: the mark, so that what goes is never made again. */
+  function markDeleted(key) {
     if (opt.keepDir) atomic(deletedFile(key), '');
     deleted.delete(key);
     deleted.set(key, Date.now());
+  }
+  function unmarkDeleted(key) {
+    deleted.delete(key);
+    try {
+      if (opt.keepDir) fs.rmSync(deletedFile(key), { force: true });
+    } catch {
+      /* a mark left over refuses an address whose copy is still there; deleting it again finishes it */
+    }
+  }
+  /** After it: the oldest marks past maxDeleted go. */
+  function boundDeleted() {
     for (const [old] of deleted) {
       if (deleted.size <= opt.maxDeleted) break;
       deleted.delete(old);
       if (opt.keepDir) fs.rm(deletedFile(old), { force: true }, () => {});
     }
   }
-  if (opt.keepDir && fs.existsSync(opt.keepDir))
-    for (const [key, at] of fs.readdirSync(opt.keepDir, { withFileTypes: true })
-      .filter((f) => f.isFile() && /^[0-9a-f]{64}\.deleted$/.test(f.name))
-      .map((f) => [f.name.slice(0, 64), fs.statSync(path.join(opt.keepDir, f.name)).mtimeMs])
+  if (opt.keepDir && fs.existsSync(opt.keepDir)) {
+    const files = fs.readdirSync(opt.keepDir, { withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name);
+    for (const [key, at] of files
+      .filter((f) => /^[0-9a-f]{64}\.deleted$/.test(f))
+      .map((f) => [f.slice(0, 64), fs.statSync(path.join(opt.keepDir, f)).mtimeMs])
       .sort((a, b) => a[1] - b[1]))
       deleted.set(key, at);
+    // A delete that stopped after its mark (a crash, a backup put back): it is finished now, before anything is read in,
+    // with or without the cloud, so that a copy is never both refused as deleted and still there.
+    for (const f of files)
+      if (/^[0-9a-f]{64}(\.json|-[0-9a-f]{48}\.bin)$/.test(f) && deleted.has(f.slice(0, 64))) fs.rmSync(path.join(opt.keepDir, f), { force: true });
+  }
   const attachment = (key, id) => path.join(opt.keepDir, key + '-' + id + '.bin');
   function download(key, k, r) {
     if (!opt.keepDir) throw Error('This host has no file storage.');
@@ -270,7 +291,7 @@ function createRelay(options = {}) {
       const context = JSON.stringify([m.scene, m.opened]);
       if (context.length > 16384) throw Error('Cloud view too large.');
       save(room.key, k, { doc: m.doc, identity: room.identity, tools: room.tools, instructions: room.instructions,
-        ...(typeof m.name === 'string' ? { name: m.name.slice(0, 120) } : {}),
+        name: typeof m.name === 'string' ? m.name.slice(0, 120) : undefined, // a page before t551 says none: read from the doc
         opened: m.opened, scene: m.scene, fresh: false, base: undefined, connected: true });
       room.syncing = false;
     } catch {
@@ -281,7 +302,7 @@ function createRelay(options = {}) {
   /** A call for a tab that is away: done in the cloud tab, in order, on the project as it is kept. */
   function callCloud(key, name, args) {
     const k = opt.cloud ? kept.get(key) : null;
-    if (!k?.doc) return Promise.resolve(text(`No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true));
+    if (!k?.doc) return Promise.resolve(text(deleted.has(key) ? DELETED : `No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true));
     if (resting(k)) return Promise.resolve(text(RESTING, true));
     k.busy++;
     used(key, k); // a call is a use: the address does not rest while an agent works through it
@@ -494,6 +515,7 @@ function createRelay(options = {}) {
   /** The id a person sees for a kept project: from its key, so that neither the code nor the key is shown. */
   const copyId = (key) => createHash('sha256').update('corecad-copy:' + key).digest('hex').slice(0, 32);
   const names = new WeakMap();
+  const deletes = new Map(); // identity -> when it deleted copies in the last hour: in memory only, never written
   /** The project's name, read from its packed document (gzip, base64), once for each version of it. */
   function nameOf(k) {
     const was = names.get(k);
@@ -548,18 +570,23 @@ function createRelay(options = {}) {
     if (m.op === 'get') return done({ type: 'copy', id: m.id, name: nameOf(k), doc: k.doc });
     if (m.op === 'delete') {
       const room = [...rooms.values()].find((r) => r.key === key);
+      const hour = Date.now() - 3600_000,
+        recent = (deletes.get(who) ?? []).filter((t) => t > hour);
+      if (recent.length >= opt.maxDeletesPerHour) return close(ws, 4429, 'Too many deletions in the last hour. Try again later.');
       try {
-        rememberDeleted(key); // first: a copy that goes is never one a tab can make again
+        markDeleted(key); // first: a copy that goes is never one a tab can make again
       } catch {
         return close(ws, 4413, 'Cannot delete the cloud copy.');
       }
       try {
         forget(key);
       } catch {
-        deleted.delete(key);
-        if (opt.keepDir) fs.rmSync(deletedFile(key), { force: true });
+        unmarkDeleted(key);
         return close(ws, 4413, 'Cannot delete the cloud copy.');
       }
+      for (const [id, times] of deletes) if (!times.some((t) => t > hour)) deletes.delete(id);
+      deletes.set(who, [...recent, Date.now()]);
+      boundDeleted();
       if (room) {
         // A tab is connected under that address, elsewhere: the owner deleted it, so the address goes too.
         // The tab hears why and takes a new address (src/api/bridge.js); what the cloud did is gone with the copy.
@@ -634,7 +661,7 @@ function createRelay(options = {}) {
       }
       if (m?.type === 'context') {
         const k = kept.get(room.key);
-        if (k && !k.fresh) takeDoc(room, { ...m, doc: k.doc });
+        if (k && !k.fresh) takeDoc(room, { ...m, doc: k.doc, name: k.name });
         return;
       }
       if (m?.type === 'doc') return takeDoc(room, m);
@@ -707,7 +734,7 @@ function createRelay(options = {}) {
     });
   }
   /** What corecad_status says. */
-  function status(now, k) {
+  function status(now, k, key) {
     if (now && !now.away)
       return (
         `A CoreCAD tab is connected (for ${Math.round((Date.now() - now.since) / 1000)} s) with ${now.tools.length} tools. Start with get_state.` +
@@ -716,7 +743,7 @@ function createRelay(options = {}) {
     if (k?.doc && resting(k) && !now) return RESTING;
     if (k?.doc)
       return `The CoreCAD tab is away${now ? ' and coming back' : ''}. Its project is in the cloud tab, where the tools work on it as in the tab, including screenshots, private export downloads and list_shared/save_shared with a link. There is no live selection. The project is saved until Disconnect or cloud opt-out and syncs when the tab returns.`;
-    return `No CoreCAD tab is connected to this address. ${HOW}`;
+    return deleted.has(key) ? DELETED : `No CoreCAD tab is connected to this address. ${HOW}`;
   }
 
   function buildServer(code) {
@@ -739,9 +766,9 @@ function createRelay(options = {}) {
         args = request.params.arguments ?? {},
         now = rooms.get(code),
         k = cloudOffered ? kept.get(keyOf(code)) : null;
-      if (name === STATUS_TOOL.name) return text(status(now, k));
+      if (name === STATUS_TOOL.name) return text(status(now, k, keyOf(code)));
       const tools = now?.tools ?? (k?.doc ? k.tools : null);
-      if (!tools) return text(`No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true);
+      if (!tools) return text(deleted.has(keyOf(code)) ? DELETED : `No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true);
       if (!tools.some((t) => t.name === name)) return text(`CoreCAD has no tool "${name}".`, true);
       if (now?.syncing && !now.away) return text('The tab is saving the cloud changes. Try again when sync finishes.', true);
       if (now && !now.away) return call(now, name, args);

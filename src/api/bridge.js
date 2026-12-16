@@ -18,7 +18,8 @@
 // there until the relay has taken the `forget`: the tab says hello with that code (and the sign-in the
 // relay asks of its owner), then `forget`, then closes. A relay with t554 answers `forgot`; an older one
 // echoes a clean close. Both clear the queue. A relay whose cloud is off while the copy is still on its disk
-// closes with 1013 instead (0.6.1, t603): nothing is deleted yet. Until
+// closes with 1013 instead (0.6.1, t603): nothing is deleted yet. A code whose copy its owner deleted meanwhile
+// (Your cloud copies) is refused with 4410 (0.6.1, t604): that is done too. Until
 // then the tab tries again (after an outage, on `online`, after a sign-in, when the page is opened), and
 // the Connect dialog says that the deletion waits. A code still in the list is not connected again.
 
