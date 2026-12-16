@@ -256,6 +256,17 @@ test('what is remembered of deleted addresses is bounded; a delete that cannot b
     await until(() => marks().length === 2);
     assert.deepEqual(marks(), codes.slice(1).map((c) => keyOf(c) + '.deleted').sort(), 'the oldest went');
     assert.equal((await hello(h, codes[2], packed('Three'))).closedWith, 4410);
+    // a delete that fails after its mark (here the project's file cannot go: a folder in its place): the mark goes
+    // again, so the address is not refused while its copy is there, and nothing is left to delete it at a restart
+    const stuck = await keptCopy(h, 'good', 'Stuck');
+    fs.rmSync(path.join(dir, keyOf(stuck) + '.json'));
+    fs.mkdirSync(path.join(dir, keyOf(stuck) + '.json', 'in-the-way'), { recursive: true });
+    assert.equal((await owner(h, { auth: 'good', op: 'delete', id: copyIdOf(stuck) })).closed, 4413);
+    assert.ok(!fs.existsSync(path.join(dir, keyOf(stuck) + '.deleted')));
+    const live = await hello(h, stuck, packed('Stuck'));
+    assert.ok(!live.messages.some((m) => m.type === 'deleted'), 'not refused as deleted');
+    fs.rmSync(path.join(dir, keyOf(stuck) + '.json'), { recursive: true });
+    await owner(h, { auth: 'good', op: 'delete', id: copyIdOf(stuck) });
     // a mark that cannot be written (here a folder in its place, which stops root too): the copy stays, and says so
     const kept = await keptCopy(h, 'good', 'Kept');
     fs.mkdirSync(path.join(dir, keyOf(kept) + '.deleted', 'in-the-way'), { recursive: true });

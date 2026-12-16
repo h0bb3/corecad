@@ -210,20 +210,26 @@ function createRelay(options = {}) {
     deleted.delete(key);
     deleted.set(key, Date.now());
   }
+  // A mark on disk is always one in memory too: its file goes first, and when it cannot go the mark stays, so that the
+  // address is refused now as it would be after a restart (whose start finishes such a delete, below).
   function unmarkDeleted(key) {
-    deleted.delete(key);
     try {
       if (opt.keepDir) fs.rmSync(deletedFile(key), { force: true });
+      deleted.delete(key);
     } catch {
-      /* a mark left over refuses an address whose copy is still there; deleting it again finishes it */
+      /* the mark stays: the address is refused, and deleting the copy again finishes it */
     }
   }
   /** After it: the oldest marks past maxDeleted go. */
   function boundDeleted() {
     for (const [old] of deleted) {
       if (deleted.size <= opt.maxDeleted) break;
+      try {
+        if (opt.keepDir) fs.rmSync(deletedFile(old), { force: true });
+      } catch {
+        break; // kept, in memory as on disk: tried again after the next delete
+      }
       deleted.delete(old);
-      if (opt.keepDir) fs.rm(deletedFile(old), { force: true }, () => {});
     }
   }
   if (opt.keepDir && fs.existsSync(opt.keepDir)) {
@@ -236,7 +242,13 @@ function createRelay(options = {}) {
     // A delete that stopped after its mark (a crash, a backup put back): it is finished now, before anything is read in,
     // with or without the cloud, so that a copy is never both refused as deleted and still there.
     for (const f of files)
-      if (/^[0-9a-f]{64}(\.json|-[0-9a-f]{48}\.bin)$/.test(f) && deleted.has(f.slice(0, 64))) fs.rmSync(path.join(opt.keepDir, f), { force: true });
+      if (/^[0-9a-f]{64}(\.json|-[0-9a-f]{48}\.bin)$/.test(f) && deleted.has(f.slice(0, 64)))
+        try {
+          fs.rmSync(path.join(opt.keepDir, f), { force: true });
+        } catch {
+          blocked.add(f.slice(0, 64)); // the host runs on; the copy is out of reach until it can be removed
+          console.error('CoreCAD: a deleted cloud project could not be removed.');
+        }
   }
   const attachment = (key, id) => path.join(opt.keepDir, key + '-' + id + '.bin');
   function download(key, k, r) {
@@ -264,6 +276,7 @@ function createRelay(options = {}) {
     fs.mkdirSync(opt.keepDir, { recursive: true, mode: 0o700 });
     for (const f of fs.readdirSync(opt.keepDir).filter((f) => /^[0-9a-f]{64}\.json$/.test(f))) {
       const key = f.slice(0, 64);
+      if (deleted.has(key)) continue; // its owner deleted it (what is left could not be removed above)
       try {
         const r = JSON.parse(fs.readFileSync(fileOf(key), 'utf8'));
         if (r?.v !== 1 || typeof r.doc !== 'string' || !r.doc || typeof r.identity !== 'string' || !r.identity ||

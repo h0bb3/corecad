@@ -549,7 +549,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     state.away = false;
     state.standIn = false;
     if (e?.code === 4410) {
-      // Another tab requested owner deletion. A disconnected tab can still reuse that address (t604).
+      // Another tab requested owner deletion. From relay 0.6.1 a tab that missed it is refused too, at its hello (t604).
       writeCodes(KEY_KEPT, codes(KEY_KEPT).filter((x) => x !== code));
       code = newCode();
       madeHere.add(code);
