@@ -108,6 +108,42 @@ def run(p, relay, cloud_dir):
     p.wait('!!document.getElementById("bridge-address")')
     step('Delete: the lost copy goes from the relay\'s disk and its address finds nothing; this tab goes on')
 
+    # ---- this tab is away (closed, asleep, offline) when its own copy is deleted elsewhere: when it is opened again it
+    # must not make the copy anew with the address it still has; it is told, and takes a new address (t604)
+    old = p.js('corecad.bridge.address')
+    p.goto('README.md')  # the same site without CoreCAD: the tab's socket goes, as when it is closed
+    p.js("""(async () => {
+        const ask = (m) => new Promise((ok) => {
+            const ws = new WebSocket(%s);
+            ws.onopen = () => ws.send(JSON.stringify({ type: 'owner', auth: 'dev.copies-e2e', ...m }));
+            ws.onmessage = (e) => ok(JSON.parse(e.data));
+            ws.onclose = (e) => ok({ closed: e.code });
+        });
+        let list;
+        for (let i = 0; i < 200; i++) {
+            list = await ask({ op: 'list' });
+            if (list.copies?.length === 1 && !list.copies[0].connected) break;
+            await new Promise((r) => setTimeout(r, 100));
+        }
+        window.__deleted = await ask({ op: 'delete', id: list.copies[0].id });
+    })()""" % json.dumps(f'ws://127.0.0.1:{port}/CoreCAD/ws'))
+    p.wait('window.__deleted && window.__deleted.type === "deleted"', timeout=30)
+    assert kept() == [], kept()
+    p.goto(page_in)
+    p.wait('window.corecad && corecad.bridge.status === "off" && /deleted/.test(corecad.bridge.note)', timeout=60)
+    assert p.js('corecad.bridge.address') != old, 'a new address'
+    time.sleep(1)
+    assert kept() == [], 'the copy was not made again: ' + repr(kept())
+    p.click('#connect-button')
+    p.wait('!!document.querySelector("[data-modal=toggle]")')
+    tap('[data-modal="toggle"]')
+    p.wait('corecad.bridge.status === "on" && corecad.bridge.standIn', timeout=20)
+    end = time.time() + 10
+    while not kept() and time.time() < end:
+        time.sleep(0.2)
+    assert kept() == [code_key(p.js('corecad.bridge.address'))], kept()
+    step('A tab away when its copy was deleted: opened again, it is told and takes a new address; nothing comes back')
+
     errors = [e for e in p.errors() if 'WebSocket' not in e]
     assert not errors, errors
     print('ALL COPIES CHECKS PASSED')

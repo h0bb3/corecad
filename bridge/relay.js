@@ -83,6 +83,7 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ..
  * @param {number} [options.maxKeptBytes]    how much they may take in all
  * @param {number} [options.dormantAfterMs]  a kept project's address rests after this long without a tab or a call
  *   (0: never); the project stays
+ * @param {number} [options.maxDeleted]      how many addresses whose copy its owner deleted are remembered (t604)
  */
 function createRelay(options = {}) {
   const opt = {
@@ -110,6 +111,7 @@ function createRelay(options = {}) {
     maxKeptBytesPerIdentity: 32 * 1024 * 1024,
     dormantAfterMs: 30 * 24 * 3600 * 1000,
     usedWriteMs: 3600_000, // how often a use alone is written to disk
+    maxDeleted: 20_000,
     ...options,
   };
   /** code -> { code, ws, tools, instructions, pending: Map, seq, alive, since } */
@@ -192,6 +194,29 @@ function createRelay(options = {}) {
     keptBytes -= k.doc.length;
     opt.cloud?.forget?.(key);
   }
+  // Addresses whose copy its owner deleted (Your cloud copies, t604): a tab that still has the code (asleep or offline
+  // then, or a page from before 0.6.0, which keeps it) would otherwise send its project again and make the copy anew.
+  // Such a hello is refused (`deleted`, 4410) instead. Only the key is written (<key>.deleted, empty): neither the code
+  // nor the person. The oldest go past `maxDeleted`, so that what is remembered stays bounded: a tab that comes back
+  // with an address older than that is a tab with a new copy again, as before 0.6.1.
+  const deleted = new Map(); // key -> when, oldest first
+  const deletedFile = (key) => path.join(opt.keepDir, key + '.deleted');
+  function rememberDeleted(key) {
+    if (opt.keepDir) atomic(deletedFile(key), '');
+    deleted.delete(key);
+    deleted.set(key, Date.now());
+    for (const [old] of deleted) {
+      if (deleted.size <= opt.maxDeleted) break;
+      deleted.delete(old);
+      if (opt.keepDir) fs.rm(deletedFile(old), { force: true }, () => {});
+    }
+  }
+  if (opt.keepDir && fs.existsSync(opt.keepDir))
+    for (const [key, at] of fs.readdirSync(opt.keepDir, { withFileTypes: true })
+      .filter((f) => f.isFile() && /^[0-9a-f]{64}\.deleted$/.test(f.name))
+      .map((f) => [f.name.slice(0, 64), fs.statSync(path.join(opt.keepDir, f.name)).mtimeMs])
+      .sort((a, b) => a[1] - b[1]))
+      deleted.set(key, at);
   const attachment = (key, id) => path.join(opt.keepDir, key + '-' + id + '.bin');
   function download(key, k, r) {
     if (!opt.keepDir) throw Error('This host has no file storage.');
@@ -267,7 +292,9 @@ function createRelay(options = {}) {
         if (kept.get(key) !== k) throw Error('Disconnected');
         if (r?.file) return download(key, k, r);
         const changes = { calls: k.calls + 1 };
-        if (r?.doc) Object.assign(changes, { doc: r.doc, base: k.fresh ? k.base : keyOf(k.doc), fresh: true });
+        // its name as the cloud left it: said by the cloud tab, or (an older one) read from the project by nameOf
+        if (r?.doc) Object.assign(changes, { doc: r.doc, base: k.fresh ? k.base : keyOf(k.doc), fresh: true,
+          name: typeof r.name === 'string' ? r.name.slice(0, 120) : undefined });
         if (r?.scene) changes.scene = r.scene;
         if (r?.opened) Object.assign(changes, { opened: r.opened, base: k.fresh ? k.base : keyOf(k.doc), fresh: true });
         if (r?.doc || r?.scene || r?.opened) save(key, k, changes);
@@ -403,6 +430,11 @@ function createRelay(options = {}) {
       t && TOOL_NAME_RE.test(String(t.name ?? '')) && t.name !== STATUS_TOOL.name && typeof t.description === 'string' && t.description.length <= 4000 &&
       t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema);
     if (!list || !list.length || list.length > opt.maxTools || !list.every(fine)) return close(ws, 4400, 'the list of tools is not valid'), null;
+    if (deleted.has(keyOf(m.code))) {
+      // its owner deleted this address with its copy: the tab hears it and takes a new address (src/api/bridge.js)
+      send(ws, { type: 'deleted' });
+      return close(ws, 4410, 'Its owner deleted this cloud copy and its address.'), null;
+    }
     const old = rooms.get(m.code);
     if (!old && rooms.size >= opt.maxRooms) return close(ws, 4429, 'the bridge is full; try again later'), null;
     const room = {
@@ -517,8 +549,15 @@ function createRelay(options = {}) {
     if (m.op === 'delete') {
       const room = [...rooms.values()].find((r) => r.key === key);
       try {
+        rememberDeleted(key); // first: a copy that goes is never one a tab can make again
+      } catch {
+        return close(ws, 4413, 'Cannot delete the cloud copy.');
+      }
+      try {
         forget(key);
       } catch {
+        deleted.delete(key);
+        if (opt.keepDir) fs.rmSync(deletedFile(key), { force: true });
         return close(ws, 4413, 'Cannot delete the cloud copy.');
       }
       if (room) {

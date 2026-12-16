@@ -50,7 +50,9 @@ async function host(options = {}) {
   const cloud = { forgotten: [] };
   // changes nothing (no work to give back); `asFile` makes an export, as a download would
   cloud.run = async (code, doc, name, args) =>
-    args?.asFile ? { file: Buffer.from('synthetic export').toString('base64'), metadata: { format: 'step' } } : { content: [{ type: 'text', text: `cloud ${name}` }] };
+    args?.asFile ? { file: Buffer.from('synthetic export').toString('base64'), metadata: { format: 'step' } }
+    : args?.rename !== undefined ? { content: [{ type: 'text', text: `cloud ${name}` }], doc: packed(args.rename), ...(args.says ? { name: args.rename } : {}) }
+    : { content: [{ type: 'text', text: `cloud ${name}` }] };
   cloud.forget = (key) => cloud.forgotten.push(key);
   const identify = (t) => ({ good: 'ann', other: 'bob' })[t] ?? null;
   const h = await start({ port: 0, relayOptions: { cloud, identify, ...PATIENT, ...options } });
@@ -58,11 +60,11 @@ async function host(options = {}) {
   return h;
 }
 /** A signed-in tab that sends its project and answers calls. */
-function tab(h, { code, auth = 'good', doc, name }) {
+function tab(h, { code, auth = 'good', doc, name, cloud = true }) {
   const ws = new WebSocket(`ws://127.0.0.1:${h.port}/CoreCAD/ws`, { headers: { Origin: ORIGIN } });
   const t = { ws, messages: [] };
   t.ready = new Promise((resolve, reject) => {
-    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', code, tools: TOOLS, cloud: true, auth })));
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', code, tools: TOOLS, ...(cloud ? { cloud: true, auth } : {}) })));
     ws.on('message', (data) => {
       const m = JSON.parse(String(data));
       t.messages.push(m);
@@ -82,6 +84,14 @@ function tab(h, { code, auth = 'good', doc, name }) {
   t.ready.catch(() => {});
   t.close = () => new Promise((resolve) => (ws.readyState === WebSocket.CLOSED ? resolve() : (ws.once('close', resolve), ws.close())));
   return t;
+}
+/** A tab that says hello with `code` (an old page: without the cloud) and sends its project if asked: what it
+ *  heard, and how it was closed. */
+async function hello(h, code, doc, { cloud = true } = {}) {
+  const t = tab(h, { code, doc, cloud });
+  await t.ready.catch(() => {});
+  if (t.closedWith === undefined) await t.close();
+  return { messages: t.messages, closedWith: t.closedWith };
 }
 /** One owner question: its answer, or the close code and reason when the relay refuses. */
 function owner(h, message, origin = ORIGIN) {
@@ -192,6 +202,80 @@ test('deleting the copy of a tab that is connected elsewhere: that tab hears it,
     await wait(50);
     assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies, [], 'what it still sent keeps nothing');
     assert.match(textOf(await ask(h, code)), /No CoreCAD tab is connected/, 'the address finds nothing');
+    const again = await hello(h, code, packed('Reloaded'));
+    assert.equal(again.closedWith, 4410, 'the tab, reloaded, does not get the address back');
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a deleted copy stays deleted: a tab that missed it, an old page reloading, a restart (t604)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-deleted-'));
+  let h = await host({ keepDir: dir });
+  try {
+    const bobs = await keptCopy(h, 'other', 'Bob');
+    const code = await keptCopy(h, 'good', 'Gone'); // its tab is away when the owner deletes it: asleep, offline
+    const [{ id }] = (await owner(h, { auth: 'good', op: 'list' })).copies;
+    assert.deepEqual(await owner(h, { auth: 'good', op: 'delete', id }), { type: 'deleted', id });
+    // the tab comes back with the code it still has, its project as it is now: told, refused, nothing kept
+    const back = await hello(h, code, packed('Came back'));
+    assert.ok(back.messages.some((m) => m.type === 'deleted'), 'told why');
+    assert.equal(back.closedWith, 4410);
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies, []);
+    assert.ok(!fs.existsSync(path.join(dir, keyOf(code) + '.json')));
+    // the same after a restart; an old page (no `deleted` known) reloading without the cloud is refused as well
+    await h.close();
+    h = await host({ keepDir: dir });
+    assert.equal((await hello(h, code, packed('After a restart'))).closedWith, 4410);
+    assert.equal((await hello(h, code, packed('Old page'), { cloud: false })).closedWith, 4410);
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies, []);
+    // what is written for it names neither the code nor the person
+    for (const f of fs.readdirSync(dir)) {
+      const bytes = fs.readFileSync(path.join(dir, f), 'utf8');
+      if (!f.startsWith(keyOf(bobs))) assert.ok(!bytes.includes(code) && !bytes.includes('ann'), f);
+    }
+    // a new address of the same person works; the other person's copy is untouched
+    const fresh = await keptCopy(h, 'good', 'Fresh');
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies.map((c) => c.name), ['Fresh']);
+    assert.deepEqual((await owner(h, { auth: 'other', op: 'list' })).copies.map((c) => c.name), ['Bob']);
+    assert.match(textOf(await ask(h, fresh)), /cloud extrude/);
+  } finally {
+    await h.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('what is remembered of deleted addresses is bounded; a delete that cannot be remembered deletes nothing (t604)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-bounded-'));
+  const h = await host({ keepDir: dir, maxDeleted: 2 });
+  try {
+    const codes = [await keptCopy(h, 'good', 'One'), await keptCopy(h, 'good', 'Two'), await keptCopy(h, 'good', 'Three')];
+    for (const code of codes) await owner(h, { auth: 'good', op: 'delete', id: copyIdOf(code) });
+    const marks = () => fs.readdirSync(dir).filter((f) => f.endsWith('.deleted')).sort();
+    await until(() => marks().length === 2);
+    assert.deepEqual(marks(), codes.slice(1).map((c) => keyOf(c) + '.deleted').sort(), 'the oldest went');
+    assert.equal((await hello(h, codes[2], packed('Three'))).closedWith, 4410);
+    // a mark that cannot be written (here a folder in its place, which stops root too): the copy stays, and says so
+    const kept = await keptCopy(h, 'good', 'Kept');
+    fs.mkdirSync(path.join(dir, keyOf(kept) + '.deleted', 'in-the-way'), { recursive: true });
+    assert.equal((await owner(h, { auth: 'good', op: 'delete', id: copyIdOf(kept) })).closed, 4413);
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies.map((c) => c.name), ['Kept']);
+    assert.ok(fs.existsSync(path.join(dir, keyOf(kept) + '.json')));
+  } finally {
+    await h.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the list shows the name the cloud gave the project, also from a cloud tab that does not say it (t604)', async () => {
+  const h = await host();
+  try {
+    const says = await keptCopy(h, 'good', 'Before');
+    const reads = await keptCopy(h, 'good', 'Before too', undefined, 'Said by the tab');
+    await ask(h, says, 'extrude', { rename: 'After', says: true });
+    await ask(h, reads, 'extrude', { rename: 'After too' });
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies.map((c) => c.name).sort(), ['After', 'After too']);
   } finally {
     await h.close();
   }

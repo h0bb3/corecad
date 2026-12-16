@@ -481,3 +481,59 @@ test('Disconnect while the cloud is off: the deletion is not said to be done, an
     assert.ok(!keptFile(s.dir, code));
     assert.equal(b.state.status, 'off');
   }));
+
+/** One owner question to the relay itself (not through the line): its answer. */
+const ownerAsk = (port, m) =>
+  new Promise((resolve) => {
+    const ws = new globalThis.WebSocket(`ws://127.0.0.1:${port}/CoreCAD/ws`);
+    let answer = null;
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'owner', auth: 'good', ...m })));
+    ws.on('message', (d) => (answer = JSON.parse(String(d))));
+    ws.on('close', () => resolve(answer));
+  });
+/** The owner deletes the copy under `code` (from another tab) once the relay has seen its tab go. */
+async function deleteAway(port, code) {
+  const id = createHash('sha256').update('corecad-copy:' + keyOf(code)).digest('hex').slice(0, 32);
+  for (let i = 0; i < 400; i++) {
+    const copy = (await ownerAsk(port, { op: 'list' })).copies.find((c) => c.id === id);
+    if (copy && !copy.connected) return assert.deepEqual(await ownerAsk(port, { op: 'delete', id }), { type: 'deleted', id });
+    await wait(50);
+  }
+  throw new Error('its tab did not go');
+}
+
+test('its owner deletes this address\'s copy while this tab is offline: back, it is told and takes a new address (t604)', async (t) =>
+  lined(t, async (s) => {
+    const b = await connected(s.dir, s.p.port, { token: 'good' });
+    const old = b.state.code;
+    await offline(s, b);
+    await deleteAway(s.port, old);
+    s.p.release();
+    await until(() => b.state.status === 'off');
+    assert.notEqual(b.state.code, old, 'a new address');
+    assert.match(b.state.note, /deleted with its cloud copy/);
+    assert.equal(b.state.forgetting, 0);
+    await wait(300);
+    assert.ok(!keptFile(s.dir, old), 'the copy was not made again');
+    b.connect(); // a new connection, on purpose: the new address, a new copy
+    await until(() => b.state.status === 'on' && b.state.standIn);
+    await until(() => keptFile(s.dir, b.state.code));
+    b.disconnect();
+    await until(() => b.state.forgetting === 0);
+  }));
+
+test('a deletion this tab owes for an address its owner deleted meanwhile: done, not refused (t604)', async (t) =>
+  lined(t, async (s) => {
+    const b = await connected(s.dir, s.p.port, { token: 'good' });
+    const old = b.state.code;
+    await offline(s, b);
+    b.renew(); // New address while offline: the old copy is owed
+    assert.equal(b.state.forgetting, 1);
+    await deleteAway(s.port, old);
+    s.p.release();
+    await until(() => b.state.forgetting === 0 && b.state.status === 'on');
+    assert.equal(b.state.forgetWhy, '', 'nothing said to be refused');
+    assert.ok(!keptFile(s.dir, old));
+    b.disconnect();
+    await until(() => b.state.forgetting === 0);
+  }));

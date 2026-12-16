@@ -109,7 +109,10 @@ export async function createCloudTab(packed, context = {}, send) {
       }
       if (answer.ok && ['set_view', 'set_section', 'set_xray'].includes(name)) out.scene = { ...scene, section, xray };
       if (opened !== lastOpened) out.opened = opened;
-      if (d() !== before) out.doc = await gzipText(serialize(d()));
+      if (d() !== before) {
+        out.doc = await gzipText(serialize(d()));
+        out.name = String(d().meta?.name ?? ''); // for the owner's list (relay 0.6.1)
+      }
       return out;
     },
   };

@@ -271,6 +271,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       const end = (e) => {
         const n = e?.code ?? 0;
         if (sent && (got || (e?.wasClean && n === 1000))) return finish('ok');
+        if (n === 4410) return finish('ok'); // its owner deleted the copy and its address already (relay 0.6.1)
         if (unsynced) return finish('unsynced');
         // 1013 (relay 0.6.1): its cloud is off and the copy is still on its disk, so nothing is deleted yet (t603)
         finish(n === 1013 ? 'later' : n === 4403 ? 'signin' : n >= 4400 && n < 4500 && ![4408, 4409, 4429].includes(n) ? 'refused' : 'offline');
