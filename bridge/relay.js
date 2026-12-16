@@ -676,7 +676,7 @@ function createRelay(options = {}) {
         // tab whose every `go` comes too late leaves it to the cloud, not to the call's time-out.
         const p = room.pending.get(m.id),
           again = !!p && p.took && m.ask === true,
-          spent = again && p.rearmed >= 3,
+          spent = again && p.rearmed >= 3 && handsOver(room), // where no cloud can take it, the tab keeps trying
           go = !!p && !room.away && !spent;
         if (m.ask === true && go) room.leaseUntil = Math.max(room.leaseUntil ?? 0, Date.now() + goMs() + 250);
         if (m.ask === true) send(ws, { type: go ? 'go' : 'gone', id: m.id });

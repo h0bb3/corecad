@@ -190,6 +190,7 @@ test('a tab frozen with a call: the cloud does it, and the thawed tab does not d
     assert.match(textOf(await pending), /"tab":"extrude"/);
     assert.equal(runs, 2);
     b.disconnect();
+    await until(() => b.state.forgetting === 0); // its forget done, so no retry outlives the relay
   }));
 
 test('two calls while frozen after asking about the first: done once each, in the order they came (t608)', async () => {
@@ -222,6 +223,7 @@ test('two calls while frozen after asking about the first: done once each, in th
     assert.deepEqual([await a, await second].map((x) => JSON.parse(x).n), ['A', 'B']);
     assert.deepEqual(order, ['A', 'B']);
     b.disconnect();
+    await until(() => b.state.forgetting === 0); // its forget done, so no retry outlives the relay
   } finally {
     await h.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -255,6 +257,7 @@ test('a call waiting behind a slow one is not started once its connection is gon
     await wait(300);
     assert.deepEqual(order, ['A'], 'B, the cloud\'s now, is not done in the tab too');
     b.disconnect();
+    await until(() => b.state.forgetting === 0); // its forget done, so no retry outlives the relay
   }));
 
 test('New address while the bridge is down: the old address stops working once it is back', async (t) =>
