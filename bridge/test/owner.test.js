@@ -52,6 +52,7 @@ function tab(h, { code, auth = 'good', doc, name }) {
     ws.on('message', (data) => {
       const m = JSON.parse(String(data));
       t.messages.push(m);
+      t.onMessage?.(m);
       if (m.type === 'ready') {
         if (m.standIn && !m.away) ws.send(JSON.stringify({ type: 'doc', doc, epoch: m.epoch, ...(name === undefined ? {} : { name }) }));
         resolve(t);
@@ -157,9 +158,13 @@ test('deleting the copy of a tab that is connected elsewhere: that tab hears it,
     await wait(30);
     const [c] = (await owner(h, { auth: 'good', op: 'list' })).copies;
     assert.ok(c.connected);
+    // an edit the tab sends before it has the close: it reaches the relay while the room is still there
+    t.onMessage = (m) => m.type === 'deleted' && t.ws.send(JSON.stringify({ type: 'doc', doc: packed('Late'), epoch: 0 }));
     await owner(h, { auth: 'good', op: 'delete', id: c.id });
     await until(() => t.closedWith === 4410);
     assert.ok(t.messages.some((m) => m.type === 'deleted'), 'told why');
+    await wait(50);
+    assert.deepEqual((await owner(h, { auth: 'good', op: 'list' })).copies, [], 'what it still sent keeps nothing');
     assert.match(textOf(await ask(h, code)), /No CoreCAD tab is connected/, 'the address finds nothing');
   } finally {
     await h.close();
@@ -208,7 +213,10 @@ test('use is kept over a restart: calls, a tab that leaves, and copies from befo
     delete r.used;
     fs.writeFileSync(f, JSON.stringify({ ...r, at: Date.now() - 90 * 86400000 }));
     h = await host(opts);
-    assert.match(textOf(await ask(h, old)), /cloud extrude/, 'from before: counted from the restart');
+    await h.close();
+    await wait(700);
+    h = await host(opts); // restarted again after longer than the limit, with no use between
+    assert.match(textOf(await ask(h, old)), /rests/, 'from before: counted from the first restart, once');
   } finally {
     await h.close();
     fs.rmSync(dir, { recursive: true, force: true });

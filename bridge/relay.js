@@ -225,6 +225,7 @@ function createRelay(options = {}) {
           ...(typeof r.name === 'string' ? { name: r.name.slice(0, 120) } : {}),
         });
         keptBytes += r.doc.length;
+        if (r.used === undefined) used(key, kept.get(key), true); // from before resting addresses: counting starts now, once
       } catch {
         blocked.add(key); // never overwrite an unreadable project or let a new identity claim it
         console.error('CoreCAD: a cloud project could not be restored.');
@@ -517,6 +518,7 @@ function createRelay(options = {}) {
       if (room) {
         // A tab is connected under that address, elsewhere: the owner deleted it, so the address goes too.
         // The tab hears why and takes a new address (src/api/bridge.js); what the cloud did is gone with the copy.
+        room.cloud = false; // what the tab still sends before it hears this keeps nothing
         send(room.ws, { type: 'deleted' });
         close(room.ws, 4410, 'Its owner deleted this cloud copy and its address.');
       }
