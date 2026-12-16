@@ -472,7 +472,7 @@ test('Disconnect while the cloud is off: the deletion is not said to be done, an
     await s.upOff();
     await until(() => b.state.status === 'on' && !b.state.standIn);
     b.disconnect();
-    await until(() => b.state.forgetWhy === 'offline' && !b.state.forgetBusy);
+    await until(() => b.state.forgetWhy === 'later' && !b.state.forgetBusy); // the cloud is off: it waits, and says why
     assert.ok(b.state.forgettingThis, 'still owed');
     assert.ok(keptFile(s.dir, code), 'and still there');
     await s.down();

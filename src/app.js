@@ -5444,6 +5444,8 @@ function forgetLine(b) {
       ? 'Sign in under Folders as the account that used it. The copy may still be accessible at that address.'
       : b.forgetWhy === 'refused'
       ? 'The server refused the request. The address may still work.'
+      : b.forgetWhy === 'later'
+      ? "The server's cloud is off just now, so it cannot be deleted yet. It is deleted as soon as the cloud is back."
       : b.forgetWhy === 'unsynced'
       ? "The cloud worked on this project while the tab was away, and that work could not be brought in here, so nothing is deleted yet. Finish any edit, then try again."
       : 'This tab will retry when it reaches the server. The address may still work.';

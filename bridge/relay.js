@@ -182,11 +182,15 @@ function createRelay(options = {}) {
   function forget(key) {
     const k = kept.get(key);
     if (!k) return;
-    if (opt.keepDir) fs.rmSync(fileOf(key), { force: true });
+    // its exports first, then the project, before it is said to be gone: a deletion that stops halfway (an error, a
+    // crash) leaves the project, so it is not done, and the next forget or delete finishes it
+    if (opt.keepDir) {
+      for (const id of Object.keys(k.files ?? {})) fs.rmSync(attachment(key, id), { force: true });
+      fs.rmSync(fileOf(key), { force: true });
+    }
     kept.delete(key);
     keptBytes -= k.doc.length;
     opt.cloud?.forget?.(key);
-    for (const id of Object.keys(k.files ?? {})) fs.rm(attachment(key, id), { force: true }, () => {});
   }
   const attachment = (key, id) => path.join(opt.keepDir, key + '-' + id + '.bin');
   function download(key, k, r) {

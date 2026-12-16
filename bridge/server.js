@@ -140,11 +140,11 @@ function start({ port = 8787, base = '/CoreCAD', host = '127.0.0.1', relayOption
 /**
  * The relay's cloud options from the environment (CLOUD=1). When the cloud refuses to start (createCloud throws:
  * its walls do not hold here, see cloud/pool.js), the host runs as without CLOUD (no cloud, no sign-in for it), and
- * `refused` says why, for its log. Only keepDir stays: the relay reads nothing from it then, but it does not say a
- * copy kept there is deleted when it is not (t603).
+ * `refused` says why, for its log. Without the cloud (not asked for, or refused) only keepDir (CLOUD_DIR) stays: the
+ * relay reads nothing from it then, but it does not say a copy kept there is deleted when it is not (t603).
  */
 function cloudOptions(env = process.env, make = (o) => require('./cloud/pool.js').createCloud(o)) {
-  if (env.CLOUD !== '1') return { options: {}, refused: null };
+  if (env.CLOUD !== '1') return { options: env.CLOUD_DIR ? { keepDir: env.CLOUD_DIR } : {}, refused: null }; // copies may lie there from before
   let cloud;
   try {
     cloud = make({ private: [env.CLOUD_DIR, env.STORE_DIR] });

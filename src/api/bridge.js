@@ -17,7 +17,8 @@
 // tab being connected at that moment. The code goes in a list in this browser (KEY_FORGET) and stays
 // there until the relay has taken the `forget`: the tab says hello with that code (and the sign-in the
 // relay asks of its owner), then `forget`, then closes. A relay with t554 answers `forgot`; an older one
-// echoes a clean close. Both clear the queue, even if a disabled cloud left the file on disk (t603). Until
+// echoes a clean close. Both clear the queue. A relay whose cloud is off while the copy is still on its disk
+// closes with 1013 instead (0.6.1, t603): nothing is deleted yet. Until
 // then the tab tries again (after an outage, on `online`, after a sign-in, when the page is opened), and
 // the Connect dialog says that the deletion waits. A code still in the list is not connected again.
 
@@ -271,7 +272,8 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         const n = e?.code ?? 0;
         if (sent && (got || (e?.wasClean && n === 1000))) return finish('ok');
         if (unsynced) return finish('unsynced');
-        finish(n === 4403 ? 'signin' : n >= 4400 && n < 4500 && ![4408, 4409, 4429].includes(n) ? 'refused' : 'offline');
+        // 1013 (relay 0.6.1): its cloud is off and the copy is still on its disk, so nothing is deleted yet (t603)
+        finish(n === 1013 ? 'later' : n === 4403 ? 'signin' : n >= 4400 && n < 4500 && ![4408, 4409, 4429].includes(n) ? 'refused' : 'offline');
       };
       const heard = (e) => {
         let m;
@@ -359,9 +361,9 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         else whys.add(r);
       }
       if (main && main.socket.readyState !== 3) main.socket.close();
-      state.forgetWhy = ['unsynced', 'signin', 'refused', 'offline'].find((w) => whys.has(w)) ?? '';
+      state.forgetWhy = ['unsynced', 'signin', 'refused', 'later', 'offline'].find((w) => whys.has(w)) ?? '';
       if (!whys.size) forgetTry = 0;
-      if (whys.has('offline')) {
+      if (whys.has('offline') || whys.has('later')) {
         const wait = RETRY_S[Math.min(forgetTry++, RETRY_S.length - 1)];
         forgetTimer = setTimeout(flush, wait * 1000);
       }
@@ -397,6 +399,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         signin: 'The cloud copy of this address waits to be deleted: sign in under Folders as the account that made it.',
         refused: 'The bridge refused to delete the cloud copy of this address. Try again under Connect.',
         unsynced: "The cloud's work on this project could not be brought into this tab, so its cloud copy is kept. Try again under Connect.",
+        later: "The server's cloud is off just now, so the cloud copy of this address cannot be deleted yet. It is deleted when the cloud is back.",
       }[state.forgetWhy] ?? 'Deleting the cloud copy of this address first. Waiting for the server to reply.';
       changed();
       if (!flushing) flush();

@@ -508,6 +508,9 @@ test('the stand-alone host: a cloud that refuses to start leaves the host as wit
   };
   assert.deepEqual(cloudOptions({}, refuse), { options: {}, refused: null }, 'without CLOUD=1 no cloud is made');
   assert.equal(asked, 0);
+  assert.deepEqual(cloudOptions({ CLOUD_DIR: '/srv/cloud' }, refuse), { options: { keepDir: '/srv/cloud' }, refused: null },
+    'the cloud not asked for, but copies may lie in CLOUD_DIR from before: keepDir only, so that none is said to be deleted (t603)');
+  assert.equal(asked, 0);
   const env = { CLOUD: '1', CLOUD_DIR: path.join(os.tmpdir(), 'corecad-t552-never'), STORE_DIR: '/srv/store', STORE_DEV: '1' };
   const off = cloudOptions(env, refuse);
   assert.deepEqual(off.options, { keepDir: env.CLOUD_DIR }, 'no cloud and no sign-in for it, as without CLOUD; keepDir only so that a forget for a copy there is not said to be done (t603)');
