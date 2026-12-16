@@ -5441,12 +5441,12 @@ function forgetLine(b) {
   if (b.forgetBusy && !b.forgetWhy) return `<p class="bridge-note bridge-forget" role="status">${what}: deleting…</p>`;
   const why =
     b.forgetWhy === 'signin'
-      ? 'Sign in under Folders as the account that used it. Until then the server keeps the copy, and whoever has that address can still use it.'
+      ? 'Sign in under Folders as the account that used it. The copy may still be accessible at that address.'
       : b.forgetWhy === 'refused'
-      ? 'The server refused it. Until it is deleted, whoever has that address can still use it.'
+      ? 'The server refused the request. The address may still work.'
       : b.forgetWhy === 'unsynced'
       ? "The cloud worked on this project while the tab was away, and that work could not be brought in here, so nothing is deleted yet. Finish any edit, then try again."
-      : 'It is deleted when this tab reaches the server. Until then, whoever has that address can still use it.';
+      : 'This tab will retry when it reaches the server. The address may still work.';
   return `<p class="bridge-note bridge-forget" role="status"><b>${what} ${are} not deleted yet.</b> ${why} <button class="start-link" data-modal="forget-retry" title="Try to reach the server and delete it now">Try again</button></p>`;
 }
 /** The cloud stands in for this tab when it is away: offered by the relay, signed in, and not turned off. */
@@ -5457,9 +5457,9 @@ function cloudChoice(b) {
   if (!share?.signedIn())
     return `<p class="bridge-cloud-offer"><b>Keep working when this tab is away</b>: signed in, your agent works on in the cloud when this tab is closed, asleep or in the background on a phone, and this tab gets the work when it is back. <button class="start-link" data-modal="signin" title="Sign in through vibedit.app: the same sign-in as your folders">Sign in</button></p>`;
   return `<label class="bridge-cloud" title="Your agent works on when this tab is closed, asleep or in the background: on the server, on a copy of this project"><input type="checkbox" data-modal="cloud" ${b.cloud ? 'checked' : ''} title="Let the cloud stand in for this tab" />
-    <span><b>Keep working when this tab is away</b>: The server can read your model and links given to the agent. It keeps the model and private exports unencrypted until you turn this off or disconnect. Changes sync when you return. If both copies changed, the cloud version opens and your local copy stays here for download.</span></label>${
+    <span><b>Keep working when this tab is away</b>: The server can read your model and links given to the agent. It stores your model and private cloud exports unencrypted. Changes sync when you return. If both copies changed, the cloud version opens and you can download the local copy.</span></label>${
     b.status === 'on' && b.cloud && !b.standIn ? '<p class="bridge-note">The server did not take your sign-in for this: sign out and in again under Folders.</p>' : ''
-  }<p class="bridge-note">The server keeps a copy for each address you used with the cloud, also ones this browser has lost. <button class="start-link" data-modal="copies" title="List the cloud copies kept for your sign-in: download, open or delete them, also those of addresses this browser no longer has">Your cloud copies</button></p>`;
+  }<p class="bridge-note">This tab requests deletion when you turn this off, sign out or choose Disconnect or New address. If the cloud service is down, the copy can remain even after a reply. A tab that reconnects can upload it again. Check for copies from lost addresses under <button class="start-link" data-modal="copies" title="List the cloud copies kept for your sign-in: download, open or delete them, also those of addresses this browser no longer has">Your cloud copies</button>.</p>`;
 }
 function connectBody(b) {
   const cloud = cloudOn(b);
@@ -5484,7 +5484,7 @@ function connectBody(b) {
     ${conflicts().map((key, i) => `<p class="bridge-note">Local copy before cloud sync ${i + 1} · <button class="start-link" data-modal="recover-${key}">Download</button> · <button class="start-link" data-modal="discard-${key}">Delete</button></p>`).join('')}
     ${secondSeat(b)}
     <p class="bridge-note">To watch a tab that is open on another computer from this device, open <a href="view.html" title="The page that watches a CoreCAD tab: it reads the code of that tab's Connect dialog through a camera, or takes its address">the watching page</a>.</p>
-    <p class="bridge-note">Whoever has this address can read and change this model${cloud ? ', also while this tab is closed, because the cloud is on' : ' while this tab is connected'}. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model.${b.forgetting ? '' : ' <b>New address</b> makes the old one useless.'}</p>`;
+    <p class="bridge-note">Whoever has this address can read and change this model${cloud ? ', also while this tab is closed, because the cloud is on' : ' while this tab is connected'}. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model.${b.forgetting ? '' : ' Choose <b>New address</b> to stop using this one in this tab.'}</p>`;
 }
 function openConnect() {
   const b = bridge.state,
@@ -5502,7 +5502,7 @@ function openConnect() {
   showModal(
     'Connect an agent',
     connectBody(b),
-    `<button data-modal="renew" title="Make a new address. The old one stops working${cloudOn(b) ? ', and its cloud copy is deleted as soon as this tab reaches the server' : ' at once'}">New address</button><button data-modal="copy" title="Copy the address to the clipboard">Copy address</button><button data-modal="toggle" class="${on ? '' : 'primary'}" title="${
+    `<button data-modal="renew" title="Give this tab a new address${cloudOn(b) ? '. The old address may still work if a cloud copy remains or returns' : ''}">New address</button><button data-modal="copy" title="Copy the address to the clipboard">Copy address</button><button data-modal="toggle" class="${on ? '' : 'primary'}" title="${
       on ? 'Stop letting an MCP client use this tab' : 'Connect this tab to the bridge, so an MCP client with the address can use it'
     }">${on ? 'Disconnect' : 'Connect'}</button><button data-modal="close" class="${on ? 'primary' : ''}" title="Close this dialog · Esc">Close</button>`,
     (action) => {
@@ -5570,7 +5570,7 @@ function openConnect() {
 }
 const qrMade = new Map();
 /** The signed-in person's cloud copies (t551): each address they used with the cloud, also ones this browser has
- *  lost. Download it, open it here (one undo step), or delete it: its address then stops working. */
+ *  lost. Download it, open it here (one undo step), or request deletion of the stored copy. */
 async function openCopies(list = null, error = '') {
   const show = (body) =>
     showModal(
@@ -5608,16 +5608,16 @@ async function openCopies(list = null, error = '') {
         notes.length ? `<span class="hint">${esc(notes.join(' · '))}</span>` : ''
       }<span class="copy-actions"><button class="start-link" data-modal="copy-get-${c.id}" title="Download this project as a .corecad file">Download</button><button class="start-link" data-modal="copy-open-${c.id}" title="Open this project here, in place of the one open now (Undo takes it back). Save it under Folders to keep it there.">Open here</button>${
         c.mine
-          ? '</span><span class="hint">To delete this copy, go Back and uncheck "Keep working when this tab is away".</span>'
-          : `<button class="start-link copy-delete" data-modal="copy-delete-${c.id}" title="Delete this copy and its exports from the server. Its address stops working.">Delete</button></span>`
+          ? '</span><span class="hint">To request deletion of this copy, go Back and uncheck "Keep working when this tab is away".</span>'
+          : `<button class="start-link copy-delete" data-modal="copy-delete-${c.id}" title="Delete this copy and its exports. A reconnecting tab can upload the project again.">Delete</button></span>`
       }</li>`;
     })
     .join('');
   show(
     error
       ? `<p class="bridge-note" role="alert">${esc(error)}</p>`
-      : `<p class="copies-intro">The server keeps these projects for your sign-in. An address you no longer have still reaches its copy, so delete the ones you do not use: download or open one first to keep it, then save it under Folders.${
-          list.restDays ? ` An address nobody has used for ${list.restDays} days rests: the project stays, but nothing runs there until its tab connects again.` : ''
+      : `<p class="copies-intro">This list includes copies for addresses you may have lost. Names can be out of date. Download a project before deleting it if you want to keep it. A tab that was offline can upload it again when it reconnects.${
+          list.restDays ? ` After ${list.restDays} days of inactivity, the address rests until its tab reconnects. The server keeps the project.` : ''
         }</p>${rows ? `<ul class="bridge-recent cloud-copies">${rows}</ul>` : '<p class="hint">None.</p>'}`
   );
   modal.kind = 'copies';
@@ -5636,9 +5636,9 @@ async function copiesAction(action) {
         c.fresh ? 'It has cloud work that no tab has yet: that work is lost too.' : '',
         c.connected ? 'A tab is connected to it: that tab is disconnected and gets a new address.' : '',
       ].filter(Boolean);
-      if (!confirm(`Delete the cloud copy "${c.name || 'Untitled'}" for good? Download it first if you want to keep it. Its address stops working.${also.length ? '\n\n' + also.join('\n') : ''}`)) return;
+      if (!confirm(`Delete the cloud copy "${c.name || 'Untitled'}" and its exports? Download the project first if you want to keep it. A tab that reconnects can upload it again under the same address.${also.length ? '\n\n' + also.join('\n') : ''}`)) return;
       await bridge.copies('delete', id);
-      toast('The cloud copy is deleted, and its address no longer works.');
+      toast('The server reports deletion. A reconnecting tab can restore the copy.');
       return openCopies();
     }
     const { doc, name } = await bridge.copies('get', id);

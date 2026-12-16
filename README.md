@@ -10,7 +10,7 @@ from several parts: place them, copy them, start them from a box, a cylinder
 or a sphere, and join or cut them with each other. Inspired by the way
 Fusion 360 works.
 
-**[Open CoreCAD](https://h0bb3.github.io/corecad/)**. No account or installation. Projects stay in your browser or in files you download.
+**[Open CoreCAD](https://h0bb3.github.io/corecad/)**. No installation or account required. For local work, use browser autosave or downloaded files without connecting an agent or using shared folders.
 The geometry libraries load from a CDN, so the first visit needs internet access.
 
 A browser that keeps no project of yours opens with an example to look at: a
@@ -38,6 +38,20 @@ and directing. An empty project (**New**) opens on the connection:
    address only**, for a connector's address field).
 3. Ask for a part. Every step appears in the tab, where you check it, click
    a face and say "this", and undo what you do not want.
+
+The relay can read what passes through MCP, including complete sharing links.
+For signed-in users, **Keep working when this tab is away** is on by default.
+With that option on, the server stores the project and private cloud exports
+without encryption.
+To stop keeping a cloud copy, clear that option in **Connect**.
+The tab also requests removal of its current copy when you sign out,
+choose **Disconnect** or get a **New address**.
+The old address may still work. If the cloud service is down, the server
+can acknowledge the request while the file remains on disk. A tab that
+was offline during deletion can upload the project again when it reconnects.
+A resting address also retains its copy.
+Check **Connect → Your cloud copies** after the service and your tabs
+reconnect. The list includes copies for addresses this browser has lost.
 
 More on how it works, and what the address protects, under
 [Scripts and agents](#scripts-and-agents) and in
@@ -135,7 +149,9 @@ and its own place.
 ## Folders: keep and share projects
 
 **Folders** in the bar is a file explorer for projects kept online, at
-vibedit.app, sealed in your browser before they are sent. **Sign in** there
+vibedit.app. Your browser encrypts shared versions before upload. When your
+agent saves while the tab is away, the server sees the model and the link
+and encrypts the shared version. **Sign in** under **Folders**
 to make top folders and to have your folders on every device you sign in
 on; open a link someone gave you without signing in. Folders hold projects
 with every version kept; **Save project here**, **Open**, **Import** (a

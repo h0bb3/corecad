@@ -4,7 +4,8 @@
 // A link is written "<id>.<secret>": the folder or file it opens and its 16-byte secret, 45
 // characters. "<id>.<secret>/<id2>" is something under it, reached through that link. In an
 // address for a person it stands after "#shared=" (https://h0bb3.github.io/corecad/#shared=...),
-// where a browser never sends it to any server.
+// so the browser omits the secret from the page request. The relay sees the entire link
+// when it is supplied to an MCP tool. Signed-in users can also keep links on the server.
 //
 // What a link may do is kept by the store with it: "view" reads, "edit" also writes (new folders
 // and files, new versions, names, the bin), "owner" also makes and takes off links. Any link may

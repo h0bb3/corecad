@@ -750,15 +750,26 @@ folders, reached by link. Eight commands, and `import` with a link.
 - **A link** is an address that ends in `#shared=` and the id of a folder or
   file with a 128-bit secret: `https://h0bb3.github.io/corecad/#shared=<id>.<secret>`.
   What is under it is reached as `…#shared=<id>.<secret>/<id of the thing>`:
-  `list_shared` gives those. A browser never sends what follows the `#`, and
-  the page seals everything before it is sent (a key for each folder and
-  file; AES-GCM), so the store cannot read a name, a model or a note, and
-  never sees a link. A link is never made from a name.
-- **Cloud access.** The relay host can read links supplied through MCP. While
-  away it runs the share client there, using the supplied link in memory.
-  The project and private exports are saved unencrypted on that host until
-  you disconnect or turn the cloud off under Connect. Without a link,
-  list_shared reports the cloud project's version, without account keys.
+  `list_shared` gives those. Opening a link in the browser omits the part
+  after `#` from the page request. Passing the link as a tool argument
+  sends the complete link, including the secret, through the MCP relay.
+  The server can also read links you save to your signed-in account.
+- **Cloud access.** The sharing client encrypts names and file versions
+  with AES-GCM before sending them to the store. While the tab is away,
+  the same host runs that client for `list_shared` and `save_shared`. It
+  can read the supplied link and the model before encryption. Without a
+  link, `list_shared` reports the open shared file's version if available.
+- **Cloud storage.** The server stores the project and private cloud exports
+  unencrypted. The project uses gzip compression and base64 encoding.
+  To turn off the copy, clear **Keep working when this tab is away** in
+  **Connect**. The tab also requests deletion of its current copy when
+  you sign out, choose **Disconnect** or get a **New address**.
+  The old address may still work. When the cloud service is unavailable,
+  the relay can acknowledge deletion without removing the file. A tab
+  that reconnects can upload the project again under the same address.
+  A resting address keeps its copy. Check **Connect → Your cloud copies**
+  after the service and your tabs reconnect.
+  MCP calls still pass through the relay.
 - **Away tools.** A screenshot uses headless CoreCAD. There is no live
   selection. MCP exports over 64 KiB require download. While away this
   returns a private fileId. Send GET to the configured MCP address with

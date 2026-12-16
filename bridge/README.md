@@ -59,9 +59,11 @@ the dialog first to make it big), or takes a pasted address. It remembers the
 tab it watched last, so a bookmark of the bare page is enough the next time.
 The picture of the camera is looked at in the page and goes nowhere.
 
-**Disconnect** cuts the client off. **New address** makes the old address
-useless. The tab reconnects by itself after a reload if it was left
-connected, and stays off if it was switched off.
+**Disconnect** stops this tab from using the address. **New address** gives
+it a different one. Both request deletion of the old cloud copy, as does
+signing out of this tab. You may need to sign back in to finish. The old
+address may still work if the copy remains or returns. The tab reconnects on
+reload if left connected and stays off if switched off.
 
 **New commands that the client does not show.** The tab says which tools it
 has when it connects, and the relay answers `tools/list` with those, afresh
@@ -74,18 +76,27 @@ client, so it cannot announce a changed list (`notifications/tools/list_changed`
 
 - The code is 144 random bits made in the browser and kept in that browser's
   storage. It is the whole key: whoever has the address can use the tab's
-  commands while the tab is connected. Treat the address like a password.
+  commands while the tab is connected and use an active cloud copy while away.
+  Treat the address like a password.
 - A holder of the code can read and change **the CAD model in that tab**
   through the announced commands. They cannot run script in the page, reach
   other tabs, or touch anything else in the browser.
-- The model passes through the relay and on to the MCP client. "Nothing
-  leaves your computer" is true of CoreCAD only while this is not connected.
-- With the cloud (below: for a person signed in, on unless they turn it off
-  in the Connect dialog), the relay keeps the latest copy of the project,
-  which it can read, with their identity: until explicit removal, in memory and (with `keepDir`) in a file named by the
-  SHA-256 of the code, never logged. Turning it off, Disconnect and New
-  address delete it at once. Without the cloud, or not signed in, the relay
-  keeps nothing.
+- The relay sees MCP arguments and results, including the secret in any
+  sharing link supplied to a tool. This also applies with the cloud off.
+- A signed-out tab creates no cloud copy. Copies awaiting deletion may
+  remain on the host. Cloud work is on by default for signed-in users.
+  The host can read the project and private cloud exports. Both are
+  stored unencrypted. The project is compressed with gzip, encoded as
+  base64 and kept under
+  `keepDir` in a file named by the SHA-256 of the code.
+- To stop keeping a cloud copy, clear **Keep working when this tab is away**
+  under **Connect**. The tab queues removal until the relay replies.
+  If the relay runs without the cloud service, it can reply `forgot`
+  without removing the file. The copy can reappear when the service
+  restarts. A resting address also retains its copy.
+- Check **Your cloud copies** after reconnecting. The list includes
+  addresses the browser has lost. A name can be stale after a cloud edit.
+  Links saved to an account are separate from these copies.
 - The relay accepts tabs only from the pages listed in `origins`, refuses
   codes shorter than 20 characters, and bounds everything: tabs at once,
   message size, calls waiting, time per call.
@@ -129,7 +140,7 @@ Node, on the project as the tab last sent it.
 - MCP inline exports stop at 64 KiB. With download, an away export returns
   a private fileId and SHA-256. GET or DELETE the same secret MCP endpoint
   with the ID in X-CoreCAD-File. Limits are 32 MiB per export, 100 per
-  project, 128 MiB per owner and 1 GiB overall. Disconnect removes them.
+  project, 128 MiB per owner and 1 GiB overall. Deleting the copy removes them.
 - Screenshot uses the actual app in a fresh sandboxed Chromium profile
   (CORECAD_CHROME or BROWSER_BIN), local packages and a loopback-only
   static server. That server is also Chromium's only proxy
@@ -260,10 +271,11 @@ where it has shared folders.
 ## The store: shared folders and files
 
 `store.js` keeps folders and files for CoreCAD pages that hold their links
-(`docs/COMMANDS.md`, "Shared folders and files"). It keeps only what the page
-sealed: names, versions of files and keys are encrypted by the client
-(`src/share/crypto.js`, in the browser or on the cloud host). It sends a
-token made from the secret. The store keeps the token's hash. What the store
+(`docs/COMMANDS.md`, "Shared folders and files"). The sharing client
+(`src/share/crypto.js`) encrypts names, file versions and keys and sends a
+token derived from the link secret. The store keeps the token's hash.
+While the tab is away the client runs on the same host as the relay and
+store, where the model and the complete link are readable. What the store
 decides is who may do what:
 
 - A request names a link (the id of the folder or file it opens) and its
@@ -282,8 +294,7 @@ decides is who may do what:
   that every browser they sign in from has their folders (`places`,
   `places-add`, `places-remove`; 1000 at most). **The store can read these
   links**, and so open what they open: the owner chose that over a
-  passphrase. Links nobody keeps there stay out of its reach. The page signs
-  in through the host (at vibedit.app: `/CoreCAD/folders?signin=<state>`,
+  passphrase. The page signs in through the host (at vibedit.app: `/CoreCAD/folders?signin=<state>`,
   a key for the store only, sent to `signed-in.html`).
 
 | `POST {BASE}/store/…` | Body | Answer |
@@ -314,8 +325,8 @@ decides is who may do what:
 | relay | `{ type: 'viewer', id, on }` a page has begun or stopped watching |
 | tab | `{ type: 'show', data, to? }` for its viewers (for one of them): passed on as it is |
 | relay | `{ type: 'input', from, data }` what a viewer sent |
-| tab | `{ type: 'forget' }` the cloud is off, or Disconnect: the kept copy goes now |
-| relay | `{ type: 'forgot' }` the copy is gone; until it hears this, the tab keeps the code on its list of copies to delete |
+| tab | `{ type: 'forget' }` requests removal of the kept copy and private exports |
+| relay | `{ type: 'forgot' }` the tab clears the pending request. If the cloud service is off, the file can remain on disk |
 | relay | `{ type: 'deleted' }`, then close 4410: since 0.6.0, its owner deleted this copy elsewhere; the tab takes a new address |
 
 Between a watching page and the relay:
@@ -350,13 +361,18 @@ identity that kept a project sees or touches it.
 | page | `{ type: 'owner', auth, op: 'get', id }` |
 | relay | `{ type: 'copy', id, name, doc }` the packed project (gzip, base64), to download or open |
 | page | `{ type: 'owner', auth, op: 'delete', id }` |
-| relay | `{ type: 'deleted', id }` the copy and its address are gone |
+| relay | `{ type: 'deleted', id }` the relay reports removal of the stored copy. The code can be reused |
 
 The relay closes an `owner` socket with 4403 when the sign-in is missing or
 not valid (or the relay keeps no cloud copies), 4404 when the id is not a
 copy of this person's, 4400 for an `op` other than list, get or delete, and
 4413 when the copy cannot be deleted. A tab connected under a deleted copy's
 address, elsewhere, hears `deleted` and is closed with 4410.
+
+An older tab or a tab that was disconnected during owner deletion can
+upload its local project under the same code when it reloads or reconnects.
+This creates a new copy without an explicit connection request. Deleting a
+cloud copy leaves the local project intact.
 
 **Addresses rest.** A kept project's address rests after `dormantAfterMs`
 without a tab or a call (`DORMANT_DAYS` for `server.js`: default 30, 0 never).

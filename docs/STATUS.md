@@ -50,10 +50,12 @@ What it does:
   **New** starts the person's own project, and offers the example again.
 - **Import**: a STEP file as a part of fixed geometry, and the parts of
   another CoreCAD project with their histories.
-- **Shared folders** (live at vibedit.app since 2026-11-29): projects kept by link in folders that are sealed in the
-  browser; view, edit and owner links that can be taken off; every version
-  kept, a save over a newer one refused; the bin; linked imports from a
-  library that stay as their file has them until updated. **Folders**, a
+- **Shared folders** (live at vibedit.app since 2026-11-29): projects kept by link.
+  The browser encrypts shared versions. While the tab is away, the cloud host
+  sees the project and the supplied link and encrypts the version itself.
+  View, edit and owner links can be revoked. The store keeps every version
+  and refuses to overwrite a newer one. It also supports a bin and linked
+  imports from a library that stay as their file has them until updated. **Folders**, a
   file explorer for them, with signing in so that a person's folders are
   on every device (2026-12-03).
 - **Notes on the model** (2026-12-15): the person marks a part, a face, an
@@ -1974,6 +1976,15 @@ through.
 
 ## The work goes on in the cloud when the tab is away (2026-12-03)
 
+**Since relay 0.6.0.** The 24-hour limit below was part of
+the original design. The host now keeps the model and private cloud exports
+unencrypted until deletion. A resting address retains its copy. The tab requests
+deletion of its copy when you disconnect, get a new address, turn off cloud
+work or sign out. With the cloud service off, the relay can acknowledge a
+request while the file remains on disk. An older or disconnected tab can
+recreate a deleted copy under the same address when it reconnects.
+See [the bridge](../bridge/README.md) for the current protocol.
+
 The owner: when the tab is closed or loses contact (out of focus, the
 computer asleep, a phone running another app), the agent's modelling should
 go on on the server; perhaps with the kernel rewritten in Rust. Not
@@ -1992,7 +2003,7 @@ the project kept at most 24 hours after the tab.
   relay has a cloud. Handover and giving back as in `bridge/README.md`, "The
   cloud".
 - The page: on unless turned off, in the Connect dialog (which says what the
-  server then keeps); Disconnect and New address delete the copy. The
+  server then keeps). Disconnect and New address request deletion. The
   work from the cloud comes as one undo step with a note.
 - The same day, before it went live, the owner: for signed-in people only
   ("a premium feature"), with the model kept on the server so that a

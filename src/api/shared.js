@@ -26,7 +26,7 @@ export const SHARE_TOOLS = [
   ),
   tool(
     'list_shared',
-    'While away supply a link, since account and browser keys stay in the tab. What a link opens: a folder with what is in it (each with its own link), or a file with its versions; its name, the folders above it up to the link\'s own, what the link may do ("view", "edit", "owner"), whether it is in the bin; and the links on it that this link may see (an owner link sees all, with their ids for remove_link). A link never reaches above the folder or file it was made for. Without a link: the places this page knows (the person\'s own folders and what was shared with them, kept for them when they are signed in, else in this browser), and whether they are signed in.',
+    'The relay sees the complete link, including its secret. While away, supply a link to list its contents. Without one, the cloud reports the open shared file and version if available. What a link opens: a folder with what is in it (each with its own link), or a file with its versions; its name, the folders above it up to the link\'s own, what the link may do ("view", "edit", "owner"), whether it is in the bin; and the links on it that this link may see (an owner link sees all, with their ids for remove_link). A link never reaches above the folder or file it was made for. With the tab connected, omitting the link lists the places this page knows (the person\'s own folders and what was shared with them, kept for them when they are signed in, else in this browser), and whether they are signed in.',
     { link: LINK },
     []
   ),
@@ -38,7 +38,7 @@ export const SHARE_TOOLS = [
   ),
   tool(
     'save_shared',
-    'Saves the open project in the store. While away the cloud uses the supplied link in memory. "to" a folder, with a name: a new file, whose first version it is. "to" the file the open project was opened from (open_shared) or last saved to: a new version of it; refused when someone saved a newer version in the meantime, so that nothing of theirs is lost. Every version is kept.',
+    'Saves the open project in the store. The relay sees the complete link. While away, the server can read the model and encrypts the shared version before storing it. The separate cloud copy and private cloud exports are unencrypted. "to" a folder, with a name: a new file, whose first version it is. "to" the file the open project was opened from (open_shared) or last saved to: a new version of it; refused when someone saved a newer version in the meantime, so that nothing of theirs is lost. Every version is kept.',
     { to: LINK, name: str('The new file\'s name, when "to" is a folder.') },
     ['to']
   ),

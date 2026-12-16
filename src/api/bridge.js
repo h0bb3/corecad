@@ -17,7 +17,7 @@
 // tab being connected at that moment. The code goes in a list in this browser (KEY_FORGET) and stays
 // there until the relay has taken the `forget`: the tab says hello with that code (and the sign-in the
 // relay asks of its owner), then `forget`, then closes. A relay with t554 answers `forgot`; an older one
-// says nothing, and the close it echoes is the proof, since it reads a socket's messages in order. Until
+// echoes a clean close. Both clear the queue, even if a disabled cloud left the file on disk (t603). Until
 // then the tab tries again (after an outage, on `online`, after a sign-in, when the page is opened), and
 // the Connect dialog says that the deletion waits. A code still in the list is not connected again.
 
@@ -25,7 +25,8 @@ const DEFAULT_URL = 'wss://vibedit.app/CoreCAD/ws';
 
 export const INSTRUCTIONS =
   'CoreCAD is a parametric CAD program open in the user\'s browser tab; these tools work in that tab, on the model the user sees. ' +
-  'While away the signed-in cloud copy persists until Disconnect or opt-out. There is no live selection. Screenshots render on the server, export with download returns a private fileId (required over 64 KiB), and list_shared/save_shared use a supplied link. ' +
+  'The relay sees complete links passed through MCP. With cloud work on, the host stores the model and private cloud exports unencrypted. A resting address keeps its copy. The tab requests deletion of its copy when you disconnect, choose New address, sign out or turn off cloud work. If the cloud service is down, the copy may remain despite a reply. A reconnecting tab can upload it again under the same address. ' +
+  'While the tab is away, there is no live selection. Screenshots render on the server, export with download returns a private fileId (required over 64 KiB), and list_shared/save_shared use a supplied link. ' +
   'Units are millimetres, Z is up. Start with get_state. A project is made of parts; each part has its own history of features and its own place. ' +
   'The project, each part and group and each feature has a description: what it is, what it is for and why it is made so, as comments are in code. Read them in get_state before changing a model; write one for each thing you make (edit_document, edit_part, edit_feature with "description"), and keep them true when you change it: they are how the next agent, or the user, knows what the model is meant to do. ' +
   'There is one way to do each thing, and a solid is made in these steps: add_part (an empty part), add_sketch (an empty sketch on a plane of it, or on a flat face), add_to_sketch (shapes), then extrude, revolve, sweep (along a path sketch) or loft (through sketches at offsets); fillet and chamfer its edges, shell hollows it, mirror makes a half whole. ' +
@@ -396,7 +397,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
         signin: 'The cloud copy of this address waits to be deleted: sign in under Folders as the account that made it.',
         refused: 'The bridge refused to delete the cloud copy of this address. Try again under Connect.',
         unsynced: "The cloud's work on this project could not be brought into this tab, so its cloud copy is kept. Try again under Connect.",
-      }[state.forgetWhy] ?? 'Deleting the cloud copy of this address first. It goes when the bridge answers.';
+      }[state.forgetWhy] ?? 'Deleting the cloud copy of this address first. Waiting for the server to reply.';
       changed();
       if (!flushing) flush();
       return;
@@ -543,7 +544,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     state.away = false;
     state.standIn = false;
     if (e?.code === 4410) {
-      // its owner deleted this address's cloud copy (Your cloud copies, in another tab): the address is gone
+      // Another tab requested owner deletion. A disconnected tab can still reuse that address (t604).
       writeCodes(KEY_KEPT, codes(KEY_KEPT).filter((x) => x !== code));
       code = newCode();
       madeHere.add(code);
@@ -552,7 +553,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       write(KEY_ON, null);
       state.status = 'off';
       attempt = 0;
-      state.note = 'This address was deleted with its cloud copy, from Your cloud copies. A new address is ready: Connect to use it.';
+      state.note = 'This tab marked the old address as deleted with its cloud copy. A reconnecting tab can reuse it. Choose Connect to use a new address.';
       return changed();
     }
     // 44xx: the relay refused this tab (the page is not allowed, the bridge is full): trying again will not help now.
@@ -606,7 +607,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       state.viewing = false;
       changed();
     },
-    /** A new code: the old address stops working at once. */
+    /** Switch codes and request deletion of any copy under the old address. */
     renew() {
       const old = code,
         keep = mayKeep(old);
@@ -632,7 +633,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       clearTimeout(docTimer);
       if (sending() && doc() !== sentDoc) docTimer = setTimeout(upload, 1000);
     },
-    /** Lets the cloud stand in for this tab, or not; off deletes the copy the relay keeps. */
+    /** Turning off cloud work queues removal of the copy for this address. */
     setCloud(on) {
       const keep = !on && mayKeep(code);
       state.cloud = !!on;
@@ -686,7 +687,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
           clearTimeout(guard);
           if (answer) return resolve(answer);
           // a relay from before t551 takes the question for a hello without a code
-          reject(Error(e.code === 4401 ? 'This server does not list cloud copies yet.' : e.code === 4404 ? 'That cloud copy is gone.' : e.reason ? e.reason : 'The bridge cannot be reached.'));
+          reject(Error(e.code === 4401 ? 'This server does not list cloud copies yet.' : e.code === 4404 ? 'The server could not find that cloud copy.' : e.reason ? e.reason : 'The bridge cannot be reached.'));
         };
         socket.onerror = () => {};
       });
