@@ -29,10 +29,10 @@
 // each answer and after each change by hand. When the tab is away (it is closed, or does not say `took`
 // within a few seconds of a call: asleep, or frozen in the background on a phone), the calls go to a cloud
 // tab, CoreCAD's own code on the project as the tab last sent it. When the tab is there again it gets the
-// project as the cloud left it. The relay keeps a tab's latest project until Disconnect or opt-out: in memory, and in a file in `keepDir` (named by the SHA-256 of the code, so that
-// no code is written down) so that it outlasts a restart. This is the one thing the relay reads (it hands
-// it to the cloud tab), and only from signed-in tabs that send it. A tab that turns it off (or
-// disconnects) says `forget`: the copy goes at once.
+// project as the cloud left it. The host keeps projects and private exports unencrypted
+// under keepDir, keyed by the SHA-256 of the code. A resting address retains its copy.
+// The tab queues forget until the relay confirms removal. The relay sees links sent
+// through MCP. While away, the sharing client runs here and sees the model before encryption.
 //
 // This file has no server of its own. A host gives it:
 //   acceptBrowser(ws, req)        an accepted WebSocket (the `ws` package) and its upgrade request
@@ -371,7 +371,7 @@ function createRelay(options = {}) {
   }
   const STATUS_TOOL = {
     name: 'corecad_status',
-    description: 'Says whether a CoreCAD browser tab is connected to this address, and how to connect one. Use it first if another CoreCAD tool says that nothing is connected.',
+    description: 'Reports whether the tab is connected, the cloud is handling calls or the address is resting. The relay can read sharing links supplied through MCP. Use this first if another tool reports no connection.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   };
   const HOW = `Open ${opt.homepage} in a browser, choose Connect, and keep that tab open.`;
@@ -738,11 +738,11 @@ function createRelay(options = {}) {
     if (now && !now.away)
       return (
         `A CoreCAD tab is connected (for ${Math.round((Date.now() - now.since) / 1000)} s) with ${now.tools.length} tools. Start with get_state.` +
-        (handsOver(now) ? ' If the tab goes away (closed, asleep, or in the background on a phone), the commands go on in the cloud tab, on the same project.' : '')
+        (handsOver(now) ? ' Cloud work continues when the tab is away. The host keeps the model and private cloud exports unencrypted and sees sharing links sent through MCP. To request deletion, clear "Keep working when this tab is away" in Connect.' : '')
       );
     if (k?.doc && resting(k) && !now) return RESTING;
     if (k?.doc)
-      return `The CoreCAD tab is away${now ? ' and coming back' : ''}. Its project is in the cloud tab, where the tools work on it as in the tab, including screenshots, private export downloads and list_shared/save_shared with a link. There is no live selection. The project is saved until Disconnect or cloud opt-out and syncs when the tab returns.`;
+      return `The CoreCAD tab is away${now ? ' and coming back' : ''}. Its project is in the cloud tab, where the tools work on it as in the tab, including screenshots, private export downloads and list_shared/save_shared with a link. There is no live selection. The host keeps the model and private cloud exports unencrypted and sees sharing links sent through MCP. The project syncs when the tab returns. To request deletion, clear "Keep working when this tab is away" in Connect. A pending request can leave this address active.`;
     return deleted.has(key) ? DELETED : `No CoreCAD tab is connected to this address. ${HOW}`;
   }
 
