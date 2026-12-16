@@ -5411,13 +5411,33 @@ async function drawQR(canvas, text) {
 function secondSeat(b) {
   if (b.status !== 'on') return '';
   if (!b.viewing) return '<p class="bridge-note">A headset or a phone cannot watch this tab yet: the relay it is connected to is an older one.</p>';
+  const viewers = `<p id="bridge-viewers">${b.viewers ? `${b.viewers} ${b.viewers === 1 ? 'device is' : 'devices are'} watching.` : 'Nobody is watching.'}</p>`;
+  // The code holds this tab's address: a screen shared, a photo or a look over the shoulder would be enough to
+  // use it. It is drawn only when the person asks for it, and hidden again when the dialog closes.
+  if (!qrShown)
+    return `<div class="bridge-second"><p><b>See it on another device</b>: a headset or a phone shows this model as it is here. It needs a code that holds this tab's address, so show the code only where nobody else can see it. <button class="start-link" data-modal="show-qr" title="Show the QR code and address of the watching page. They are hidden again when this dialog closes.">Show code for the watching page</button></p>${viewers}</div>`;
   const address = secondAddress(b);
   return `<div class="bridge-second"><canvas id="bridge-qr" width="1" height="1" title="Scan this with the headset or a phone. Click to make it big: a headset's camera needs that."></canvas><div>
     <p><b>See it on another device</b>: a headset or a phone opens this address and shows this model as it is here, at its real size in a headset. It can point, measure and cut the model open; it cannot change it.</p>
     <input id="bridge-second" readonly value="${esc(address)}" title="The address of the page that watches this tab. Treat it like a password: it holds the same code." />
-    <p>Click the code to show it over the whole screen: a headset's camera reads it best that way.</p>
-    <p id="bridge-viewers">${b.viewers ? `${b.viewers} ${b.viewers === 1 ? 'device is' : 'devices are'} watching.` : 'Nobody is watching.'}</p></div></div>`;
+    <p>Click the code to show it over the whole screen: a headset's camera reads it best that way. <button class="start-link" data-modal="hide-qr" title="Hide the code and the address of the watching page">Hide code</button></p>
+    ${viewers}</div></div>`;
 }
+/** In the Connect dialog: a deletion of a cloud copy that the server has not taken yet (src/api/bridge.js). */
+function forgetLine(b) {
+  if (!b.forgetting) return '';
+  const what = b.forgettingThis && b.forgetting === 1 ? 'The cloud copy of this address' : b.forgetting === 1 ? 'The cloud copy of the old address' : `The cloud copies of ${b.forgetting} earlier addresses`;
+  if (b.forgetBusy && !b.forgetWhy) return `<p class="bridge-note bridge-forget" role="status">${what}: deleting…</p>`;
+  const why =
+    b.forgetWhy === 'signin'
+      ? 'Sign in under Folders as the account that used it. Until then the server keeps the copy, and whoever has that address can still use it.'
+      : b.forgetWhy === 'refused'
+      ? 'The server refused it. Until it is deleted, whoever has that address can still use it.'
+      : 'It is deleted when this tab reaches the server. Until then, whoever has that address can still use it.';
+  return `<p class="bridge-note bridge-forget" role="status"><b>${what} is not deleted yet.</b> ${why} <button class="start-link" data-modal="forget-retry" title="Try to reach the server and delete it now">Try again</button></p>`;
+}
+/** The cloud stands in for this tab when it is away: offered by the relay, signed in, and not turned off. */
+const cloudOn = (b) => b.offered && b.cloud && !!share?.signedIn();
 /** In the Connect dialog, where the relay has a cloud: whether it stands in for this tab when the tab is away. */
 function cloudChoice(b) {
   if (!b.offered) return '';
@@ -5429,11 +5449,13 @@ function cloudChoice(b) {
   }`;
 }
 function connectBody(b) {
+  const cloud = cloudOn(b);
   return `<p id="bridge-status" class="bridge-status ${b.status}"><i></i>${esc(bridgeStatus(b))}</p>
-    <label class="bridge-address" title="Private address for your MCP client. With cloud on, it also works while this tab is away.">The address of this tab
+    ${forgetLine(b)}
+    <label class="bridge-address" title="Private address for your MCP client.${cloud ? ' With the cloud on, it also works while this tab is away.' : ''}">The address of this tab
       <input id="bridge-address" readonly value="${esc(b.address)}" title="The address of this tab for an agent. Treat it like a password." /></label>
     <ol>
-      <li>Choose <b>${b.status === 'off' ? 'Connect' : 'Copy address'}</b> below. Keep this tab open unless you use the cloud.</li>
+      <li>Choose <b>${b.status === 'off' ? 'Connect' : 'Copy address'}</b> below. Keep this tab open${cloud ? ', or let the cloud work on while it is away' : ' while you work'}.</li>
       <li>Give the address to your agent: <button class="start-link" data-modal="agent-copy" title="Copies the address with a note that says what it is: an agent that can add an MCP server adds it, one that cannot says where it goes">Copy for your agent</button> and paste it into its chat. An agent that can add an MCP server itself does; in a chat app it says where to put the address.</li>
       <li>Ask the agent to build or change something in CoreCAD. You see every change here, and Undo takes it back.</li>
       <li>Say <b>this</b> or <b>here</b>: the agent can see what you have clicked, and what your mouse last rested on (it is marked with a ring).</li>
@@ -5449,15 +5471,21 @@ function connectBody(b) {
     ${conflicts().map((key, i) => `<p class="bridge-note">Local copy before cloud sync ${i + 1} · <button class="start-link" data-modal="recover-${key}">Download</button> · <button class="start-link" data-modal="discard-${key}">Delete</button></p>`).join('')}
     ${secondSeat(b)}
     <p class="bridge-note">To watch a tab that is open on another computer from this device, open <a href="view.html" title="The page that watches a CoreCAD tab: it reads the code of that tab's Connect dialog through a camera, or takes its address">the watching page</a>.</p>
-    <p class="bridge-note">Whoever has this address can read and change this model, even while the tab is closed if the cloud is on. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model. <b>New address</b> makes the old one useless.</p>`;
+    <p class="bridge-note">Whoever has this address can read and change this model${cloud ? ', also while this tab is closed, because the cloud is on' : ' while this tab is connected'}. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model. <b>New address</b> makes the old one useless.</p>`;
 }
 function openConnect() {
   const b = bridge.state,
     on = b.status !== 'off';
+  // a fresh dialog, or a new address: the code of the watching page is hidden again
+  if (modal?.kind !== 'connect' || qrFor !== b.code) {
+    qrShown = false;
+    id('qr-big')?.remove();
+  }
+  qrFor = b.code;
   showModal(
     'Connect an agent',
     connectBody(b),
-    `<button data-modal="renew" title="Make a new address; the old one stops working at once">New address</button><button data-modal="copy" title="Copy the address to the clipboard">Copy address</button><button data-modal="toggle" class="${on ? '' : 'primary'}" title="${
+    `<button data-modal="renew" title="Make a new address. The old one stops working${cloudOn(b) ? ', and its cloud copy is deleted as soon as this tab reaches the server' : ' at once'}">New address</button><button data-modal="copy" title="Copy the address to the clipboard">Copy address</button><button data-modal="toggle" class="${on ? '' : 'primary'}" title="${
       on ? 'Stop letting an MCP client use this tab' : 'Connect this tab to the bridge, so an MCP client with the address can use it'
     }">${on ? 'Disconnect' : 'Connect'}</button><button data-modal="close" class="${on ? 'primary' : ''}" title="Close this dialog · Esc">Close</button>`,
     (action) => {
@@ -5478,6 +5506,11 @@ function openConnect() {
         }
       }
       else if (action === 'cloud') bridge.setCloud(!bridge.state.cloud);
+      else if (action === 'show-qr' || action === 'hide-qr') {
+        qrShown = action === 'show-qr';
+        if (!qrShown) id('qr-big')?.remove();
+        openConnect();
+      } else if (action === 'forget-retry') bridge.retryForget();
       else if (action === 'signin') share?.signIn();
       else closeModal();
     },
@@ -5509,6 +5542,8 @@ function openConnect() {
   }
 }
 const qrMade = new Map();
+let qrShown = false, // the person asked to see the watching page's code in this dialog
+  qrFor = ''; // for this code
 /** What is pasted into an agent's chat: the address and what it is, so that the agent adds it itself or, where
  *  it cannot, says where it goes. No list of agents and their menus here, to go out of date. */
 const agentMessage = (b) =>

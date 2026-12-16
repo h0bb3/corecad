@@ -56,7 +56,11 @@ def run(b, port):
     p.wait('!!document.getElementById("bridge-address")')
     assert not p.js('!!document.getElementById("bridge-second")'), 'not before the tab is connected'
     p.click('[data-modal="toggle"]')
-    p.wait('corecad.bridge.status === "on" && !!document.getElementById("bridge-second")', timeout=20)
+    p.wait('corecad.bridge.status === "on" && !!document.querySelector("[data-modal=show-qr]")', timeout=20)
+    assert not p.js('!!document.getElementById("bridge-second") || !!document.getElementById("bridge-qr")'), 'the code that holds the address only when asked for'
+    p.js('document.querySelector("[data-modal=show-qr]").scrollIntoView({block: "center"})')
+    p.click('[data-modal="show-qr"]')
+    p.wait('!!document.getElementById("bridge-second")')
     address = p.js('document.getElementById("bridge-second").value')
     code = p.js('corecad.bridge.code')
     assert address.endswith('/view.html?bridge=' + bridge.replace(':', '%3A').replace('/', '%2F') + '#' + code), address

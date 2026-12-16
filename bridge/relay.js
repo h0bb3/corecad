@@ -492,6 +492,7 @@ function createRelay(options = {}) {
         const k = kept.get(room.key);
         room.cloud = false;
         try { forget(room.key); } catch { return close(ws, 4413, 'Cannot delete the cloud copy.'); }
+        send(ws, { type: 'forgot' }); // the tab keeps the code in its list of copies to delete until it hears this
         if (room.away) giveBack(room, k);
         return;
       }
