@@ -132,7 +132,23 @@ Node, on the project as the tab last sent it.
   project, 128 MiB per owner and 1 GiB overall. Disconnect removes them.
 - Screenshot uses the actual app in a fresh sandboxed Chromium profile
   (CORECAD_CHROME or BROWSER_BIN), local packages and a loopback-only
-  static server. One render at a time. get_selection says there is no tab.
+  static server. That server is also Chromium's only proxy
+  (`--proxy-server` with `--proxy-bypass-list=<-loopback>`): every request,
+  to an IP literal such as 169.254.169.254 or 10.x and to the loopback as
+  well, reaches it, and it answers only for its own address and closes
+  tunnels and WebSockets. Names do not resolve, and WebRTC sends no UDP
+  outside the proxy. It refuses to run as root. On Linux the memory and
+  processor time of all of Chromium's processes are watched while it renders
+  and it is killed over `CORECAD_SHOT_MAX_MB` (2048, together) or
+  `CORECAD_SHOT_MAX_CPU_S` (120). That is a watch, not a hard limit, so the
+  host should also run the relay under a cgroup (systemd `MemoryMax=`,
+  `CPUQuota=`). One render at a time, and a project (its code) may start at
+  most `CORECAD_SHOT_PER_MIN` (4) of them and use `CORECAD_SHOT_BUSY_MS`
+  (30 000) of render time in any minute, so one cannot hold the renderer.
+  A refusal says when the next can start (`the next can start in 29 s`).
+  The agent learns no path of the host: a renderer that cannot start says
+  only that (the reason goes to the host's log), and what the page said
+  comes without paths or stack. get_selection says there is no tab.
 - When the tab is back (it connects again, or wakes and says `back`), it
   gets the project as the cloud left it (`cloud`), as one step that Undo
   takes back, and the calls are its own again. A count of handovers
@@ -145,14 +161,50 @@ Node, on the project as the tab last sent it.
   command, or grows past 1.5 GB, stops, and the next command starts a new
   one from the kept project). A process is started with none of the host's
   environment and, under Node's permission model, may read this checkout
-  and nothing else, write nothing, start no process and reach no network
-  (where Node has a network permission, as Node 26 does; and `fetch` and
-  `WebSocket` are taken away in `cloud/env.mjs` in any case).
-- The processes need Node 20 or newer (22 or newer is best), for the
-  permission model: `createCloud` throws on an older one rather than run
-  them without it. They run on the relay's Node, or on the one
-  `CORECAD_NODE` names (a path), so a host on an older Node can still have
-  the cloud.
+  and nothing else, write nothing and start no process. Before Node 25 the
+  permission model does not close the network: `node:net`, `node:http`,
+  `node:dgram` and `node:dns` still work, Unix sockets as well, and
+  `cloud/env.mjs` only takes the global `fetch` and `WebSocket` away. So
+  `createCloud` first starts a stand-in process exactly as it starts the
+  cloud tabs. That process tries the host by TCP, UDP and DNS on the
+  loopback, by a Unix socket outside the checkout (a named pipe on
+  Windows) and, on Linux, by an abstract socket. If any of them gets
+  through, `createCloud` refuses to start, and the relay runs on without a
+  cloud. Only Node's own permission model closes all of them: Node 25 or
+  newer, given in `CORECAD_NODE` for the cloud tabs alone. A network
+  namespace (`unshare -rn`) closes the network but leaves Unix sockets in
+  the file system open, so it does not count. `CORECAD_CLOUD_WRAP` (words,
+  or a JSON array) may name a sandbox the processes also run under, as one
+  wall more. It is checked as well and must run.
+  `CORECAD_CLOUD_NET=open` runs them anyway on a development machine and
+  says so in the log. It is never for a host. The tests and
+  `tools/e2e_bridge.py` need it on a Node older than 25.
+- `createCloud` also refuses to start when the checkout it lets the
+  processes read holds what they must not read: `options.private` (the
+  relay's `keepDir` and the store's directory; `server.js` passes
+  `CLOUD_DIR` and `STORE_DIR`, and any host can list more in
+  `CORECAD_PRIVATE`, separated as in PATH), a file that looks like a secret
+  (`.env*`, `.envrc`, `*.env`, `*.key`, `*.pem`, `.npmrc` and the like,
+  outside `node_modules`), a directory of keys or logins (`.ssh`, `.aws`,
+  `.gnupg`, `.kube`, `.docker` and the like), a credential in `.git/config`
+  (`user:password@`, a token alone over http(s), an extra header), or a
+  link that leads out of the checkout (the permission model follows
+  links). An error from a cloud tab reaches the agent without the host's
+  paths or stack.
+- The processes need Node 25 or newer, whose permission model closes the
+  network: `createCloud` throws on an older one rather than run them
+  without it (and on one older than 20, which has no permission model at
+  all). They run on the relay's Node, or on the one `CORECAD_NODE` names
+  (a path), so a relay on an older Node can still have the cloud. When
+  that Node cannot run at all, the refusal says why in a line, without
+  the probe or host paths: no such program, or a library it needs that is
+  missing on the host (the official Linux builds of Node 25 and newer need
+  `libatomic.so.1`, on Debian and Ubuntu the package `libatomic1`; check
+  with `ldd <node> | grep atomic`).
+- `server.js` with `CLOUD=1` does the same as a host should: when
+  `createCloud` refuses, it logs `the cloud is off: <why>` and runs on as
+  without `CLOUD` (relay and store, no cloud, no `keepDir`), and its
+  listening line says `(the cloud is off: see above)`.
 - It needs `npm install` here: the kernel's packages (`replicad`,
   `replicad-opencascadejs`) at exactly the versions `src/kernel/occ.js`
   loads from the CDN (`cloud/tab.mjs` refuses others). A host that runs the
@@ -168,10 +220,20 @@ Node, on the project as the tab last sent it.
   stateless mode: one request, one answer, no sessions.
 - `server.js`: a small stand-alone host (`PORT=8787 BASE=/CoreCAD node
   server.js`; `ALLOW_LOCAL=1` lets pages on localhost connect). Put it behind
-  TLS.
+  TLS. It allows 300 requests a minute per client address: the address the
+  request comes from, unless that is a proxy named in `TRUST_PROXY`
+  (addresses or CIDR ranges, comma-separated: `127.0.0.1` for a reverse
+  proxy on the machine, Cloudflare's ranges when it connects directly). Only
+  then is the address in `CLIENT_IP_HEADER` (`cf-connecting-ip`) used, since
+  a client can send that header itself. The proxy must set that header
+  itself and never pass the client's on. Behind a proxy without
+  `TRUST_PROXY`, all clients share the proxy's 300.
 - `test/relay.test.js`: `npm test`, with the SDK's own MCP client on one side
   and a stand-in tab on the other. `test/cloud.test.js`: the handovers, with
   a stand-in cloud; `test/cloud-tab.test.js`: the real cloud tab.
+  `test/hardening.test.js`: the cloud's network and read checks, the
+  screenshot proxy, watch and share, and the client address (Node only, no
+  `npm install`).
 - `cloud/`: the cloud tab. `pool.js` (what the relay is given), `child.mjs`
   (one process), `tab.mjs` (CoreCAD's commands with no screen), `env.mjs`
   and `worker-boot.mjs` (what the page's code expects of a browser),
