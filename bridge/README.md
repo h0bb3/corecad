@@ -91,11 +91,11 @@ client, so it cannot announce a changed list (`notifications/tools/list_changed`
   `keepDir` in a file named by the SHA-256 of the code.
 - To stop keeping a cloud copy, clear **Keep working when this tab is away**
   under **Connect**. The tab queues removal until the relay replies.
-  If the relay runs without the cloud service, it can reply `forgot`
-  without removing the file. The copy can reappear when the service
-  restarts. A resting address also retains its copy.
+  If the relay runs without the cloud service while the file is on its
+  disk, it closes with 1013 instead (0.6.1): the tab keeps the request and
+  tries again until the service is back. A resting address also retains its copy.
 - Check **Your cloud copies** after reconnecting. The list includes
-  addresses the browser has lost. A name can be stale after a cloud edit.
+  addresses the browser has lost. Since 0.6.1 the name follows cloud edits.
   Links saved to an account are separate from these copies.
 - The relay accepts tabs only from the pages listed in `origins`, refuses
   codes shorter than 20 characters, and bounds everything: tabs at once,
@@ -326,8 +326,9 @@ decides is who may do what:
 | tab | `{ type: 'show', data, to? }` for its viewers (for one of them): passed on as it is |
 | relay | `{ type: 'input', from, data }` what a viewer sent |
 | tab | `{ type: 'forget' }` requests removal of the kept copy and private exports |
-| relay | `{ type: 'forgot' }` the tab clears the pending request. If the cloud service is off, the file can remain on disk |
-| relay | `{ type: 'deleted' }`, then close 4410: since 0.6.0, its owner deleted this copy elsewhere; the tab takes a new address |
+| relay | `{ type: 'forgot' }` the copy and its exports are gone; the tab clears the pending request |
+| relay | close 1013 instead, since 0.6.1: the cloud is off and the copy is still on the relay's disk; nothing is deleted, and the tab keeps the code and tries again |
+| relay | `{ type: 'deleted' }`, then close 4410: since 0.6.0, its owner deleted this copy elsewhere; the tab takes a new address. Since 0.6.1 also in answer to a `hello` under such an address, and to the `hello` of a queued `forget` (which the tab then counts as done) |
 
 Between a watching page and the relay:
 
@@ -364,15 +365,25 @@ identity that kept a project sees or touches it.
 | relay | `{ type: 'deleted', id }` the relay reports removal of the stored copy. The code can be reused |
 
 The relay closes an `owner` socket with 4403 when the sign-in is missing or
-not valid (or the relay keeps no cloud copies), 4404 when the id is not a
+not valid (or the relay keeps no cloud copies, or its cloud is off), 4404 when the id is not a
 copy of this person's, 4400 for an `op` other than list, get or delete, and
 4413 when the copy cannot be deleted. A tab connected under a deleted copy's
 address, elsewhere, hears `deleted` and is closed with 4410.
 
-An older tab or a tab that was disconnected during owner deletion can
-upload its local project under the same code when it reloads or reconnects.
-This creates a new copy without an explicit connection request. Deleting a
-cloud copy leaves the local project intact.
+**A deleted address stays deleted (0.6.1).** The relay remembers the key of
+each address whose copy its owner deleted (`keepDir/<key>.deleted`, empty:
+neither the code nor the person), at most `maxDeleted` (20 000; the oldest
+go first). A tab that still has such a code, asleep or offline at the time
+or a page from before 0.6.0 reloading, gets `deleted` and 4410 at its hello
+instead of making the copy again, and `corecad_status` and calls to it say
+that its owner deleted it. A delete whose mark cannot be written deletes
+nothing (4413); one cut short after its mark is finished when the relay
+starts. One person deletes at most `maxDeletesPerHour` (60) copies an hour
+(4429; counted in memory only). Exports go before the project, so a delete
+that stops halfway is not done. The cloud tab says the project's `name` with a
+changed `doc`, so the list shows the name the cloud left (from an older
+cloud tab the relay reads it from the project). Deleting a cloud copy
+leaves the local project intact.
 
 **Addresses rest.** A kept project's address rests after `dormantAfterMs`
 without a tab or a call (`DORMANT_DAYS` for `server.js`: default 30, 0 never).
