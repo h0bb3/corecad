@@ -21,10 +21,21 @@ let n = 0;
 const newCode = () => `ownertestcode${String(++n).padStart(11, '0')}`;
 const keyOf = (code) => createHash('sha256').update(code).digest('hex');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (check, ms = 5000) => {
-  const end = Date.now() + ms;
+// Resting is counted in the relay's own clock (Date.now). The tests move that clock on instead of sleeping, by
+// far less than the limit or far more, so a busy machine or tests run side by side cannot tip the result.
+// It only goes forward. Every other timer here (ping, took, the tests' own waits) runs in real time.
+const realNow = Date.now;
+let skew = 0;
+Date.now = () => realNow() + skew;
+const later = (ms) => (skew += ms);
+test.after(() => (Date.now = realNow));
+const LIMIT = 60_000; // dormantAfterMs in these tests: a minute of the relay's clock
+const SOON = 40_000; // well within it
+const LONG = 80_000; // well past it
+const until = async (check, ms = 20_000) => {
+  const end = realNow() + ms;
   while (!check()) {
-    if (Date.now() > end) throw new Error('waited in vain');
+    if (realNow() > end) throw new Error('waited in vain');
     await wait(10);
   }
 };
@@ -32,6 +43,9 @@ const textOf = (r) => r.content.map((c) => c.text ?? `[${c.type}]`).join(' ');
 /** A project as the page packs it: its JSON, gzip, base64. */
 const packed = (name) => zlib.gzipSync(JSON.stringify({ meta: { name }, parts: [] })).toString('base64');
 
+// No test here is about a tab that goes quiet: the relay waits long for the test tabs, so a busy machine is
+// not taken for a tab that left (relay.test.js and cloud.test.js test those timers).
+const PATIENT = { tookMs: 20_000, hiddenAnswerMs: 20_000, callTimeoutMs: 30_000, pingMs: 60_000 };
 async function host(options = {}) {
   const cloud = { forgotten: [] };
   // changes nothing (no work to give back); `asFile` makes an export, as a download would
@@ -39,7 +53,7 @@ async function host(options = {}) {
     args?.asFile ? { file: Buffer.from('synthetic export').toString('base64'), metadata: { format: 'step' } } : { content: [{ type: 'text', text: `cloud ${name}` }] };
   cloud.forget = (key) => cloud.forgotten.push(key);
   const identify = (t) => ({ good: 'ann', other: 'bob' })[t] ?? null;
-  const h = await start({ port: 0, relayOptions: { cloud, identify, tookMs: 200, hiddenAnswerMs: 300, callTimeoutMs: 3000, pingMs: 100, ...options } });
+  const h = await start({ port: 0, relayOptions: { cloud, identify, ...PATIENT, ...options } });
   h.cloud = cloud;
   return h;
 }
@@ -89,12 +103,24 @@ async function ask(h, code, name = 'extrude', args = {}) {
     await c.close();
   }
 }
+/** The id the owner's list shows for a code's copy (relay.js copyId). */
+const copyIdOf = (code) => createHash('sha256').update('corecad-copy:' + keyOf(code)).digest('hex').slice(0, 32);
+/** Until the relay keeps a copy under `code` for `auth` (the tab's project has been taken, not only sent), and with
+ *  `gone`, until it has also seen that tab leave. Each look is a socket: slow enough not to meet the rate limit. */
+async function keptFor(h, auth, code, gone = false) {
+  for (const end = realNow() + 20_000; realNow() < end; await wait(50)) {
+    const copy = (await owner(h, { auth, op: 'list' })).copies?.find((c) => c.id === copyIdOf(code));
+    if (copy && !(gone && copy.connected)) return;
+  }
+  throw new Error(gone ? 'the relay did not see the tab leave' : 'the relay did not keep the copy');
+}
 /** A copy kept for `auth` under a new code, its tab gone. */
 async function keptCopy(h, auth, name, doc = packed(name), said) {
   const code = newCode(),
     t = await tab(h, { code, auth, doc, name: said }).ready;
-  await wait(30);
+  await keptFor(h, auth, code);
   await t.close();
+  await keptFor(h, auth, code, true); // its leave is a use: done before a test moves the clock on
   return code;
 }
 
@@ -155,7 +181,7 @@ test('deleting the copy of a tab that is connected elsewhere: that tab hears it,
   try {
     const code = newCode(),
       t = await tab(h, { code, doc: packed('Live') }).ready;
-    await wait(30);
+    await keptFor(h, 'good', code);
     const [c] = (await owner(h, { auth: 'good', op: 'list' })).copies;
     assert.ok(c.connected);
     // an edit the tab sends before it has the close: it reaches the relay while the room is still there
@@ -185,23 +211,26 @@ test('the name is the one the tab says; a project too big to read for it has non
 
 test('use is kept over a restart: calls, a tab that leaves, and copies from before resting addresses', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-used-'));
-  const opts = { keepDir: dir, dormantAfterMs: 600, usedWriteMs: 0 };
+  const opts = { keepDir: dir, dormantAfterMs: LIMIT, usedWriteMs: 0 };
   let h = await host(opts);
   try {
     // a call (a read: it changes nothing) is a use, written
     const called = await keptCopy(h, 'good', 'Called');
-    await wait(500);
+    later(SOON);
     assert.match(textOf(await ask(h, called)), /cloud extrude/);
-    await wait(300);
+    later(SOON); // longer than the limit since it was kept, well within it since the call
     await h.close();
     h = await host(opts);
-    assert.match(textOf(await ask(h, called)), /cloud extrude/, 'used 300 ms before the restart: awake');
+    assert.match(textOf(await ask(h, called)), /cloud extrude/, 'used shortly before the restart: awake');
     // a tab connected for longer than the limit: its leaving is a use, written
     const left = newCode(),
       t = await tab(h, { code: left, doc: packed('Left') }).ready;
-    await wait(700);
+    await keptFor(h, 'good', left); // its project saved now: the time after this is the tab's alone
+    later(LONG);
+    const gone = Date.now();
     await t.close();
-    await wait(30);
+    const file = path.join(dir, keyOf(left) + '.json');
+    await until(() => JSON.parse(fs.readFileSync(file, 'utf8')).used >= gone); // the relay has seen it go
     await h.close();
     h = await host(opts);
     assert.match(textOf(await ask(h, left)), /cloud extrude/, 'its tab just left: awake');
@@ -214,7 +243,7 @@ test('use is kept over a restart: calls, a tab that leaves, and copies from befo
     fs.writeFileSync(f, JSON.stringify({ ...r, at: Date.now() - 90 * 86400000 }));
     h = await host(opts);
     await h.close();
-    await wait(700);
+    later(LONG);
     h = await host(opts); // restarted again after longer than the limit, with no use between
     assert.match(textOf(await ask(h, old)), /rests/, 'from before: counted from the first restart, once');
   } finally {
@@ -225,14 +254,14 @@ test('use is kept over a restart: calls, a tab that leaves, and copies from befo
 
 test('a resting address does not hand out or delete its exports, and they do not wake it', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-restx-'));
-  const h = await host({ keepDir: dir, dormantAfterMs: 400 });
+  const h = await host({ keepDir: dir, dormantAfterMs: LIMIT });
   try {
     const code = await keptCopy(h, 'good', 'Exported');
     const made = JSON.parse(textOf(await ask(h, code, 'extrude', { asFile: true })).replace(/^Note:[^\n]*?\. (?=\{)/, '').match(/\{.*\}/s)[0]);
     const url = `http://127.0.0.1:${h.port}/CoreCAD/mcp/${code}`,
       headers = { 'X-CoreCAD-File': made.fileId };
     assert.equal((await fetch(url, { headers })).status, 200, 'awake: it is handed out');
-    await wait(550);
+    later(LONG);
     assert.equal((await fetch(url, { headers })).status, 423);
     assert.equal((await fetch(url, { method: 'DELETE', headers })).status, 423);
     assert.match(textOf(await ask(h, code)), /rests/, 'still resting');
@@ -245,13 +274,15 @@ test('a resting address does not hand out or delete its exports, and they do not
 
 test('an address rests when nothing used it: the cloud does nothing for it, the project stays, the tab wakes it', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-rest-'));
-  let h = await host({ keepDir: dir, dormantAfterMs: 400 });
+  let h = await host({ keepDir: dir, dormantAfterMs: LIMIT });
   try {
     const code = await keptCopy(h, 'good', 'Hinge');
     assert.match(textOf(await ask(h, code)), /cloud extrude/, 'used: it works');
-    await wait(250);
-    assert.match(textOf(await ask(h, code)), /cloud extrude/, 'each call is a use');
-    await wait(500);
+    later(SOON);
+    assert.match(textOf(await ask(h, code)), /cloud extrude/);
+    later(SOON);
+    assert.match(textOf(await ask(h, code)), /cloud extrude/, 'each call is a use: longer than the limit since the first');
+    later(LONG);
     const r = await ask(h, code);
     assert.ok(r.isError);
     assert.match(textOf(r), /rests: its project is kept for its owner/);
@@ -262,7 +293,7 @@ test('an address rests when nothing used it: the cloud does nothing for it, the 
     assert.equal(JSON.parse(zlib.gunzipSync(Buffer.from((await owner(h, { auth: 'good', op: 'get', id: c.id })).doc, 'base64'))).meta.name, 'Hinge', 'and has it');
     // over a restart it still rests, by the time kept on disk
     await h.close();
-    h = await host({ keepDir: dir, dormantAfterMs: 400 });
+    h = await host({ keepDir: dir, dormantAfterMs: LIMIT });
     assert.match(textOf(await ask(h, code)), /rests/);
     // the tab connects again: the address is awake
     const t = await tab(h, { code, doc: packed('Hinge') }).ready;
@@ -279,7 +310,7 @@ test('dormantAfterMs 0: an address never rests', async () => {
   const h = await host({ dormantAfterMs: 0 });
   try {
     const code = await keptCopy(h, 'good', 'Old');
-    await wait(100);
+    later(10 * 365 * 86_400_000);
     assert.match(textOf(await ask(h, code)), /cloud extrude/);
   } finally {
     await h.close();

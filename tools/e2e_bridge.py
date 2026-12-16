@@ -330,8 +330,21 @@ def run(p, relay_port=None):
         r = agent.call('add_part')
         assert r['content'][0]['text'].startswith('Note: the CoreCAD tab is away'), r
         p.call('Page.setWebLifecycleState', state='active')
-        p.wait(f'!corecad.bridge.away && !corecad.busy && corecad.run("get_state").then(s => s.result.parts.length === {parts + 1})', timeout=30)
-        assert not agent.call('get_state')['content'][0]['text'].startswith('Note')
+        # Awake is not yet in view: headless Chrome leaves a thawed page 'hidden' (147 and 160 alike), and a hidden
+        # tab rightly leaves the work with the cloud. Focus makes it visible, as a person coming back to the tab,
+        # and it stays on for the steps after: without it the page goes back to 'hidden'.
+        p.call('Emulation.setFocusEmulationEnabled', enabled=True)
+        p.wait('document.visibilityState === "visible"')
+        # Chrome 160 also closes the frozen page's socket on resume (1006): the tab connects again after its backoff.
+        # So wait for the tab to be connected and stood in for again, not only for the work, before the next step.
+        p.wait(f'corecad.bridge.status === "on" && corecad.bridge.standIn && !corecad.bridge.away && !corecad.busy && corecad.run("get_state").then(s => s.result.parts.length === {parts + 1})', timeout=30)
+        end = time.time() + 15  # the relay has the tab's copy of the work back: until then it says it is saving
+        while 'is saving the cloud changes' in (said := agent.call('get_state')['content'][0]['text']) and time.time() < end:
+            time.sleep(0.25)
+        assert not said.startswith('Note') and 'is saving the cloud changes' not in said, said[:200]
+        # Known to fail here on Chrome 147, and on 160 when the machine is slow: the thawed tab still runs the call it
+        # got before it froze, which the relay had already given the cloud, so the work is done twice (t601: the
+        # relay should answer the tab's `took`). That is a real fault, not this test's.
         ok(agent.call('undo'))
         assert len(ok(agent.call('get_state'))['parts']) == parts
         step('a frozen tab: the cloud takes the command; awake again, the tab takes the work back')
@@ -387,10 +400,15 @@ def run(p, relay_port=None):
         p.click('#connect-button')
         p.wait('!!document.querySelector(".bridge-cloud input")')
         p.click('.bridge-cloud input')
-        p.wait('!corecad.bridge.cloud && corecad.bridge.status === "on"', timeout=20)
+        # the relay has said `forgot`: until then the tab keeps the code to delete (t554), and the copy may stand in
+        p.wait('!corecad.bridge.cloud && corecad.bridge.status === "on" && corecad.bridge.forgetting === 0 && !corecad.bridge.forgetBusy', timeout=20)
         p.call('Page.navigate', url='about:blank')
-        time.sleep(0.5)
-        assert 'No CoreCAD tab is connected' in agent.call('get_state')['content'][0]['text']
+        # the page goes (into the back-forward cache, which closes its socket): give that a moment on a busy machine
+        end = time.time() + 15
+        while 'No CoreCAD tab is connected' not in (said := agent.call('get_state')['content'][0]['text']) and time.time() < end:
+            assert not said.startswith('Note'), 'nothing stands in once the cloud is off: ' + said[:160]
+            time.sleep(0.25)
+        assert 'No CoreCAD tab is connected' in said, said[:200]
         p.goto(page_in)
         p.wait('window.corecad && corecad.bridge.status === "on" && !corecad.busy', timeout=120)
         p.click('#connect-button')
