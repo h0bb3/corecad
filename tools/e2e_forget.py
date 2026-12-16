@@ -132,10 +132,11 @@ def run(p, relay, cloud_dir):
     # ---- the relay goes down; New address in the dialog
     relay.down()
     p.wait('corecad.bridge.status === "retrying"', timeout=20)
+    p.js('document.querySelector("#modal-root .panel-body").scrollTop = 1e4')  # read down to the cloud part
     tap('[data-modal="renew"]')
     assert not p.js('!!document.getElementById("bridge-qr")'), 'a new address: no code drawn'
     p.wait('corecad.bridge.code !== ' + repr(old))
-    p.wait('!!document.querySelector(".bridge-forget") && document.querySelector(".bridge-forget").textContent.includes("not deleted yet")', timeout=20)
+    p.wait('!!document.querySelector(".bridge-forget") && document.querySelector(".bridge-forget").textContent.includes("not deleted yet") && (() => { const v = document.querySelector("#modal-root .panel-body").getBoundingClientRect(), f = document.querySelector(".bridge-forget").getBoundingClientRect(); return f.top >= v.top - 1 && f.bottom <= v.bottom + 1; })()', timeout=20)  # and in view
     line = p.js('document.querySelector(".bridge-forget").textContent')
     assert 'old address' in line and 'reaches the server' in line, line
     p.screenshot(ROOT / '.scratch' / 'e2e_forget_waiting.png')
@@ -156,9 +157,10 @@ def run(p, relay, cloud_dir):
     # ---- the same with Disconnect: the tab stays off, the copy still goes
     relay.down()
     p.wait('corecad.bridge.status === "retrying"', timeout=20)
+    p.js('document.querySelector("#modal-root .panel-body").scrollTop = 1e4')
     tap('[data-modal="toggle"]')
     p.wait('corecad.bridge.status === "off" && corecad.bridge.forgettingThis')
-    p.wait('!!document.querySelector(".bridge-forget") && document.querySelector(".bridge-forget").textContent.includes("this address is not deleted yet")', timeout=20)
+    p.wait('!!document.querySelector(".bridge-forget") && document.querySelector(".bridge-forget").textContent.includes("this address is not deleted yet") && (() => { const v = document.querySelector("#modal-root .panel-body").getBoundingClientRect(), f = document.querySelector(".bridge-forget").getBoundingClientRect(); return f.top >= v.top - 1 && f.bottom <= v.bottom + 1; })()', timeout=20)
     relay.up()
     p.wait('corecad.bridge.forgetting === 0', timeout=60)
     wait_kept([])

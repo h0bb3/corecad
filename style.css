@@ -1152,6 +1152,12 @@ main {
   color: light-dark(#6b857a, #849f93);
   line-height: 1.8;
 }
+/* small notes in the Connect and cloud copies dialogs: readable on the light theme (4.9:1) */
+.modal p.bridge-note,
+.modal p.copies-intro,
+.modal p.bridge-status {
+  color: light-dark(#5a7569, #849f93);
+}
 .modal input {
   width: 100%;
 }

@@ -5495,6 +5495,9 @@ function openConnect() {
     id('qr-big')?.remove();
     if (qrFor !== b.code) qrMade.clear(); // the code of an old address is not kept drawn
   }
+  // a new address, or a deletion that has to wait: shown from the top, where the warning stands
+  if (qrFor !== b.code || (b.forgetting && !forgetSeen)) modal && (modal.title = null);
+  forgetSeen = !!b.forgetting;
   qrFor = b.code;
   showModal(
     'Connect an agent',
@@ -5613,7 +5616,7 @@ async function openCopies(list = null, error = '') {
   show(
     error
       ? `<p class="bridge-note" role="alert">${esc(error)}</p>`
-      : `<p>The server keeps these projects for your sign-in. An address you no longer have still reaches its copy, so delete the ones you do not use: download or open one first to keep it, then save it under Folders.${
+      : `<p class="copies-intro">The server keeps these projects for your sign-in. An address you no longer have still reaches its copy, so delete the ones you do not use: download or open one first to keep it, then save it under Folders.${
           list.restDays ? ` An address nobody has used for ${list.restDays} days rests: the project stays, but nothing runs there until its tab connects again.` : ''
         }</p>${rows ? `<ul class="bridge-recent cloud-copies">${rows}</ul>` : '<p class="hint">None.</p>'}`
   );
@@ -5658,6 +5661,7 @@ async function copiesAction(action) {
     if (modal?.kind === 'copies') openCopies(); // the list as it is now
   }
 }
+let forgetSeen = false; // the Connect dialog has shown a waiting deletion: from then on it keeps its scroll
 let qrShown = false, // the person asked to see the watching page's code in this dialog
   qrFor = ''; // for this code
 /** What is pasted into an agent's chat: the address and what it is, so that the agent adds it itself or, where
