@@ -139,13 +139,26 @@ function limiter({ perMinute = LIMITS.perMinute, busyMs = LIMITS.busyMs, now = D
   };
 }
 
-/** Linux: the processes `pid` and its descendants, with their memory (MB) and processor time (s, at 100 ticks a second). */
-function tree(pid) {
+/** Linux: memory (MB) of process `pid`: Pss from smaps_rollup (counts shared pages once across a tree), falling back to VmRSS. */
+function procMemMb(pid, proc = '/proc') {
+  try {
+    const m = /^Pss:\s+(\d+)/m.exec(fs.readFileSync(`${proc}/${pid}/smaps_rollup`, 'utf8'));
+    if (m) return Number(m[1]) / 1024;
+  } catch {}
+  try {
+    return Number(/^VmRSS:\s+(\d+)/m.exec(fs.readFileSync(`${proc}/${pid}/status`, 'utf8'))?.[1] ?? 0) / 1024;
+  } catch {
+    return 0;
+  }
+}
+
+/** Linux: the processes `pid` and its descendants, with their memory (MB, Pss via smaps_rollup) and processor time (s, at 100 ticks a second). */
+function tree(pid, proc = '/proc') {
   const all = new Map();
-  for (const d of fs.readdirSync('/proc')) {
+  for (const d of fs.readdirSync(proc)) {
     if (!/^\d+$/.test(d)) continue;
     try {
-      const stat = fs.readFileSync(`/proc/${d}/stat`, 'utf8'),
+      const stat = fs.readFileSync(`${proc}/${d}/stat`, 'utf8'),
         f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
       all.set(Number(d), { ppid: Number(f[1]), cpu: (Number(f[11]) + Number(f[12])) / 100 });
     } catch {}
@@ -160,11 +173,27 @@ function tree(pid) {
   for (const p of mine) {
     if (!all.has(p)) continue;
     cpu += all.get(p).cpu;
-    try {
-      mb += Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${p}/status`, 'utf8'))?.[1] ?? 0) / 1024;
-    } catch {}
+    mb += procMemMb(p, proc);
   }
   return { pids: [...mine].filter((p) => all.has(p)), mb, cpu };
+}
+
+/** Kills `proc` (ChildProcess or pid) and, on Linux (/proc), all of its descendants with SIGKILL. */
+function killTree(proc) {
+  const pid = typeof proc === 'number' ? proc : proc?.pid;
+  if (pid && fs.existsSync('/proc/self/stat')) {
+    try {
+      for (const p of tree(pid).pids.reverse()) {
+        try {
+          process.kill(p, 'SIGKILL');
+        } catch {}
+      }
+    } catch {}
+  }
+  try {
+    if (typeof proc === 'object') proc?.kill?.('SIGKILL');
+    else if (pid) process.kill(pid, 'SIGKILL');
+  } catch {}
 }
 
 /** Watches `pid` and its descendants; kills them all (SIGKILL) over `maxRssMb` or `maxCpuS`. Calls `over(why)` once. No-op without /proc. */
@@ -180,12 +209,15 @@ function watch(pid, { maxRssMb = LIMITS.maxRssMb, maxCpuS = LIMITS.maxCpuS, ever
     const why = t.mb > maxRssMb ? `over ${maxRssMb} MB` : t.cpu > maxCpuS ? `over ${maxCpuS} s of processor time` : null;
     if (!why) return;
     clearInterval(timer);
-    for (const p of t.pids.reverse()) {
-      try {
-        process.kill(p, 'SIGKILL');
-      } catch {}
+    try {
+      over(why);
+    } finally {
+      for (const p of t.pids.reverse()) {
+        try {
+          process.kill(p, 'SIGKILL');
+        } catch {}
+      }
     }
-    over(why);
   }, everyMs);
   timer.unref?.();
   return () => clearInterval(timer);
@@ -224,7 +256,7 @@ async function render(doc, scene, args, code = '') {
       env: process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP } : { HOME: '/tmp', LANG: 'C.UTF-8' },
       args: chromeArgs(server.address().port),
     });
-    timer = setTimeout(() => browser.process()?.kill('SIGKILL'), 50000);
+    timer = setTimeout(() => killTree(browser.process()), 50000);
     unwatch = watch(browser.process()?.pid, undefined, (why) => (stopped = why));
     const page = await browser.newPage();
     await page.setViewport({ width: 1560, height: 1000 });
@@ -257,13 +289,16 @@ async function render(doc, scene, args, code = '') {
     console.error('CoreCAD: the screenshot renderer could not start:', e?.message ?? e);
     throw Error('The cloud renderer could not start just now: try again later, or open the CoreCAD tab.');
   } finally {
-    unwatch();
-    end();
-    clearTimeout(timer);
-    await browser?.close().catch(() => browser.process()?.kill('SIGKILL'));
-    server.close();
-    server.closeAllConnections?.();
-    active = false;
+    try {
+      await browser?.close().catch(() => killTree(browser.process()));
+    } finally {
+      unwatch();
+      clearTimeout(timer);
+      end();
+      server.close();
+      server.closeAllConnections?.();
+      active = false;
+    }
   }
 }
-module.exports = { render, assets, chromeArgs, notRoot, limiter, watch, scrub };
+module.exports = { render, assets, chromeArgs, notRoot, limiter, tree, watch, killTree, scrub };

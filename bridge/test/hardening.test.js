@@ -13,7 +13,7 @@ const Module = require('node:module');
 const { pathToFileURL } = require('node:url');
 const { spawn, execFileSync } = require('node:child_process');
 const { createCloud, permissionFlags, networkCheck, guardRoot, wrapper, privateFromEnv } = require('../cloud/pool.js');
-const { assets, chromeArgs, notRoot, limiter, watch, scrub, render } = require('../cloud/render.js');
+const { assets, chromeArgs, notRoot, limiter, tree, watch, scrub, render } = require('../cloud/render.js');
 
 const root = path.resolve(__dirname, '..', '..');
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `corecad-t552-${name}-`));
@@ -25,12 +25,19 @@ const WAYS = ['tcp', 'udp', 'dns', 'unix', ...(process.platform === 'linux' ? ['
 
 /** A stand-in for a sandbox command, in Node (so it runs anywhere): answers the isolation probe as a closed host
  * would, and runs anything else as a child, passing its IPC both ways. Logs what it ran. */
-function standInWrapper(dir) {
+function standInWrapper(dir, probeReply) {
   const file = path.join(dir, 'wrap.js'),
     log = path.join(dir, 'log');
+  const reply = probeReply ?? {
+    tcp: 'ERR_ACCESS_DENIED',
+    udp: 'ERR_ACCESS_DENIED',
+    dns: 'ERR_ACCESS_DENIED',
+    unix: 'ERR_ACCESS_DENIED',
+    abstract: process.platform === 'linux' ? 'ERR_ACCESS_DENIED' : 'none',
+  };
   fs.writeFileSync(file, `const fs = require('fs'), { spawn } = require('child_process');
 const [log, ...cmd] = process.argv.slice(2);
-if (cmd.includes('-e')) { console.log(JSON.stringify({ tcp: 'ENETUNREACH', udp: 'ENETUNREACH', dns: 'ECONNREFUSED', unix: 'ENOENT', abstract: 'ECONNREFUSED' })); process.exit(0); }
+if (cmd.includes('-e')) { console.log(JSON.stringify(${JSON.stringify(reply)})); process.exit(0); }
 fs.appendFileSync(log, cmd.join(' ') + '\\n');
 const c = spawn(cmd[0], cmd.slice(1), { stdio: ['ignore', 'ignore', 'inherit', 'ipc'], env: process.env });
 c.on('message', (m) => process.send?.(m));
@@ -90,11 +97,53 @@ test('a network namespace (unshare -rn) closes TCP, UDP and DNS, but not a Unix 
     return t.skip('this machine allows no unprivileged network namespace: untested here');
   }
   const r = networkCheck(process.execPath, permissionFlags(root), [unshare, '-rn']);
-  for (const k of ['tcp', 'udp', 'dns', 'abstract']) assert.ok(!r.open.includes(k), `${k}: ${JSON.stringify(r)}`);
-  if (nodeHasNet) assert.equal(r.closed, true, JSON.stringify(r));
-  else {
-    assert.deepEqual(r.open, ['unix'], JSON.stringify(r));
+  for (const k of ['tcp', 'udp', 'dns', 'abstract']) assert.equal(r.detail.reached[k], 0, `${k}: ${JSON.stringify(r)}`);
+  if (nodeHasNet) {
+    assert.equal(r.closed, true, JSON.stringify(r));
+    assert.deepEqual(r.open, []);
+  } else {
+    assert.equal(r.detail.reached.unix, 1, JSON.stringify(r));
+    assert.equal(r.closed, false, JSON.stringify(r));
+    assert.deepEqual(r.open, WAYS, 'without ERR_ACCESS_DENIED, netns errors alone never count as closed');
     assert.throws(() => createCloud({ node: process.execPath, wrap: [unshare, '-rn'], allowNetwork: false }), /would reach the host/);
+  }
+});
+
+test('the isolation check requires ERR_ACCESS_DENIED on every channel (sent, answered, timeout and OS errors count as open)', () => {
+  const dir = tmp('channels');
+  try {
+    const flags = permissionFlags(root);
+    fs.mkdirSync(path.join(dir, 'a'), { recursive: true });
+    const a = standInWrapper(path.join(dir, 'a'), { tcp: 'ERR_ACCESS_DENIED', udp: 'sent', dns: 'answered', unix: 'timeout', abstract: 'ECONNREFUSED' });
+    const ra = networkCheck(process.execPath, flags, a.wrap);
+    assert.equal(ra.closed, false, JSON.stringify(ra));
+    assert.deepEqual(ra.open, ['udp', 'dns', 'unix', 'abstract'], JSON.stringify(ra));
+
+    fs.mkdirSync(path.join(dir, 'b'), { recursive: true });
+    const b = standInWrapper(path.join(dir, 'b'), { tcp: 'ENETUNREACH', udp: 'ERR_ACCESS_DENIED', dns: 'ETIMEOUT', unix: 'ENOENT', abstract: 'ERR_ACCESS_DENIED' });
+    const rb = networkCheck(process.execPath, flags, b.wrap);
+    assert.equal(rb.closed, false, JSON.stringify(rb));
+    assert.deepEqual(rb.open, process.platform === 'linux' ? ['tcp', 'dns', 'unix'] : ['tcp', 'dns', 'unix', 'abstract'], JSON.stringify(rb));
+
+    if (process.platform === 'linux') {
+      fs.mkdirSync(path.join(dir, 'c'), { recursive: true });
+      const c = standInWrapper(path.join(dir, 'c'), { tcp: 'ERR_ACCESS_DENIED', udp: 'ERR_ACCESS_DENIED', dns: 'ERR_ACCESS_DENIED', unix: 'ERR_ACCESS_DENIED', abstract: 'none' });
+      const rc = networkCheck(process.execPath, flags, c.wrap);
+      assert.equal(rc.closed, false, JSON.stringify(rc));
+      assert.deepEqual(rc.open, ['abstract'], 'on Linux, abstract must also return ERR_ACCESS_DENIED');
+    }
+
+    fs.mkdirSync(path.join(dir, 'd'), { recursive: true });
+    const d = standInWrapper(path.join(dir, 'd'));
+    const rd = networkCheck(process.execPath, flags, d.wrap);
+    assert.equal(rd.closed, true, JSON.stringify(rd));
+    assert.deepEqual(rd.open, []);
+
+    if (nodeHasNet) {
+      assert.throws(() => createCloud({ node: process.execPath, wrap: a.wrap, allowNetwork: false }), /did not stay closed/);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -265,6 +314,110 @@ test('createCloud refuses to start with its keepDir inside the checkout, given o
   }
 });
 
+test('guardRoot is re-checked while the pool runs: a secret or external link stops running tabs, blocks spawns and screenshots without host paths, and recovers when removed', async () => {
+  const dir = tmp('live-guard');
+  const outside = tmp('live-guard-out');
+  const top = path.join(dir, 'corecad');
+  fs.mkdirSync(top, { recursive: true });
+  const entry = path.join(top, 'child.mjs');
+  fs.writeFileSync(entry, `process.on('message', (m) => m?.type === 'call' && process.send({ type: 'result', id: m.id, content: [{ type: 'text', text: 'ok' }] }));\nprocess.on('disconnect', () => process.exit(0));\n`);
+  const logged = [];
+  const origError = console.error;
+  console.error = (...a) => logged.push(a.join(' '));
+  let cloud;
+  try {
+    cloud = createCloud({ root: top, entry, node: process.execPath, wrap: [], allowNetwork: !nodeHasNet, guardMs: 80 });
+    const first = await cloud.run('A', null, 'get_state', {});
+    assert.equal(first.content[0].text, 'ok');
+    assert.equal(cloud.running, 1);
+
+    // Cron / operator drops a secret into the checkout while the pool is running.
+    const secret = path.join(top, '.env');
+    fs.writeFileSync(secret, 'TOKEN=synthetic\n');
+
+    // A new tab spawn is refused immediately, without host paths, and running tabs are stopped.
+    await assert.rejects(
+      cloud.run('B', null, 'get_state', {}),
+      (e) => /read check/.test(e.message) && !e.message.includes(top) && !e.message.includes('.env')
+    );
+    assert.equal(cloud.running, 0, 'existing cloud tab was stopped when guardRoot failed');
+    assert.ok(logged.some((l) => l.includes('.env')), 'host log still sees why');
+
+    // Screenshot is refused before launching Chromium too.
+    await assert.rejects(
+      cloud.run('A', '', 'screenshot', {}),
+      (e) => /read check/.test(e.message) && !e.message.includes(top)
+    );
+
+    // Removing the secret lets the pool recover cleanly.
+    fs.unlinkSync(secret);
+    const recovered = await cloud.run('A', null, 'get_state', {});
+    assert.equal(recovered.content[0].text, 'ok');
+    assert.equal(cloud.running, 1);
+
+    // Even with no new run() calls, the periodic guard stops running tabs when a secret appears.
+    fs.writeFileSync(secret, 'TOKEN=synthetic2\n');
+    const deadline = Date.now() + 2000;
+    while (cloud.running > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+    assert.equal(cloud.running, 0, 'periodic guard stopped running tab without a new call');
+
+    // Also test a link out of the checkout on an already-running tab after guardMs.
+    fs.unlinkSync(secret);
+    if (canLink(dir)) {
+      await cloud.run('A', null, 'get_state', {});
+      assert.equal(cloud.running, 1);
+      const ext = path.join(outside, 'secret.txt');
+      fs.writeFileSync(ext, 'synthetic');
+      const link = path.join(top, 'escape');
+      fs.symlinkSync(ext, link);
+      await new Promise((r) => setTimeout(r, 100));
+      await assert.rejects(
+        cloud.run('A', null, 'get_state', {}),
+        (e) => /read check/.test(e.message) && !e.message.includes(outside)
+      );
+      assert.equal(cloud.running, 0);
+      fs.unlinkSync(link);
+    }
+  } finally {
+    cloud?.close();
+    console.error = origError;
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('a cloud tab that grows past maxRssMb during a command is stopped mid-command, and the next call starts fresh', { skip: !fs.existsSync('/proc/self/stat') && 'needs /proc' }, async () => {
+  const entry = path.join(root, 'bridge', 'test', `.t610-mem-${process.pid}-${Math.random().toString(36).slice(2)}.mjs`);
+  fs.writeFileSync(
+    entry,
+    `const held = [];
+process.on('message', (m) => {
+  if (m?.type !== 'call') return;
+  if (m.name === 'grow') {
+    for (let i = 0; i < 240; i++) held.push(Buffer.alloc(1048576, 1));
+    setInterval(() => held.length, 1000);
+    return;
+  }
+  process.send({ type: 'result', id: m.id, content: [{ type: 'text', text: 'fresh' }] });
+});
+process.on('disconnect', () => process.exit(0));
+`
+  );
+  let cloud;
+  try {
+    cloud = createCloud({ node: process.execPath, wrap: [], entry, allowNetwork: !nodeHasNet, maxRssMb: 120, memCheckMs: 50, callTimeoutMs: 15_000 });
+    const t0 = Date.now();
+    await assert.rejects(cloud.run('M', null, 'grow', {}), /was stopped: it went over 120 MB/);
+    assert.ok(Date.now() - t0 < 5000, 'stopped well before callTimeoutMs');
+    assert.equal(cloud.running, 0);
+    const next = await cloud.run('M', null, 'ok', {});
+    assert.equal(next.content[0].text, 'fresh');
+  } finally {
+    cloud?.close();
+    fs.rmSync(entry, { force: true });
+  }
+});
+
 // ---- render.js: the screenshot browser
 
 function request(port, raw) {
@@ -385,6 +538,210 @@ test("a renderer that cannot start tells the agent so, without the host's paths 
 });
 
 const onLinux = fs.existsSync('/proc/self/stat');
+
+test('tree sums Pss from smaps_rollup and falls back to VmRSS when smaps_rollup is unavailable', () => {
+  const proc = tmp('proc');
+  const writeProc = (pid, ppid, { pss, rss, noRollup = false } = {}) => {
+    const d = path.join(proc, String(pid));
+    fs.mkdirSync(d);
+    // stat: pid (comm) state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime
+    fs.writeFileSync(path.join(d, 'stat'), `${pid} (node) S ${ppid} 1 1 0 -1 0 0 0 0 0 50 25 0 0\n`);
+    if (!noRollup) {
+      fs.writeFileSync(
+        path.join(d, 'smaps_rollup'),
+        `0000-ffff ---p 0 00:00 0 [rollup]\nRss: ${rss ?? 90000} kB\nPss: ${pss} kB\nPss_Dirty: 99999 kB\n`
+      );
+    }
+    fs.writeFileSync(path.join(d, 'status'), `Name:\tnode\nVmRSS:\t${rss ?? 90000} kB\n`);
+  };
+  try {
+    writeProc(100, 1, { pss: 10240, rss: 90000 });
+    writeProc(101, 100, { pss: 5120, rss: 80000 });
+    writeProc(102, 101, { rss: 4096, noRollup: true }); // fallback to VmRSS
+    writeProc(103, 100, { pss: 0, rss: 50000 }); // explicit Pss 0 must not fall back to VmRSS
+    writeProc(200, 1, { pss: 500000, rss: 500000 }); // unrelated process
+    const t = tree(100, proc);
+    assert.deepEqual([...t.pids].sort((a, b) => a - b), [100, 101, 102, 103]);
+    assert.equal(t.mb, (10240 + 5120 + 4096 + 0) / 1024);
+    assert.equal(t.cpu, 3); // 4 processes * (50 + 25) / 100
+  } finally {
+    fs.rmSync(proc, { recursive: true, force: true });
+  }
+});
+
+test('tree on Linux sums Pss via smaps_rollup (counts shared pages once across children)', { skip: !onLinux && 'needs /proc' }, async () => {
+  const spawnKids = `const { spawn } = require('child_process');
+for (let i = 0; i < 4; i++) spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+setInterval(() => {}, 1000);`;
+  const p = spawn(process.execPath, ['-e', spawnKids], { stdio: 'ignore', detached: true });
+  try {
+    let t = tree(p.pid);
+    const deadline = Date.now() + 5000;
+    while (t.pids.length < 5 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+      t = tree(p.pid);
+    }
+    assert.equal(t.pids.length, 5, 'parent plus four children');
+    let sumPss = 0,
+      sumRss = 0;
+    for (const pid of t.pids) {
+      sumPss += Number(/^Pss:\s+(\d+)/m.exec(fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8'))?.[1] ?? 0) / 1024;
+      sumRss += Number(/^VmRSS:\s+(\d+)/m.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1] ?? 0) / 1024;
+    }
+    assert.ok(t.mb < sumRss * 0.85, `expected Pss (${t.mb.toFixed(1)} MB) well below summed VmRSS (${sumRss.toFixed(1)} MB)`);
+    assert.ok(Math.abs(t.mb - sumPss) < Math.max(20, sumPss * 0.25), `expected tree().mb (${t.mb.toFixed(1)}) near Pss (${sumPss.toFixed(1)})`);
+  } finally {
+    try {
+      process.kill(-p.pid, 'SIGKILL');
+    } catch {}
+    await new Promise((r) => (p.exitCode !== null || p.signalCode !== null ? r() : p.on('exit', r)));
+  }
+});
+
+async function withFakePuppeteer(puppeteerStub, fn) {
+  const real = Module._load;
+  Module._load = function (request, parent, ...rest) {
+    if (parent?.filename?.endsWith(path.join('bridge', 'cloud', 'render.js')) && request === 'puppeteer-core') return puppeteerStub;
+    return real.call(this, request, parent, ...rest);
+  };
+  try {
+    delete require.cache[require.resolve('../cloud/render.js')];
+    const mod = require('../cloud/render.js');
+    return await fn(mod);
+  } finally {
+    Module._load = real;
+    delete require.cache[require.resolve('../cloud/render.js')];
+  }
+}
+
+test('render stops the watch and clears its timeout only after browser.close() finishes', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('runs as root: render refuses root first');
+  const prevChrome = process.env.CORECAD_CHROME;
+  process.env.CORECAD_CHROME = process.execPath;
+  const events = [];
+  const origSetTimeout = global.setTimeout,
+    origClearTimeout = global.clearTimeout,
+    origSetInterval = global.setInterval,
+    origClearInterval = global.clearInterval;
+  let killTimerId = null,
+    watchTimerId = null;
+  global.setTimeout = function (fn, ms, ...a) {
+    const id = origSetTimeout.call(this, fn, ms, ...a);
+    if (ms === 50000) killTimerId = id;
+    return id;
+  };
+  global.clearTimeout = function (id) {
+    if (killTimerId && id === killTimerId) events.push('clearTimeout');
+    return origClearTimeout.call(this, id);
+  };
+  global.setInterval = function (fn, ms, ...a) {
+    const id = origSetInterval.call(this, fn, ms, ...a);
+    if (ms === 250) watchTimerId = id;
+    return id;
+  };
+  global.clearInterval = function (id) {
+    if (watchTimerId && id === watchTimerId) events.push('clearInterval');
+    return origClearInterval.call(this, id);
+  };
+  const proc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  try {
+    await withFakePuppeteer(
+      {
+        launch: async () => ({
+          process: () => proc,
+          newPage: async () => ({
+            setViewport: async () => {},
+            goto: async () => {},
+            waitForFunction: async () => {},
+            evaluate: async () => ({ content: [{ type: 'image', data: 'iVBOR', mimeType: 'image/png' }] }),
+          }),
+          close: async () => {
+            events.push('close:start');
+            await new Promise((r) => origSetTimeout(r, 30));
+            assert.ok(!events.includes('clearTimeout'), 'kill timer must stay armed during browser.close()');
+            if (onLinux) assert.ok(!events.includes('clearInterval'), 'watch must stay active during browser.close()');
+            proc.kill('SIGKILL');
+            events.push('close:end');
+          },
+        }),
+      },
+      async ({ render: stubRender }) => {
+        const out = await stubRender('', null, {}, 'T-close-order');
+        assert.equal(out.content[0].data, 'iVBOR');
+      }
+    );
+    assert.ok(events.includes('clearTimeout'), 'kill timer cleared after browser.close()');
+    assert.ok(events.indexOf('clearTimeout') > events.indexOf('close:end'), JSON.stringify(events));
+    if (onLinux) {
+      assert.ok(events.includes('clearInterval'), 'watch cleared after browser.close()');
+      assert.ok(events.indexOf('clearInterval') > events.indexOf('close:end'), JSON.stringify(events));
+    }
+  } finally {
+    global.setTimeout = origSetTimeout;
+    global.clearTimeout = origClearTimeout;
+    global.setInterval = origSetInterval;
+    global.clearInterval = origClearInterval;
+    if (prevChrome === undefined) delete process.env.CORECAD_CHROME;
+    else process.env.CORECAD_CHROME = prevChrome;
+    try {
+      proc.kill('SIGKILL');
+    } catch {}
+    await new Promise((r) => (proc.exitCode !== null || proc.signalCode !== null ? r() : proc.on('exit', r)));
+  }
+});
+
+test('render watch still kills a browser that grows past its memory while browser.close() is pending', { skip: !onLinux && 'needs /proc' }, async (t) => {
+  if (process.getuid?.() === 0) return t.skip('runs as root: render refuses root first');
+  const prevChrome = process.env.CORECAD_CHROME,
+    prevMax = process.env.CORECAD_SHOT_MAX_MB;
+  process.env.CORECAD_CHROME = process.execPath;
+  process.env.CORECAD_SHOT_MAX_MB = '120';
+  const proc = spawn(
+    process.execPath,
+    ['-e', `const held = []; process.on('message', () => { for (let i = 0; i < 240; i++) held.push(Buffer.alloc(1048576, 1)); }); setInterval(() => held.length, 1000);`],
+    { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }
+  );
+  try {
+    await withFakePuppeteer(
+      {
+        launch: async () => ({
+          process: () => proc,
+          newPage: async () => ({
+            setViewport: async () => {},
+            goto: async () => {},
+            waitForFunction: async () => {},
+            evaluate: async () => ({ content: [{ type: 'image', data: 'iVBOR', mimeType: 'image/png' }] }),
+          }),
+          close: () =>
+            new Promise((resolve, reject) => {
+              proc.send('grow');
+              const deadline = setTimeout(() => {
+                proc.kill('SIGKILL');
+                reject(new Error('watch did not kill browser during close()'));
+              }, 6000);
+              proc.once('exit', () => {
+                clearTimeout(deadline);
+                resolve();
+              });
+            }),
+        }),
+      },
+      async ({ render: stubRender }) => {
+        await stubRender('', null, {}, 'T-close-watch');
+      }
+    );
+    assert.equal(proc.signalCode, 'SIGKILL', 'watch killed the runaway browser during browser.close()');
+  } finally {
+    if (prevChrome === undefined) delete process.env.CORECAD_CHROME;
+    else process.env.CORECAD_CHROME = prevChrome;
+    if (prevMax === undefined) delete process.env.CORECAD_SHOT_MAX_MB;
+    else process.env.CORECAD_SHOT_MAX_MB = prevMax;
+    try {
+      proc.kill('SIGKILL');
+    } catch {}
+    await new Promise((r) => (proc.exitCode !== null || proc.signalCode !== null ? r() : proc.on('exit', r)));
+  }
+});
 
 test('the watch kills a renderer (and its children) that grows past its memory', { skip: !onLinux && 'needs /proc' }, async () => {
   // A stand-in browser: a process with a child that takes ~300 MB.

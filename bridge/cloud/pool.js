@@ -22,7 +22,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { scrub } = require('./render.js');
+const { scrub, watch, killTree } = require('./render.js');
 
 /** The version of the Node at `node`. */
 function nodeVersion(node) {
@@ -93,7 +93,7 @@ stream('unix', { path: pipe });
 if (abstract) stream('abstract', { path: '\\0' + abstract }); else done('abstract', 'none');
 try { const d = require('node:dgram').createSocket('udp4'); d.on('error', (e) => done('udp', e.code || 'error')); d.send(Buffer.from('corecad'), Number(udp), '127.0.0.1', (e) => { done('udp', e ? e.code || 'error' : 'sent'); try { d.close(); } catch {} }); } catch (e) { done('udp', e.code || 'error'); }
 try { const r = new (require('node:dns').Resolver)({ timeout: 1000, tries: 1 }); r.setServers(['127.0.0.1:' + dnsPort]); r.resolve4('probe.invalid', (e) => done('dns', e ? e.code || 'error' : 'answered')); } catch (e) { done('dns', e.code || 'error'); }
-setTimeout(() => keys.forEach((k) => done(k, 'timeout')), 5000).unref();`;
+setTimeout(() => keys.forEach((k) => done(k, 'timeout')), 5000);`;
 
 // Runs in the host's Node, unrestricted: listens, starts the probe, and says what reached it.
 const CHECKER = `const net = require('node:net'), dgram = require('node:dgram'), { spawn } = require('node:child_process');
@@ -129,9 +129,11 @@ function networkCheck(node, flags, wrap = []) {
   try {
     seen = JSON.parse(r.out);
   } catch {}
-  if (!seen || typeof seen.tcp !== 'string')
+  if (r.code !== 0 || !seen || typeof seen !== 'object' || Array.isArray(seen) || typeof seen.tcp !== 'string')
     throw new Error(`the cloud's isolation check could not run${wrap.length ? ` under ${wrap.join(' ')}` : ''}: ${scrub(r.err || `exit ${r.code}`)}`);
-  const open = ['tcp', 'udp', 'dns', 'unix', 'abstract'].filter((k) => seen[k] === 'open' || r.reached[k]);
+  // Fail closed: every tested channel must be denied by Node's permission model (ERR_ACCESS_DENIED) and reach nothing.
+  const isClosed = (k) => r.reached?.[k] === 0 && (k === 'abstract' && !abstract ? seen[k] === 'none' : seen[k] === 'ERR_ACCESS_DENIED');
+  const open = ['tcp', 'udp', 'dns', 'unix', 'abstract'].filter((k) => !isClosed(k));
   return { closed: !open.length, open, detail: { ...seen, reached: r.reached } };
 }
 
@@ -181,7 +183,8 @@ function guardRoot(root, privateDirs = []) {
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
+    } catch (err) {
+      if (dir === top) throw err;
       return;
     }
     for (const e of entries) {
@@ -191,13 +194,28 @@ function guardRoot(root, privateDirs = []) {
         try {
           to = fs.realpathSync(p);
         } catch {
-          to = path.resolve(dir, fs.readlinkSync(p));
+          try {
+            to = path.resolve(dir, fs.readlinkSync(p));
+          } catch (err) {
+            if (err?.code === 'ENOENT') continue;
+            throw err;
+          }
         }
         if (!inside(top, to)) found.push(`${p} links out of the checkout`);
       } else if (e.isDirectory()) {
         if (e.name === '.git' && !modules) {
           try {
-            const config = fs.readFileSync(path.join(p, 'config'), 'utf8');
+            const cfg = path.join(p, 'config');
+            if (fs.lstatSync(cfg).isSymbolicLink()) {
+              let to;
+              try {
+                to = fs.realpathSync(cfg);
+              } catch {
+                to = path.resolve(p, fs.readlinkSync(cfg));
+              }
+              if (!inside(top, to)) found.push(`${cfg} links out of the checkout`);
+            }
+            const config = fs.readFileSync(cfg, 'utf8');
             if (GIT_CREDENTIAL.some((r) => r.test(config))) found.push(`${p}/config holds a credential`);
           } catch {}
           continue;
@@ -225,7 +243,9 @@ function privateFromEnv(value = process.env.CORECAD_PRIVATE) {
  * @param {number} [options.max]            cloud tabs at once
  * @param {number} [options.idleMs]         a cloud tab with nothing to do stops after this
  * @param {number} [options.callTimeoutMs]  a command that takes longer stops its cloud tab
- * @param {number} [options.maxRssMb]       a cloud tab that grows bigger stops after its answer
+ * @param {number} [options.maxRssMb]       a cloud tab that grows bigger is stopped while running (watch on Linux, interval elsewhere) and after its answer
+ * @param {number} [options.memCheckMs]     how often a cloud tab's memory is checked while running
+ * @param {number} [options.guardMs]        how often the checkout read guard is re-checked while cloud tabs run (also checked before every spawn and screenshot)
  * @param {string[]} [options.private]      directories the cloud tabs must not read (keepDir, the store's): refused inside the
  *                                          checkout; with those in CORECAD_PRIVATE
  * @param {string[]} [options.wrap]         a command the processes also run under (default CORECAD_CLOUD_WRAP): a wall more
@@ -235,19 +255,54 @@ function privateFromEnv(value = process.env.CORECAD_PRIVATE) {
  * started then, and the relay can go on without a cloud.
  */
 function createCloud(options = {}) {
-  const opt = { entry: path.join(__dirname, 'child.mjs'), root: path.resolve(__dirname, '..', '..'), node: process.env.CORECAD_NODE || process.execPath, max: 3, idleMs: 2 * 60_000, callTimeoutMs: 85_000, maxRssMb: 1536, private: [], allowNetwork: process.env.CORECAD_CLOUD_NET === 'open', ...options };
+  const opt = { entry: path.join(__dirname, 'child.mjs'), root: path.resolve(__dirname, '..', '..'), node: process.env.CORECAD_NODE || process.execPath, max: 3, idleMs: 2 * 60_000, callTimeoutMs: 85_000, maxRssMb: 1536, memCheckMs: 250, guardMs: 15_000, private: [], allowNetwork: process.env.CORECAD_CLOUD_NET === 'open', ...options };
   const wrap = opt.wrap ?? wrapper();
   const flags = permissionFlags(opt.root, opt.node);
-  guardRoot(opt.root, [...opt.private, ...privateFromEnv()]);
-  // Node's own walls first: they must close everything by themselves. A wrapper is checked as well, and must run.
+  const privateDirs = () => [...opt.private, ...privateFromEnv()];
+  guardRoot(opt.root, privateDirs());
+  // Node's own walls first: they must close everything by themselves. A wrapper is checked as well, and must run and stay closed.
   const own = networkCheck(opt.node, flags);
   if (!own.closed && !opt.allowNetwork)
     throw new Error(`the cloud tabs would reach the host (${own.open.join(', ')}): their Node, ${opt.node} (${nodeVersion(opt.node)}), has no network permission that closes it. Set CORECAD_NODE to Node 25 or newer for the cloud tabs; a network namespace alone (CORECAD_CLOUD_WRAP) leaves Unix sockets open. CORECAD_CLOUD_NET=open runs them anyway, on a development machine only. The relay runs on without a cloud.`);
   const wrapped = wrap.length ? networkCheck(opt.node, flags, wrap) : own;
+  if (!wrapped.closed && !opt.allowNetwork)
+    throw new Error(`the cloud tabs did not stay closed under ${wrap.join(' ')} (${wrapped.open.join(', ')}). The relay runs on without a cloud.`);
   if (!own.closed) console.warn(`CoreCAD: CORECAD_CLOUD_NET=open: the cloud tabs can reach the host (${own.open.join(', ')}). Development only.`);
   const network = { how: own.closed ? (wrap.length ? 'node+wrapper' : 'node') : 'open', open: own.open, wrapped: wrapped.open };
-  /** key (the relay's, for a project) -> { child, calls: Map id -> { resolve, reject, timer }, seq, idle, last } */
+  const hasProc = fs.existsSync('/proc/self/stat');
+  /** key (the relay's, for a project) -> { child, calls: Map id -> { resolve, reject, timer }, seq, idle, last, unwatch, stopped, stopReason } */
   const tabs = new Map();
+  let lastGuard = Date.now(),
+    guardTimer = null;
+  const GUARD_ERR = 'the cloud is off just now: the host checkout failed its read check; try again later, or open the CoreCAD tab';
+
+  function syncGuardTimer() {
+    if (tabs.size && !guardTimer && opt.guardMs > 0) {
+      guardTimer = setInterval(() => {
+        try {
+          checkRoot(true);
+        } catch {}
+      }, opt.guardMs);
+      guardTimer.unref?.();
+    } else if (!tabs.size && guardTimer) {
+      clearInterval(guardTimer);
+      guardTimer = null;
+    }
+  }
+
+  /** Re-checks the checkout (cron or an operator can change it while the pool runs). On failure, stops all running tabs and throws without host paths. */
+  function checkRoot(force = false) {
+    if (!force && lastGuard > 0 && Date.now() - lastGuard < opt.guardMs) return;
+    try {
+      guardRoot(opt.root, privateDirs());
+      lastGuard = Date.now();
+    } catch (e) {
+      lastGuard = 0;
+      console.error('CoreCAD: cloud checkout failed read guard; stopping cloud tabs:', e?.message ?? e);
+      for (const k of [...tabs.keys()]) stop(k, GUARD_ERR, true);
+      throw new Error(GUARD_ERR);
+    }
+  }
 
   // A share call can only use the same three link-authorised operations as the page.
   // Never forward a URL, cookie, identity or account token from the host.
@@ -265,13 +320,35 @@ function createCloud(options = {}) {
 
   function spawn(code) {
     const env = { CORECAD_MAX_RSS_MB: String(opt.maxRssMb) };
+    if (!hasProc && opt.memCheckMs > 0) env.CORECAD_MEM_CHECK_MS = String(opt.memCheckMs);
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot; // Windows needs it
     const execArgv = [...flags, '--max-old-space-size=768'];
     const child = wrap.length
       ? spawnProcess(wrap[0], [...wrap.slice(1), opt.node, ...execArgv, opt.entry], { env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
       : fork(opt.entry, [], { execPath: opt.node, execArgv, env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
-    const t = { child, calls: new Map(), seq: 0, idle: null, last: Date.now() };
+    const t = { child, calls: new Map(), seq: 0, idle: null, last: Date.now(), unwatch: () => {}, stopped: null, stopReason: null };
+    if (opt.maxRssMb > 0) {
+      t.unwatch = watch(child.pid, { maxRssMb: opt.maxRssMb, maxCpuS: Infinity, everyMs: opt.memCheckMs }, (why) => {
+        t.stopped = why;
+      });
+    }
+    const finish = () => {
+      t.unwatch();
+      if (tabs.get(code) === t) tabs.delete(code);
+      clearTimeout(t.idle);
+      syncGuardTimer();
+      const msg = t.stopped ? `the cloud tab was stopped: it went ${t.stopped}` : t.stopReason || 'the cloud tab stopped before it answered';
+      for (const c of t.calls.values()) {
+        clearTimeout(c.timer);
+        c.reject(new Error(msg));
+      }
+      t.calls.clear();
+    };
     child.on('message', (m) => {
+      if (m?.type === 'stopped' && typeof m.why === 'string') {
+        t.stopped = m.why;
+        return;
+      }
       if (m?.type === 'store') {
         share(t, m).catch(() => t.child.kill());
         return;
@@ -287,17 +364,12 @@ function createCloud(options = {}) {
       c.resolve(reply);
       rest(code, t);
     });
-    child.on('exit', () => {
-      if (tabs.get(code) === t) tabs.delete(code);
-      clearTimeout(t.idle);
-      for (const c of t.calls.values()) {
-        clearTimeout(c.timer);
-        c.reject(new Error('the cloud tab stopped before it answered'));
-      }
-      t.calls.clear();
+    child.on('exit', finish);
+    child.on('error', () => {
+      if (!child.pid) finish();
     });
-    child.on('error', () => {});
     tabs.set(code, t);
+    syncGuardTimer();
     return t;
   }
   function rest(code, t) {
@@ -306,12 +378,19 @@ function createCloud(options = {}) {
     t.idle = setTimeout(() => stop(code), opt.idleMs);
     t.idle.unref?.();
   }
-  function stop(code) {
+  function stop(code, reason = null, force = false) {
     const t = tabs.get(code);
     if (!t) return;
     tabs.delete(code);
     clearTimeout(t.idle);
-    t.child.kill();
+    syncGuardTimer();
+    if (reason && !t.stopReason) t.stopReason = reason;
+    if (t.child.exitCode !== null || t.child.signalCode !== null) {
+      t.unwatch();
+      return;
+    }
+    if (force || wrap.length) killTree(t.child);
+    else t.child.kill();
   }
   /** Room for one more: stops the one idle longest when all places are taken. */
   function place() {
@@ -326,8 +405,21 @@ function createCloud(options = {}) {
     /** Runs a command on the project with this code. `doc`: the project as the relay keeps it (packed). */
     setStore(store) { opt.store = store; },
     run(code, doc, name, args, context = {}) {
-      if (name === 'screenshot') return require('./render').render(doc, context.scene, args, code);
+      if (name === 'screenshot') {
+        try {
+          checkRoot(true);
+        } catch (e) {
+          return Promise.reject(e);
+        }
+        return require('./render').render(doc, context.scene, args, code);
+      }
       let t = tabs.get(code);
+      try {
+        checkRoot(!t);
+      } catch (e) {
+        return Promise.reject(e);
+      }
+      t = tabs.get(code);
       if (!t) {
         if (!place()) return Promise.reject(new Error('the cloud is full just now: try again in a few minutes, or open the CoreCAD tab'));
         t = spawn(code);
@@ -337,15 +429,16 @@ function createCloud(options = {}) {
       return new Promise((resolve, reject) => {
         const id = ++t.seq;
         const timer = setTimeout(() => {
+          t.calls.delete(id);
           reject(new Error(`no answer within ${Math.round(opt.callTimeoutMs / 1000)} s`));
-          stop(code);
+          stop(code, null, true);
         }, opt.callTimeoutMs);
         t.calls.set(id, { resolve, reject, timer, name });
         t.child.send({ type: 'call', id, name, arguments: args, doc, context });
       });
     },
     /** The cloud tab for this code stops (the person's tab has the project again). */
-    forget: stop,
+    forget: (code) => stop(code),
     get running() {
       return tabs.size;
     },
@@ -355,6 +448,10 @@ function createCloud(options = {}) {
     },
     close() {
       for (const code of [...tabs.keys()]) stop(code);
+      if (guardTimer) {
+        clearInterval(guardTimer);
+        guardTimer = null;
+      }
     },
   };
 }

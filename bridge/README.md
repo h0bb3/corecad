@@ -157,9 +157,10 @@ Node, on the project as the tab last sent it.
   to an IP literal such as 169.254.169.254 or 10.x and to the loopback as
   well, reaches it, and it answers only for its own address and closes
   tunnels and WebSockets. Names do not resolve, and WebRTC sends no UDP
-  outside the proxy. It refuses to run as root. On Linux the memory and
+  outside the proxy. It refuses to run as root. On Linux the memory (`Pss`
+  from `/proc/<pid>/smaps_rollup`, falling back to `VmRSS`) and
   processor time of all of Chromium's processes are watched while it renders
-  and it is killed over `CORECAD_SHOT_MAX_MB` (2048, together) or
+  and closes, and it is killed over `CORECAD_SHOT_MAX_MB` (2048, together) or
   `CORECAD_SHOT_MAX_CPU_S` (120). That is a watch, not a hard limit, so the
   host should also run the relay under a cgroup (systemd `MemoryMax=`,
   `CPUQuota=`). One render at a time, and a project (its code) may start at
@@ -178,7 +179,8 @@ Node, on the project as the tab last sent it.
 - `cloud/pool.js` runs a process for each project being worked on (three at
   once; one idle for 2 minutes stops, as starting one from the kept project
   takes a second; one that takes over 85 s over a
-  command, or grows past 1.5 GB, stops, and the next command starts a new
+  command, or grows past 1.5 GB — watched while commands run as well as
+  after each answer — stops, and the next command starts a new
   one from the kept project). A process is started with none of the host's
   environment and, under Node's permission model, may read this checkout
   and nothing else, write nothing and start no process. Before Node 25 the
@@ -188,18 +190,20 @@ Node, on the project as the tab last sent it.
   `createCloud` first starts a stand-in process exactly as it starts the
   cloud tabs. That process tries the host by TCP, UDP and DNS on the
   loopback, by a Unix socket outside the checkout (a named pipe on
-  Windows) and, on Linux, by an abstract socket. If any of them gets
-  through, `createCloud` refuses to start, and the relay runs on without a
+  Windows) and, on Linux, by an abstract socket. Unless every tested
+  channel is denied with `ERR_ACCESS_DENIED` and reaches nothing,
+  `createCloud` refuses to start, and the relay runs on without a
   cloud. Only Node's own permission model closes all of them: Node 25 or
   newer, given in `CORECAD_NODE` for the cloud tabs alone. A network
   namespace (`unshare -rn`) closes the network but leaves Unix sockets in
   the file system open, so it does not count. `CORECAD_CLOUD_WRAP` (words,
   or a JSON array) may name a sandbox the processes also run under, as one
-  wall more. It is checked as well and must run.
+  wall more. It is checked as well and must run and stay closed.
   `CORECAD_CLOUD_NET=open` runs them anyway on a development machine and
   says so in the log. It is never for a host. The tests and
   `tools/e2e_bridge.py` need it on a Node older than 25.
-- `createCloud` also refuses to start when the checkout it lets the
+- `createCloud` also refuses to start — and re-checks before every spawn
+  or screenshot and periodically while tabs run — when the checkout it lets the
   processes read holds what they must not read: `options.private` (the
   relay's `keepDir` and the store's directory; `server.js` passes
   `CLOUD_DIR` and `STORE_DIR`, and any host can list more in
@@ -209,7 +213,8 @@ Node, on the project as the tab last sent it.
   `.gnupg`, `.kube`, `.docker` and the like), a credential in `.git/config`
   (`user:password@`, a token alone over http(s), an extra header), or a
   link that leads out of the checkout (the permission model follows
-  links). An error from a cloud tab reaches the agent without the host's
+  links). A failure while running logs on the host, stops all running cloud
+  tabs and rejects calls without host paths. An error from a cloud tab reaches the agent without the host's
   paths or stack.
 - The processes need Node 25 or newer, whose permission model closes the
   network: `createCloud` throws on an older one rather than run them
