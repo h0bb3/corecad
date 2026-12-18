@@ -66,3 +66,13 @@ test('a cloud tab builds a part; a new one goes on from the project it was given
     cloud.close();
   }
 });
+
+test('child.mjs non-Linux memory fallback (procWatch: false) stops a cloud tab over maxRssMb during a call', { skip: !installed && 'npm install in bridge/ first' }, async () => {
+  const cloud = createCloud({ idleMs: 60_000, maxRssMb: 1, memCheckMs: 25, procWatch: false });
+  try {
+    await assert.rejects(cloud.run('OOM', null, 'get_state', {}), /was stopped: it went over 1 MB/);
+    assert.equal(cloud.running, 0);
+  } finally {
+    cloud.close();
+  }
+});

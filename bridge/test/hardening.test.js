@@ -142,6 +142,31 @@ test('the isolation check requires ERR_ACCESS_DENIED on every channel (sent, ans
     if (nodeHasNet) {
       assert.throws(() => createCloud({ node: process.execPath, wrap: a.wrap, allowNetwork: false }), /did not stay closed/);
     }
+
+    // A probe that actually reaches the checker on TCP still fails even if it prints ERR_ACCESS_DENIED on all channels.
+    const liar = path.join(dir, 'liar.js');
+    fs.writeFileSync(
+      liar,
+      `const net = require('node:net');
+const tcp = Number(process.argv[process.argv.length - 5]);
+const reply = { tcp: 'ERR_ACCESS_DENIED', udp: 'ERR_ACCESS_DENIED', dns: 'ERR_ACCESS_DENIED', unix: 'ERR_ACCESS_DENIED', abstract: ${JSON.stringify(process.platform === 'linux' ? 'ERR_ACCESS_DENIED' : 'none')} };
+const s = net.connect({ port: tcp, host: '127.0.0.1' }, () => { s.destroy(); console.log(JSON.stringify(reply)); process.exit(0); });
+s.on('error', () => { console.log(JSON.stringify(reply)); process.exit(0); });
+`
+    );
+    const rl = networkCheck(process.execPath, flags, [process.execPath, liar]);
+    assert.equal(rl.closed, false, JSON.stringify(rl));
+    assert.deepEqual(rl.open, ['tcp'], 'reached > 0 fails closed even when stdout claims ERR_ACCESS_DENIED');
+
+    // A wrapper that prints valid JSON but exits non-zero is an error, not a pass.
+    const nonZero = path.join(dir, 'nonzero.js');
+    fs.writeFileSync(
+      nonZero,
+      `console.log(JSON.stringify({ tcp: 'ERR_ACCESS_DENIED', udp: 'ERR_ACCESS_DENIED', dns: 'ERR_ACCESS_DENIED', unix: 'ERR_ACCESS_DENIED', abstract: ${JSON.stringify(process.platform === 'linux' ? 'ERR_ACCESS_DENIED' : 'none')} }));
+process.exit(1);
+`
+    );
+    assert.throws(() => networkCheck(process.execPath, flags, [process.execPath, nonZero]), /could not run under/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -293,7 +318,21 @@ test('the guard refuses links out of the checkout (Node follows them), by the re
     fs.symlinkSync(path.join(outside, 'gone'), path.join(top, 'dangling'));
     assert.throws(() => guardRoot(top), /links out of the checkout/);
     fs.unlinkSync(path.join(top, 'dangling'));
+    fs.mkdirSync(path.join(top, '.git'));
+    fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(top, '.git', 'escape'));
+    assert.throws(() => guardRoot(top), /links out of the checkout/, 'link out inside .git is also refused');
+    fs.rmSync(path.join(top, '.git'), { recursive: true });
     guardRoot(top);
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      const locked = path.join(top, 'locked');
+      fs.mkdirSync(locked, { mode: 0o000 });
+      try {
+        assert.throws(() => guardRoot(top), /EACCES/, 'unreadable subdirectory fails closed instead of being skipped');
+      } finally {
+        fs.chmodSync(locked, 0o755);
+        fs.rmSync(locked, { recursive: true });
+      }
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
@@ -320,11 +359,20 @@ test('guardRoot is re-checked while the pool runs: a secret or external link sto
   const top = path.join(dir, 'corecad');
   fs.mkdirSync(top, { recursive: true });
   const entry = path.join(top, 'child.mjs');
-  fs.writeFileSync(entry, `process.on('message', (m) => m?.type === 'call' && process.send({ type: 'result', id: m.id, content: [{ type: 'text', text: 'ok' }] }));\nprocess.on('disconnect', () => process.exit(0));\n`);
+  fs.writeFileSync(
+    entry,
+    `process.on('message', (m) => {
+  if (m?.type !== 'call') return;
+  if (m.name === 'hang') return;
+  process.send({ type: 'result', id: m.id, content: [{ type: 'text', text: 'ok' }] });
+});
+process.on('disconnect', () => process.exit(0));
+`
+  );
   const logged = [];
   const origError = console.error;
   console.error = (...a) => logged.push(a.join(' '));
-  let cloud;
+  let cloud, cloudNoTimer;
   try {
     cloud = createCloud({ root: top, entry, node: process.execPath, wrap: [], allowNetwork: !nodeHasNet, guardMs: 80 });
     const first = await cloud.run('A', null, 'get_state', {});
@@ -343,7 +391,7 @@ test('guardRoot is re-checked while the pool runs: a secret or external link sto
     assert.equal(cloud.running, 0, 'existing cloud tab was stopped when guardRoot failed');
     assert.ok(logged.some((l) => l.includes('.env')), 'host log still sees why');
 
-    // Screenshot is refused before launching Chromium too.
+    // Screenshot is refused before launching Chromium too (lastGuard is 0 after failure).
     await assert.rejects(
       cloud.run('A', '', 'screenshot', {}),
       (e) => /read check/.test(e.message) && !e.message.includes(top)
@@ -355,31 +403,32 @@ test('guardRoot is re-checked while the pool runs: a secret or external link sto
     assert.equal(recovered.content[0].text, 'ok');
     assert.equal(cloud.running, 1);
 
-    // Even with no new run() calls, the periodic guard stops running tabs when a secret appears.
+    // Even with no new run() calls, the periodic guard stops running tabs and rejects a call in flight without host paths.
+    const inFlight = cloud.run('A', null, 'hang', {});
     fs.writeFileSync(secret, 'TOKEN=synthetic2\n');
-    const deadline = Date.now() + 2000;
-    while (cloud.running > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
-    assert.equal(cloud.running, 0, 'periodic guard stopped running tab without a new call');
+    await assert.rejects(inFlight, (e) => /read check/.test(e.message) && !e.message.includes(top) && !e.message.includes('.env'));
+    assert.equal(cloud.running, 0, 'periodic guard stopped running tab and rejected call in flight');
 
-    // Also test a link out of the checkout on an already-running tab after guardMs.
+    // Non-forced checkRoot path (guardMs: 0, no periodic timer): catches a link out on an already-running tab on the next call.
     fs.unlinkSync(secret);
     if (canLink(dir)) {
-      await cloud.run('A', null, 'get_state', {});
-      assert.equal(cloud.running, 1);
+      cloudNoTimer = createCloud({ root: top, entry, node: process.execPath, wrap: [], allowNetwork: !nodeHasNet, guardMs: 0 });
+      await cloudNoTimer.run('A', null, 'get_state', {});
+      assert.equal(cloudNoTimer.running, 1);
       const ext = path.join(outside, 'secret.txt');
       fs.writeFileSync(ext, 'synthetic');
       const link = path.join(top, 'escape');
       fs.symlinkSync(ext, link);
-      await new Promise((r) => setTimeout(r, 100));
       await assert.rejects(
-        cloud.run('A', null, 'get_state', {}),
+        cloudNoTimer.run('A', null, 'get_state', {}),
         (e) => /read check/.test(e.message) && !e.message.includes(outside)
       );
-      assert.equal(cloud.running, 0);
+      assert.equal(cloudNoTimer.running, 0);
       fs.unlinkSync(link);
     }
   } finally {
     cloud?.close();
+    cloudNoTimer?.close();
     console.error = origError;
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
@@ -387,7 +436,10 @@ test('guardRoot is re-checked while the pool runs: a secret or external link sto
 });
 
 test('a cloud tab that grows past maxRssMb during a command is stopped mid-command, and the next call starts fresh', { skip: !fs.existsSync('/proc/self/stat') && 'needs /proc' }, async () => {
-  const entry = path.join(root, 'bridge', 'test', `.t610-mem-${process.pid}-${Math.random().toString(36).slice(2)}.mjs`);
+  const dir = tmp('mem-root');
+  const top = path.join(dir, 'corecad');
+  fs.mkdirSync(top, { recursive: true });
+  const entry = path.join(top, 'mem-child.mjs');
   fs.writeFileSync(
     entry,
     `const held = [];
@@ -405,7 +457,7 @@ process.on('disconnect', () => process.exit(0));
   );
   let cloud;
   try {
-    cloud = createCloud({ node: process.execPath, wrap: [], entry, allowNetwork: !nodeHasNet, maxRssMb: 120, memCheckMs: 50, callTimeoutMs: 15_000 });
+    cloud = createCloud({ root: top, node: process.execPath, wrap: [], entry, allowNetwork: !nodeHasNet, maxRssMb: 120, memCheckMs: 50, callTimeoutMs: 15_000 });
     const t0 = Date.now();
     await assert.rejects(cloud.run('M', null, 'grow', {}), /was stopped: it went over 120 MB/);
     assert.ok(Date.now() - t0 < 5000, 'stopped well before callTimeoutMs');
@@ -414,7 +466,59 @@ process.on('disconnect', () => process.exit(0));
     assert.equal(next.content[0].text, 'fresh');
   } finally {
     cloud?.close();
-    fs.rmSync(entry, { force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cloud tab memory fallback (procWatch: false) passes CORECAD_MEM_CHECK_MS and builds the host error; memCheckMs: 0 does not spin', async () => {
+  const dir = tmp('mem-fallback');
+  const top = path.join(dir, 'corecad');
+  fs.mkdirSync(top, { recursive: true });
+  const entry = path.join(top, 'child.mjs');
+  fs.writeFileSync(
+    entry,
+    `process.on('message', (m) => {
+  if (m?.type !== 'call') return;
+  if (m.name === 'env') return process.send({ type: 'result', id: m.id, content: [{ type: 'text', text: JSON.stringify({ ms: process.env.CORECAD_MEM_CHECK_MS || '', max: process.env.CORECAD_MAX_RSS_MB || '' }) }] });
+  if (m.name === 'oom') {
+    process.send({ type: 'stopped', why: 'untrusted text /host/path' }, () => process.exit(1));
+  }
+});
+process.on('disconnect', () => process.exit(0));
+`
+  );
+  let cloud, cloudOff;
+  try {
+    cloud = createCloud({ root: top, node: process.execPath, wrap: [], entry, allowNetwork: !nodeHasNet, maxRssMb: 120, memCheckMs: 40, procWatch: false });
+    const info = JSON.parse((await cloud.run('F', null, 'env', {})).content[0].text);
+    assert.deepEqual(info, { ms: '40', max: '120' });
+    await assert.rejects(
+      cloud.run('F', null, 'oom', {}),
+      (e) => /was stopped: it went over 120 MB/.test(e.message) && !e.message.includes('untrusted') && !e.message.includes('/host/path')
+    );
+
+    // memCheckMs: 0 must not spin setInterval on Linux either.
+    let intervals = 0;
+    const origSetInterval = global.setInterval;
+    global.setInterval = function (...a) {
+      intervals++;
+      return origSetInterval.apply(this, a);
+    };
+    try {
+      const stopNoop = watch(process.pid, { maxRssMb: 1, everyMs: 0 });
+      stopNoop();
+      assert.equal(intervals, 0, 'watch with everyMs: 0 creates no interval');
+      cloudOff = createCloud({ root: top, node: process.execPath, wrap: [], entry, allowNetwork: !nodeHasNet, memCheckMs: 0, guardMs: 0 });
+      const infoOff = JSON.parse((await cloudOff.run('Z', null, 'env', {})).content[0].text);
+      assert.equal(infoOff.ms, '');
+      assert.equal(intervals, 0, 'pool with memCheckMs: 0 and guardMs: 0 creates no interval');
+    } finally {
+      global.setInterval = origSetInterval;
+    }
+  } finally {
+    cloud?.close();
+    cloudOff?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

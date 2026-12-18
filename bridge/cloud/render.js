@@ -139,12 +139,8 @@ function limiter({ perMinute = LIMITS.perMinute, busyMs = LIMITS.busyMs, now = D
   };
 }
 
-/** Linux: memory (MB) of process `pid`: Pss from smaps_rollup (counts shared pages once across a tree), falling back to VmRSS. */
-function procMemMb(pid, proc = '/proc') {
-  try {
-    const m = /^Pss:\s+(\d+)/m.exec(fs.readFileSync(`${proc}/${pid}/smaps_rollup`, 'utf8'));
-    if (m) return Number(m[1]) / 1024;
-  } catch {}
+/** Linux: fast VmRSS (MB) of process `pid` from /proc/<pid>/status (avoids walking page tables when below limit). */
+function procRssMb(pid, proc = '/proc') {
   try {
     return Number(/^VmRSS:\s+(\d+)/m.exec(fs.readFileSync(`${proc}/${pid}/status`, 'utf8'))?.[1] ?? 0) / 1024;
   } catch {
@@ -152,8 +148,17 @@ function procMemMb(pid, proc = '/proc') {
   }
 }
 
+/** Linux: memory (MB) of process `pid`: Pss from smaps_rollup (counts shared pages once across a tree), falling back to VmRSS. */
+function procMemMb(pid, proc = '/proc') {
+  try {
+    const m = /^Pss:\s+(\d+)/m.exec(fs.readFileSync(`${proc}/${pid}/smaps_rollup`, 'utf8'));
+    if (m) return Number(m[1]) / 1024;
+  } catch {}
+  return procRssMb(pid, proc);
+}
+
 /** Linux: the processes `pid` and its descendants, with their memory (MB, Pss via smaps_rollup) and processor time (s, at 100 ticks a second). */
-function tree(pid, proc = '/proc') {
+function tree(pid, proc = '/proc', { rssOnly = false } = {}) {
   const all = new Map();
   for (const d of fs.readdirSync(proc)) {
     if (!/^\d+$/.test(d)) continue;
@@ -170,12 +175,14 @@ function tree(pid, proc = '/proc') {
   }
   let mb = 0,
     cpu = 0;
+  const pids = [];
   for (const p of mine) {
     if (!all.has(p)) continue;
+    pids.push(p);
     cpu += all.get(p).cpu;
-    mb += procMemMb(p, proc);
+    mb += rssOnly ? procRssMb(p, proc) : procMemMb(p, proc);
   }
-  return { pids: [...mine].filter((p) => all.has(p)), mb, cpu };
+  return { pids, mb, cpu };
 }
 
 /** Kills `proc` (ChildProcess or pid) and, on Linux (/proc), all of its descendants with SIGKILL. */
@@ -183,7 +190,7 @@ function killTree(proc) {
   const pid = typeof proc === 'number' ? proc : proc?.pid;
   if (pid && fs.existsSync('/proc/self/stat')) {
     try {
-      for (const p of tree(pid).pids.reverse()) {
+      for (const p of tree(pid, '/proc', { rssOnly: true }).pids.reverse()) {
         try {
           process.kill(p, 'SIGKILL');
         } catch {}
@@ -196,17 +203,36 @@ function killTree(proc) {
   } catch {}
 }
 
-/** Watches `pid` and its descendants; kills them all (SIGKILL) over `maxRssMb` or `maxCpuS`. Calls `over(why)` once. No-op without /proc. */
-function watch(pid, { maxRssMb = LIMITS.maxRssMb, maxCpuS = LIMITS.maxCpuS, everyMs = 250 } = {}, over = () => {}) {
-  if (!pid || !fs.existsSync('/proc/self/stat')) return () => {};
+/**
+ * Watches `pid` and its descendants; kills them all (SIGKILL) over `maxRssMb` or `maxCpuS`. Calls `over(why)` once.
+ * No-op without /proc or when `everyMs` is not positive. Checks fast VmRSS first (Pss <= VmRSS) and reads smaps_rollup
+ * only when VmRSS exceeds `maxRssMb`. With `singlePid` (and infinite `maxCpuS`), avoids scanning all of /proc.
+ */
+function watch(pid, { maxRssMb = LIMITS.maxRssMb, maxCpuS = LIMITS.maxCpuS, everyMs = 250, singlePid = false } = {}, over = () => {}) {
+  if (!pid || !(everyMs > 0) || !fs.existsSync('/proc/self/stat')) return () => {};
   const timer = setInterval(() => {
+    if (singlePid && !Number.isFinite(maxCpuS)) {
+      if (procRssMb(pid) <= maxRssMb) return;
+      if (procMemMb(pid) <= maxRssMb) return;
+      clearInterval(timer);
+      try {
+        over(`over ${maxRssMb} MB`);
+      } finally {
+        killTree(pid);
+      }
+      return;
+    }
     let t;
     try {
-      t = tree(pid);
+      t = tree(pid, '/proc', { rssOnly: true });
     } catch {
       return;
     }
-    const why = t.mb > maxRssMb ? `over ${maxRssMb} MB` : t.cpu > maxCpuS ? `over ${maxCpuS} s of processor time` : null;
+    let why = t.cpu > maxCpuS ? `over ${maxCpuS} s of processor time` : null;
+    if (!why && t.mb > maxRssMb) {
+      const pssMb = t.pids.reduce((s, p) => s + procMemMb(p), 0);
+      if (pssMb > maxRssMb) why = `over ${maxRssMb} MB`;
+    }
     if (!why) return;
     clearInterval(timer);
     try {

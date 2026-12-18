@@ -179,7 +179,9 @@ Node, on the project as the tab last sent it.
 - `cloud/pool.js` runs a process for each project being worked on (three at
   once; one idle for 2 minutes stops, as starting one from the kept project
   takes a second; one that takes over 85 s over a
-  command, or grows past 1.5 GB — watched while commands run as well as
+  command, or grows past 1.5 GB — watched while commands run via fast `VmRSS`
+  first and `Pss` only over the limit on Linux, or an in-process interval
+  elsewhere, with `memCheckMs: 0` turning polling off, as well as checked
   after each answer — stops, and the next command starts a new
   one from the kept project). A process is started with none of the host's
   environment and, under Node's permission model, may read this checkout
@@ -202,8 +204,10 @@ Node, on the project as the tab last sent it.
   `CORECAD_CLOUD_NET=open` runs them anyway on a development machine and
   says so in the log. It is never for a host. The tests and
   `tools/e2e_bridge.py` need it on a Node older than 25.
-- `createCloud` also refuses to start — and re-checks before every spawn
-  or screenshot and periodically while tabs run — when the checkout it lets the
+- `createCloud` also refuses to start — and re-checks before every spawn,
+  periodically while tabs run (`guardMs`, default 15 s; `0` checks on every
+  call with no timer) and cached within `guardMs` for screenshots and
+  existing tabs — when the checkout it lets the
   processes read holds what they must not read: `options.private` (the
   relay's `keepDir` and the store's directory; `server.js` passes
   `CLOUD_DIR` and `STORE_DIR`, and any host can list more in
@@ -211,9 +215,9 @@ Node, on the project as the tab last sent it.
   (`.env*`, `.envrc`, `*.env`, `*.key`, `*.pem`, `.npmrc` and the like,
   outside `node_modules`), a directory of keys or logins (`.ssh`, `.aws`,
   `.gnupg`, `.kube`, `.docker` and the like), a credential in `.git/config`
-  (`user:password@`, a token alone over http(s), an extra header), or a
-  link that leads out of the checkout (the permission model follows
-  links). A failure while running logs on the host, stops all running cloud
+  (`user:password@`, a token alone over http(s), an extra header), a
+  link that leads out of the checkout (including directly under `.git/`, as
+  the permission model follows links), or an unreadable subdirectory. A failure while running logs on the host, stops all running cloud
   tabs and rejects calls without host paths. An error from a cloud tab reaches the agent without the host's
   paths or stack.
 - The processes need Node 25 or newer, whose permission model closes the

@@ -3,8 +3,7 @@
 // tab is new here; after that the tab here is the project.
 import { createCloudTab } from './tab.mjs';
 
-const MAX_RSS_MB = Number(process.env.CORECAD_MAX_RSS_MB || 1536);
-const MAX_RSS = MAX_RSS_MB * 1048576;
+const MAX_RSS = Number(process.env.CORECAD_MAX_RSS_MB || 1536) * 1048576;
 const MEM_CHECK_MS = Number(process.env.CORECAD_MEM_CHECK_MS || 0);
 if (MEM_CHECK_MS > 0 && MAX_RSS > 0) {
   // Fallback where the host has no /proc watch (non-Linux): the kernel runs in a worker thread, so this timer fires during a command.
@@ -13,7 +12,7 @@ if (MEM_CHECK_MS > 0 && MAX_RSS > 0) {
     if (exiting || process.memoryUsage().rss <= MAX_RSS) return;
     exiting = true;
     try {
-      process.send?.({ type: 'stopped', why: `over ${MAX_RSS_MB} MB` }, () => process.exit(1));
+      process.send?.({ type: 'stopped' }, () => process.exit(1));
       setTimeout(() => process.exit(1), 50).unref();
     } catch {
       process.exit(1);
