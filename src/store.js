@@ -118,6 +118,11 @@ export function createStore() {
       rebuild();
       return true;
     },
+    /** Saves the project as it is: another tab may have saved over it, or an earlier save failed. */
+    save() {
+      save();
+      emit();
+    },
     undo() {
       preview = null;
       state.doc = history.undo();

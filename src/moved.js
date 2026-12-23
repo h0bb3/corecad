@@ -180,7 +180,7 @@ export function moveAway({ projectText, bridge, esc, download }) {
     show(
       'Look in your downloads',
       `<p>${files === 1 ? 'One file was' : `${files} files were`} downloaded. Open ${files === 1 ? 'it' : 'them'} at <b>${HERE}</b> with <b>Open</b>.</p>
-      <p>Your work is also still kept here, where other sites could read it. When you have the ${files === 1 ? 'file' : 'files'}, remove it: the project, the MCP address and the sign-in.${w.places.length ? ' The links to shared folders are not in the files, and are removed too. Your account has those you added while signed in.' : ''}</p>`,
+      <p>Your work is also still kept here, where other sites could read it. When you have the ${files === 1 ? 'file' : 'files'}, remove it from here. That also removes the sign-in and the address your agent used.${w.places.length ? ' The links to shared folders are not in the files, and are removed too. Your account has those you added while signed in.' : ''}</p>`,
       `<button class="primary" data-moved="remove" title="Remove from this browser what CoreCAD keeps at this old address. The downloaded files stay">Remove it from here</button>${BACK}`
     );
   }

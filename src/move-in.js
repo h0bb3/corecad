@@ -36,7 +36,7 @@ function offer(what, again = false) {
   if (Number(copies) > 0) lines.push(`${Number(copies)} earlier ${Number(copies) === 1 ? 'copy' : 'copies'} of a project`);
   if (Array.isArray(places)) for (const p of places.slice(0, 500)) lines.push(`Shared: ${String(p).slice(0, 200)}`);
   if (typeof opened === 'string') lines.push(`The project is saved to the shared file “${opened.slice(0, 200)}”`);
-  say(again ? 'It changed: bring this here?' : 'Bring your work here?', lines.length ? 'CoreCAD keeps this in this browser, at its new address:' : 'There is no project to bring, only your settings.');
+  say(again ? 'It changed: bring this here?' : 'Bring your work here?', lines.length ? 'If you say yes, CoreCAD will keep this in this browser, at its new address:' : 'There is no project to bring, only your settings.');
   id('what').replaceChildren(
     ...lines.map((t) => {
       const li = document.createElement('li');

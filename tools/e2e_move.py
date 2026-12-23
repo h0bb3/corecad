@@ -419,10 +419,10 @@ def run(b, relay, cloud_dir):
         agent = Mcp(p.js('corecad.bridge.address'))
         agent.start()
         ok(agent.call('edit_document', name='Shared work'))
-        end = time.time() + 15
-        while kept() != [code_key(p.js('corecad.bridge.address'))] and time.time() < end:
-            time.sleep(0.1)
         code = p.js('corecad.bridge.address')
+        end = time.time() + 15  # the relay has this very version: the cloud goes on from it
+        while not any('"Shared work"' in f.read_text(encoding='utf-8') for f in pathlib.Path(cloud_dir).glob(code_key(code) + '.json')) and time.time() < end:
+            time.sleep(0.1)
         visit(p, 'about:blank')
         p.wait('location.href === "about:blank"')
         ok(agent.call('add_part'))
@@ -477,6 +477,67 @@ def run(b, relay, cloud_dir):
     assert p.js('corecad.parts.length') == 3, p.js('corecad.parts.length')
     step('no server: trying again brings the work of the cloud along')
 
+    # ---- both changed: what came is not what was shown, so the yes is asked for once more
+    address = worked_away()
+    visit(p, OLD + 'assets/corecad.svg')
+    p.wait('location.pathname.endsWith("corecad.svg") && document.readyState === "complete"')
+    p.js('''localStorage.setItem("corecad.autosave.v1", localStorage.getItem("corecad.autosave.v1").replace('"Shared work"', '"Changed here"')); localStorage.removeItem("corecad.bridge.on")''')
+    w = begin()
+    w.click('#yes')
+    w.wait('document.getElementById("head").textContent.startsWith("It changed")', timeout=40)
+    p.wait('document.getElementById("moved-body").textContent.includes("changed since you said yes")')
+    assert w.js('[...document.querySelectorAll("#what li")].map(e => e.textContent)') == ['The project “Shared work”', '1 earlier copy of a project'] and w.js(keys) == []
+    w.wait('!document.getElementById("yes").disabled')
+    w.click('#yes')
+    p.wait(title + ' === "Your work is at the new address"', timeout=40)
+    assert p.js(keys) == [] and kept() == []
+    gone(b, NEW + 'move.html')
+    visit(p, NEW)
+    p.wait(ready, timeout=120)
+    assert p.js('corecad.doc.meta.name') == 'Shared work' and 'Changed here' in p.js(copies)
+    step('the cloud and this browser both changed it: both are kept, after a second yes')
+
+    # ---- the cloud's work comes twice, since the relay did not hear that it came in; meanwhile another tab saved over
+    # it, or it could not be saved the first time. It is saved before the relay lets go of its copy.
+    saved = 'JSON.parse(localStorage.getItem("corecad.autosave.v1"))'
+    address = worked_away()
+    script = p.call('Page.addScriptToEvaluateOnNewDocument', source='''(() => {
+        const send = WebSocket.prototype.send, set = Storage.prototype.setItem;
+        window.sockets = [];
+        WebSocket.prototype.send = function (d) {
+          const m = JSON.parse(d);
+          if (m.type === "hello") sockets.push(this);
+          if (window.deaf !== false && m.received) return;
+          return send.call(this, d);
+        };
+        Storage.prototype.setItem = function (k, v) {
+          if (window.full && k === "corecad.autosave.v1") throw Error("the quota is exceeded");
+          return set.call(this, k, v);
+        }; })()''')['identifier']
+    visit(p, OLD)
+    p.wait(ready + ' && corecad.parts.length === 3 && corecad.bridge.standIn', timeout=120)
+    p.js('localStorage.setItem("corecad.autosave.v1", localStorage.getItem("corecad.autosave.v1").replace(\'"Shared work"\', \'"Other tab"\'))')
+    p.js('window.deaf = false; sockets.at(-1).close()')
+    p.wait('sockets.length === 2 && ' + saved + '.meta.name === "Shared work"', timeout=20)
+    assert p.js(saved + '.parts.length') == 3
+    p.call('Page.removeScriptToEvaluateOnNewDocument', identifier=script)
+    address = worked_away()
+    script = p.call('Page.addScriptToEvaluateOnNewDocument', source='''(() => { const set = Storage.prototype.setItem; window.full = true;
+        Storage.prototype.setItem = function (k, v) { if (window.full && k === "corecad.autosave.v1") throw Error("the quota is exceeded"); return set.call(this, k, v); }; })()''')['identifier']
+    w = begin()
+    p.wait('corecad.parts.length === 3', timeout=20)
+    assert p.js(saved + '.parts.length') == 2
+    p.js('window.full = false')
+    w.click('#yes')
+    p.wait(title + ' === "Your work is at the new address"', timeout=60)
+    p.call('Page.removeScriptToEvaluateOnNewDocument', identifier=script)
+    assert code_key(address) not in kept() and p.js(keys) == []
+    gone(b, NEW + 'move.html')
+    visit(p, NEW)
+    p.wait(ready, timeout=120)
+    assert p.js('corecad.parts.length') == 3
+    step('the work of the cloud is saved here before the server lets go of it, also when it comes a second time')
+
     # ---- downloaded, and removed; and the tests' own page there touches nothing
     seed(OLD, **{'corecad.autosave.v1': mine, 'corecad.bridge.code': 'c' * 24, 'corecad.signin.v1': before})
     visit(p, OLD + '?test=1')
@@ -514,6 +575,7 @@ def main():
     sites, front = Front(tls, partial(Sites, directory=str(ROOT))), Front(tls, port=port)
     here, there = sites.server_address[1], front.server_address[1]
     flags = ['--ignore-certificate-errors',
+             '--disable-features=LocalNetworkAccessChecks',  # vibedit.app is this machine here, and a public address elsewhere
              f'--host-resolver-rules=MAP h0bb3.github.io 127.0.0.1:{here}, MAP corecad.vibedit.app 127.0.0.1:{here}, MAP vibedit.app 127.0.0.1:{there}']
     try:
         relay.up()

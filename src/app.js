@@ -5351,17 +5351,25 @@ async function cloudWork({ doc, calls, base, opened }) {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(local));
     const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
     if (before !== store.state.doc) throw Error('The local project changed. Reconnect to sync.');
-    const conflict = local !== doc && hash !== base;
+    // the same work again (the connection broke before the relay heard that it came in): only the time it came differs
+    const content = (d) => {
+      const x = JSON.parse(serializeDoc(d));
+      delete x.meta.modified;
+      return JSON.stringify(x);
+    };
+    const same = local === doc || content(next) === content(before);
+    const conflict = !same && hash !== base;
     if (conflict) keepConflict(hash, local);
-    if (local !== doc && !store.commit(next, 'The agent, in the cloud')) {
+    if (!same && !store.commit(next, 'The agent, in the cloud')) {
       keepConflict(hash, local);
       store.open(next);
     }
+    if (same) store.save(); // the relay lets go of its copy once this returns true: this browser is to have it now
     if (store.state.saveError) throw Error(store.state.saveError);
     const previous = share?.opened();
     if (opened && previous?.id === opened.id) share.setOpened({ ...previous, version: opened.version, base: opened.base });
     toast(conflict ? 'Both copies changed. Cloud work is open. Download your previous local copy under Connect.'
-      : `While this tab was away, your agent worked on in the cloud: ${calls} ${calls === 1 ? 'command' : 'commands'}. Undo takes it back.`);
+      : `While this tab was away, your agent worked on in the cloud: ${calls} ${calls === 1 ? 'command' : 'commands'}.${same ? '' : ' Undo takes it back.'}`);
     return true;
   } catch (e) {
     toast('Cloud sync paused. Both copies are kept. ' + e.message);
