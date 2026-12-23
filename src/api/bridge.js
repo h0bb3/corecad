@@ -656,6 +656,19 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       state.viewing = false;
       changed();
     },
+    /** For a page that hands its work over (src/moved.js): disconnects, with the running command done, the cloud's
+     *  work brought in and its copy deleted. Resolves with '' or, when a copy may still be there (and with it work
+     *  that this tab does not have), why (forgetWhy); 'busy' when a command is still running. */
+    async leave(ms = 25000) {
+      const end = Date.now() + ms,
+        within = (p) => Promise.race([p, new Promise((r) => setTimeout(r, Math.max(0, end - Date.now())))]),
+        earlier = flushing; // a round that began before this address was on its list
+      this.disconnect();
+      const over = await within(turn.then(() => true));
+      await within(flushing);
+      if (earlier && forgetList().includes(code)) await within(flush());
+      return !over ? 'busy' : forgetList().length ? state.forgetWhy || 'offline' : '';
+    },
     /** Switch codes and request deletion of any copy under the old address. */
     renew() {
       const old = code,

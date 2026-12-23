@@ -748,7 +748,7 @@ Where the page has a store (the one at vibedit.app, since 2026-11-29; with
 folders, reached by link. Eight commands, and `import` with a link.
 
 - **A link** is an address that ends in `#shared=` and the id of a folder or
-  file with a 128-bit secret: `https://h0bb3.github.io/corecad/#shared=<id>.<secret>`.
+  file with a 128-bit secret: `https://corecad.vibedit.app/#shared=<id>.<secret>`.
   What is under it is reached as `…#shared=<id>.<secret>/<id of the thing>`:
   `list_shared` gives those. Opening a link in the browser omits the part
   after `#` from the page request. Passing the link as a tool argument
@@ -1206,6 +1206,9 @@ page stays half to each side until it is given a `distance2`.
   seals (`crypto.js`), the client of the store (`client.js`), what the page
   remembers and the person signed in (`page.js`), Folders (`explorer.js`);
   `signed-in.html` takes a sign-in from vibedit.app; `bridge/store.js`: the store.
+- `src/origin.js`: CoreCAD's address and the one it had; `src/moved-first.js`,
+  `src/moved.js`, `src/move-in.js` (`move.html`) and `src/move.js`: work a
+  browser still keeps at the old address, moved to the new one.
 - `test/share.test.html` and `bridge/test/store.test.js`; `tools/e2e_share.py`
   goes the whole way with a store on this computer.
 - `src/api/measure3d.js`: sizes of faces and edges, and what lies between two (pure).

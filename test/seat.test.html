@@ -116,11 +116,11 @@ test('Two hands move, turn and size the model; it first stands in front of the h
 });
 test('The code of a tab is read out of an address and out of a picture of its QR code',async()=>{
  const code='acP4hI56ENjR_bGGt2s_Ixy-';
- eq(codeFrom(code),code);eq(codeFrom('  '+code+'\n'),code);eq(codeFrom('https://h0bb3.github.io/corecad/view.html#'+code),code);
+ eq(codeFrom(code),code);eq(codeFrom('  '+code+'\n'),code);eq(codeFrom('https://corecad.vibedit.app/view.html#'+code),code);
  eq(codeFrom('http://localhost:8000/view.html?bridge=ws%3A%2F%2Flocalhost%3A8787%2FCoreCAD%2Fws#'+code),code);eq(codeFrom('https://vibedit.app/CoreCAD/mcp/'+code),code);
- for(const bad of ['','short','https://example.com/','https://h0bb3.github.io/corecad/view.html','https://h0bb3.github.io/corecad/index.html#'+code,'https://h0bb3.github.io/corecad/view.html#short','javascript:alert(1)',null,'WIFI:S:home;T:WPA;P:secret;;']) eq(codeFrom(bad),null,String(bad));
+ for(const bad of ['','short','https://example.com/','https://corecad.vibedit.app/view.html','https://corecad.vibedit.app/index.html#'+code,'https://corecad.vibedit.app/view.html#short','javascript:alert(1)',null,'WIFI:S:home;T:WPA;P:secret;;']) eq(codeFrom(bad),null,String(bad));
  // a picture as a camera has it: the code small, turned, on a grey ground
- const {default:qrcode}=await import('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm'),text='https://h0bb3.github.io/corecad/view.html#'+code,qr=qrcode(0,'L');qr.addData(text);qr.make();
+ const {default:qrcode}=await import('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm'),text='https://corecad.vibedit.app/view.html#'+code,qr=qrcode(0,'L');qr.addData(text);qr.make();
  const n=qr.getModuleCount();ok(n<=33,'few squares: '+n);
  const picture=(k,turn)=>{const c=document.createElement('canvas'),g=c.getContext('2d');c.width=1280;c.height=960;g.fillStyle='#69777b';g.fillRect(0,0,1280,960);g.translate(700,430);g.rotate(turn);
   g.fillStyle='#eeeeee';g.fillRect(-(n+8)*k/2,-(n+8)*k/2,(n+8)*k,(n+8)*k);g.fillStyle='#222222';for(let r=0;r<n;r++)for(let q=0;q<n;q++)if(qr.isDark(r,q))g.fillRect((q-n/2)*k,(r-n/2)*k,k,k);return c;};

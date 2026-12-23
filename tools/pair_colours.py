@@ -1,6 +1,6 @@
 """Gives each colour of the style sheets its dark pair: #e2ebe7 becomes light-dark(#e2ebe7, #2d3532).
 
-    python tools/pair_colours.py              pair what stands alone in style.css, view.html and signed-in.html
+    python tools/pair_colours.py              pair what stands alone in style.css, view.html, signed-in.html and move.html
     python tools/pair_colours.py --check      exit 1 when a colour there stands alone
     python tools/pair_colours.py "#e2ebe7"    print the dark pair of a colour, for a colour that is drawn by script
 
@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGES = ['style.css', 'view.html', 'signed-in.html']
+PAGES = ['style.css', 'view.html', 'signed-in.html', 'move.html']
 
 COLOUR = re.compile(r'#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b|(?<![-\w])(?:white|black)(?![-\w])')
 SHADOWS = ('box-shadow', 'text-shadow', 'filter')

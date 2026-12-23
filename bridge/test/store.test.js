@@ -10,7 +10,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { start } = require('../server.js');
 
-const ORIGIN = 'https://h0bb3.github.io';
+const ORIGIN = 'https://corecad.vibedit.app';
 let host, dir, share, clock;
 const base = () => `http://127.0.0.1:${host.port}/CoreCAD/store`;
 const post = (op, body, headers = {}) =>
@@ -250,4 +250,24 @@ test('a signed-in person keeps places: theirs alone, brought up to date by addre
   await me.addPlaces([{ address: owner, name: 'Kept', kind: 'folder', access: 'owner' }]);
   assert.equal((await post('mine-delete', { id: at.id }, { Authorization: 'Bearer dev' })).status, 200);
   assert.ok(!(await me.places()).places.some((x) => x.address === owner));
+});
+
+test('a save whose body the host has read already is refused, not waited for', async () => {
+  const { createStore } = require('../store.js');
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), 'corecad-store-'));
+  const store = createStore({ dir: own, identify: () => null });
+  const server = require('node:http').createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      req.body = JSON.parse(Buffer.concat(chunks)); // as express.json() does
+      store.handle(req, res, 'save');
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const r = await fetch(`http://127.0.0.1:${server.address().port}/`, { method: 'POST', body: '{"a":1}', signal: AbortSignal.timeout(5000) });
+  assert.equal(r.status, 415);
+  store.close();
+  await new Promise((resolve) => server.close(resolve));
+  fs.rmSync(own, { recursive: true, force: true });
 });

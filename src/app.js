@@ -54,7 +54,7 @@ import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/r
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
 import { numberRows, numberByName, amountOf } from './doc/numbers.js';
-import { keepConflict, conflicts, projectBlob, readProject, filename, download } from './persist.js';
+import { keepConflict, conflicts, restore, projectBlob, readProject, filename, download } from './persist.js';
 import { escapeHTML as esc, icon, tool, field, selectField, check, head } from './ui.js';
 import { createCommands, READS } from './api/commands.js';
 import { createBridge, activity } from './api/bridge.js';
@@ -62,6 +62,7 @@ import { parse as parseDoc, serialize as serializeDoc } from './doc/schema.js';
 import { gzipText, gunzipText } from './core/pack.js';
 import { createMirror, checkInput } from './api/mirror.js';
 import { BUILD, published, freshReload } from './update.js';
+import { ARRIVED } from './move.js';
 import { HAS_DARK, toggleTheme, shade } from './theme.js';
 import { createDrawings } from './drawing/make.js';
 import { drawingsOf, drawingById, scaleText, SHEETS, SCALES, FIELDS, FIELD_NAMES, CHARACTERISTIC_NAMES, viewAxes, axesOf, planeOf, sheetsOf, sheetOfView, viewName, alignmentOf, alignProblem } from './drawing/model.js';
@@ -3242,6 +3243,7 @@ async function openExample(first = false) {
     if (!r.ok) throw Error(r.statusText || 'it is not there');
     const doc = parseDoc(await r.text());
     doc.meta.id = crypto.randomUUID(); // each person's is a project of its own
+    if (first && restore()) return location.reload(); // a project was kept meanwhile, in another window: not to be let go
     if (!editor && !draft && !mover && (!first || store.state.doc === before)) {
       example = doc; // before it is opened: what the page says of the project asks asItCame()
       showProject(doc, false);
@@ -5483,7 +5485,7 @@ function connectBody(b) {
         : ''
     }
     ${cloudChoice(b)}
-    ${conflicts().map((key, i) => `<p class="bridge-note">Local copy before cloud sync ${i + 1} · <button class="start-link" data-modal="recover-${key}">Download</button> · <button class="start-link" data-modal="discard-${key}">Delete</button></p>`).join('')}
+    ${conflicts().map((key, i) => `<p class="bridge-note">Earlier local copy ${i + 1} · <button class="start-link" data-modal="recover-${key}">Download</button> · <button class="start-link" data-modal="discard-${key}">Delete</button></p>`).join('')}
     ${secondSeat(b)}
     <p class="bridge-note">To watch a tab that is open on another computer from this device, open <a href="view.html" title="The page that watches a CoreCAD tab: it reads the code of that tab's Connect dialog through a camera, or takes its address">the watching page</a>.</p>
     <p class="bridge-note">Whoever has this address can read and change this model${cloud ? ', also while this tab is closed, because the cloud is on' : ' while this tab is connected'}. Commands pass through vibedit.app, and the agent (and whoever runs it) sees the model.${b.forgetting ? '' : ' Choose <b>New address</b> to stop using this one in this tab.'}</p>`;
@@ -5517,7 +5519,7 @@ function openConnect() {
         if (!conflicts().includes(key)) return;
         if (action.startsWith('recover-')) gunzipText(localStorage.getItem(key)).then((text) => {
           const d = parseDoc(text);
-          download(projectBlob(d), filename(d) + ' (before sync).corecad');
+          download(projectBlob(d), filename(d) + ' (earlier copy).corecad');
         });
         else if (confirm('Delete this saved local copy permanently?')) {
           localStorage.removeItem(key);
@@ -5824,6 +5826,13 @@ if (share) {
   arrived();
 }
 if (exampleComing) openExample(true);
+// Work moved here from the old address (src/move-in.js, another window): a tab with nothing of its own opens it.
+// In another one it is under Connect, also when this tab saves over it.
+window.addEventListener('storage', (e) => {
+  if (e.key !== ARRIVED || !e.newValue) return;
+  if (!editor && !draft && !mover && (asItCame() || (!store.state.doc.parts.length && !store.state.doc.features.length))) location.reload();
+  else toast('Your work from the old address is here, under Connect: Earlier local copy.');
+});
 window.corecad = {
   /** This tab's build (src/version.js). checkUpdate(read) looks what is published: the newer build, or null. */
   version: BUILD,

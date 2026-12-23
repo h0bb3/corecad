@@ -11,7 +11,7 @@ const { start } = require('../server.js');
 
 const CODE = 'abcdefghijklmnopqrstuvwx';
 const OTHER = 'ABCDEFGHIJKLMNOPQRSTUVWX';
-const ORIGIN = 'https://h0bb3.github.io';
+const ORIGIN = 'https://corecad.vibedit.app';
 const TOOLS = [
   { name: 'get_state', description: 'The model at a glance.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'extrude', description: 'Extrudes a sketch.', inputSchema: { type: 'object', properties: { distance: { type: 'number' } } } },
@@ -120,7 +120,7 @@ test('with no tab connected the client is told how to connect one, and still see
   assert.deepEqual(tools.map((x) => x.name), ['corecad_status', 'get_state', 'extrude'], 'the tools of the last tab are remembered');
   const r = await c.callTool({ name: 'get_state', arguments: {} });
   assert.equal(r.isError, true);
-  assert.match(textOf(r), /No CoreCAD tab is connected to this address\. Open https:\/\/h0bb3\.github\.io\/corecad\/ in a browser, choose Connect/);
+  assert.match(textOf(r), /No CoreCAD tab is connected to this address\. Open https:\/\/corecad\.vibedit\.app\/ in a browser, choose Connect/);
   assert.match(textOf(await c.callTool({ name: 'corecad_status', arguments: {} })), /No CoreCAD tab is connected/);
   await c.close();
 });
@@ -298,4 +298,46 @@ test('the HTTP edges: not a code, not POST, not JSON, and the line about what th
   // The code may also be given as ?code= (for hosts whose routing cannot take it in the path).
   const viaQuery = await post(`http://127.0.0.1:${host.port}/CoreCAD/mcp?code=${CODE}`, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }));
   assert.equal(viaQuery.status, 200);
+});
+
+test('a tab connects from its own address and from the one it had, and from no other', async () => {
+  for (const [origin, code] of [['https://corecad.vibedit.app', CODE], ['https://h0bb3.github.io', CODE], ['https://evil.example', null], ['https://corecad.vibedit.app.evil.example', null]]) {
+    const t = tab({ origin, code: CODE });
+    if (code) {
+      await t.ready;
+      await t.close();
+    } else assert.equal((await t.gone).code, 4403, origin);
+  }
+});
+
+test('values that are no text, and malformed frames, refuse one connection and end nothing', { timeout: 10000 }, async () => {
+  const odd = { toString: 1, valueOf: 1 };
+  for (const first of [
+    { type: 'hello', code: odd, tools: TOOLS },
+    { type: 'watch', code: odd },
+    { type: 'hello', code: [CODE], tools: TOOLS },
+    { type: 'hello', code: CODE, tools: [{ ...TOOLS[0], name: odd }] },
+    { type: 'owner', op: odd, auth: odd },
+    null,
+  ]) {
+    const ws = new WebSocket(wsUrl(), { headers: { Origin: ORIGIN } });
+    const gone = new Promise((resolve) => ws.on('close', resolve));
+    ws.on('open', () => ws.send(JSON.stringify(first)));
+    assert.ok((await gone) >= 4400, JSON.stringify(first));
+  }
+  // a frame with reserved bits set, on a socket that is being refused for its Origin and on one that is not
+  for (const origin of ['https://evil.example', ORIGIN]) {
+    const { port } = host,
+      socket = require('node:net').connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    socket.resume();
+    socket.write(
+      `GET /CoreCAD/ws HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: ${origin}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}\r\n\r\n`
+    );
+    socket.write(Buffer.from([0xf1, 0x80, 0, 0, 0, 0]));
+    await new Promise((resolve) => socket.on('close', resolve));
+  }
+  const t = await tab().ready;
+  assert.match(textOf(await (await client()).callTool({ name: 'get_state', arguments: {} })), /^get_state/);
+  await t.close();
 });

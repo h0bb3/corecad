@@ -1,0 +1,122 @@
+<!doctype html><meta charset="utf-8"><title>Work moved from the old address</title><script type="module">
+import {test,eq,ok,run} from './harness.js';
+import {collect,summary,snapshot,receive,clear,ARRIVED} from '../src/move.js';
+import {isOldAddress} from '../src/origin.js';
+import {createDocument} from '../src/doc/model.js';
+import {serialize,parse} from '../src/doc/schema.js';
+import {gzipText,gunzipText} from '../src/core/pack.js';
+
+const LINK='AAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBB',LINK2='CCCCCCCCCCCCCCCCCCCCCC.DDDDDDDDDDDDDDDDDDDDDD';
+const A='corecad.autosave.v1',P='corecad.shared.places.v1',O='corecad.shared.opened.v1',H='a'.repeat(64);
+/** A storage of its own: its keys are its own properties, as in a browser's; `room` bounds what it takes. */
+function storage(start={},room=Infinity){
+ const s=Object.create({getItem(k){return Object.hasOwn(this,k)?this[k]:null;},removeItem(k){delete this[k];},
+  setItem(k,v){const used=Object.entries(this).reduce((n,[a,b])=>n+(a===k?0:a.length+b.length),0);if(used+k.length+String(v).length>room)throw Error('the quota is exceeded');this[k]=String(v);}});
+ return Object.assign(s,start);
+}
+const place=(address,name='Library')=>({address,name,kind:'folder',access:'owner'});
+async function old(){
+ const d=createDocument('Bracket');
+ return storage({[A]:serialize(d),[A+'.conflict.'+H]:await gzipText(serialize(createDocument('Before'))),[P]:JSON.stringify([place(LINK)]),
+  [O]:JSON.stringify({address:LINK,id:'x',name:'Bracket',version:3,base:3,docId:d.meta.id}),'corecad.theme':'dark','corecad.bridge.code':'c'.repeat(24),'corecad.bridge.on':'1',
+  'corecad.signin.v1':'{"token":"t"}','corecad.view.code':'v','corecad.autosave.v1.test':'kept','other.site':'not ours'});
+}
+
+const copiesIn=(s)=>Object.keys(s).filter((k)=>k.startsWith(A+'.conflict.'));
+const namesIn=async(s)=>(await Promise.all(copiesIn(s).map(async(k)=>parse(await gunzipText(s.getItem(k))).meta.name))).sort();
+
+test('the project, the copies, the links and the settings go along; the code and the sign-in do not',async()=>{
+ const from=await old(),to=storage(),work=collect(from);
+ ok(!/cccc|token/.test(JSON.stringify(work)),'no key is in what is sent');
+ eq(summary(work),{project:'Bracket',copies:1,places:['Library'],opened:'Bracket'});
+ const took=await receive(to,structuredClone(work));
+ eq(took,{project:true,copies:[H],places:true,beside:false,problems:[]});
+ eq(to.getItem(A),from.getItem(A));
+ eq(parse(await gunzipText(to.getItem(A+'.conflict.'+H))).meta.name,'Before');
+ eq(JSON.parse(to.getItem(P)),[place(LINK)]);
+ eq(JSON.parse(to.getItem(O)).version,3);
+ eq(to.getItem('corecad.theme'),'dark');
+ ok(to.getItem(ARRIVED));
+ eq(Object.keys(to).filter((k)=>/code|signin|\.on$/.test(k)),[]);
+ // also beside, for a tab there that saves over it
+ eq(await namesIn(to),['Before','Bracket']);
+ eq(clear(from,took,snapshot(from)),false);
+ eq(Object.keys(from).sort(),['corecad.autosave.v1.test','other.site']);
+});
+
+test('a project that is there stays open, and the one that arrives is kept beside it; twice is as once',async()=>{
+ const from=await old(),mine=serialize(createDocument('Mine')),to=storage({[A]:mine,[P]:JSON.stringify([place(LINK2,'Other'),place(LINK,'My name')]),'corecad.theme':'light'});
+ const took=await receive(to,collect(from));
+ ok(took.beside&&took.project);
+ eq(to.getItem(A),mine);
+ eq(to.getItem(O),null);
+ eq(to.getItem(ARRIVED),null);
+ eq(to.getItem('corecad.theme'),'light');
+ eq(JSON.parse(to.getItem(P)).map((p)=>p.name),['Other','My name']);
+ const copies=()=>Object.keys(to).filter((k)=>k.includes('.conflict.')).length;
+ eq(copies(),2);
+ await receive(to,collect(from));
+ eq(copies(),2);
+ const again=storage({[A]:from.getItem(A)});
+ eq((await receive(again,collect(from))).beside,false);
+});
+
+test('what does not arrive stays at the old address',async()=>{
+ const from=await old();
+ from.setItem(A,'{"not":"a project"}');
+ let took=await receive(storage(),collect(from));
+ ok(!took.project&&took.places&&took.problems.length===1);
+ clear(from,took,snapshot(from));
+ eq(from.getItem(A),'{"not":"a project"}');
+ eq(from.getItem('corecad.bridge.code'),null);
+ // no room there
+ const full=await old(),before=full.getItem(A);
+ took=await receive(storage({},200),collect(full));
+ ok(!took.project&&!took.copies.length&&took.problems.length>=2);
+ clear(full,took,snapshot(full));
+ eq(full.getItem(A),before);ok(full.getItem(A+'.conflict.'+H));
+});
+
+test('what a stranger could send is refused, thing by thing',async()=>{
+ const to=storage();
+ const took=await receive(to,{project:5,copies:{'../x':'a',[H]:'not packed'},places:[null,5,{address:'javascript:alert(1)',kind:'folder',access:'owner'},{...place(LINK),access:'all'},{...place(LINK),kind:'x'},{...place(LINK2),name:{},extra:1}],
+  opened:{docId:1},settings:{'corecad.theme':'dark','corecad.bridge.code':'planted','corecad.xr.help':'x'.repeat(99)}});
+ ok(!took.project);eq(took.copies,[]);eq(took.problems.length,3);
+ eq(Object.keys(to).sort(),['corecad.shared.places.v1','corecad.theme']);
+ eq(JSON.parse(to.getItem(P)),[{address:LINK2,name:'',kind:'folder',access:'owner'}]);
+ for(const w of [null,5,'x',[],{}])ok((await receive(storage(),w)).places);
+ // more links than are kept: none, and they stay where they were
+ const many=Array.from({length:501},(_,i)=>place(String(i).padStart(22,'0')+'.'+'B'.repeat(22)));
+ ok(!(await receive(storage(),{project:null,places:many})).places);
+});
+
+test('what was saved while the work moved is not let go of',async()=>{
+ const from=await old(),sent=snapshot(from),took=await receive(storage(),collect(from)),newer=serialize(createDocument('Newer'));
+ from.setItem(A,newer);
+ from.setItem(A+'.conflict.'+'b'.repeat(64),'a new one');
+ eq(clear(from,took,sent),true);
+ eq(from.getItem(A),newer);
+ eq(copiesIn(from),[A+'.conflict.'+'b'.repeat(64)]);
+ eq([from.getItem(P),from.getItem('corecad.bridge.code'),from.getItem('corecad.signin.v1')],[null,null,null]);
+});
+
+test('no copy takes the place of another one',async()=>{
+ const from=await old(),to=storage({[A+'.conflict.'+H]:await gzipText(serialize(createDocument('Not yours')))});
+ const took=await receive(to,collect(from));
+ eq(took.copies,[H]);
+ eq(await namesIn(to),['Before','Bracket','Not yours']);
+ await receive(to,collect(from));
+ eq(copiesIn(to).length,3);
+});
+
+test('the names shown are of what is kept, whatever is sent',()=>{
+ for(const w of [null,5,'x',{project:null,copies:null,places:null}])ok(summary(w).copies===0&&summary(w).places.length===0,String(w));
+ eq(summary({project:5,copies:{a:1},places:[null,{name:{}},{name:'My parts'}],opened:{name:'Theirs'}}),{project:'Untitled',copies:1,places:['A shared folder','A shared folder','My parts'],opened:'Theirs'});
+ eq(summary({project:null}).project,null);
+});
+
+test('only the old address is the old address',()=>{
+ for(const [o,is] of [['https://h0bb3.github.io',true],['http://h0bb3.github.io',false],['https://other.github.io',false],['https://corecad.vibedit.app',false],['http://127.0.0.1:8000',false],[undefined,false]])eq(isOldAddress(o),is,o);
+});
+run();
+</script>

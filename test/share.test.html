@@ -22,12 +22,12 @@ function libraryFile(extra){
 function project(){let d=createDocument('Machine');const m=makePart(d,{name:'Frame'});return addPart(m.doc,m.part);}
 
 test('links and tickets are read as people pass them on',async()=>{
- const a=parseAddress('https://h0bb3.github.io/corecad/#shared='+LINK);
+ const a=parseAddress('https://corecad.vibedit.app/#shared='+LINK);
  eq([a.link,a.node,a.text],['AAAAAAAAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAA',LINK]);
  eq(a.secret.length,16);
  eq(parseAddress(LINK+'/CCCCCCCCCCCCCCCCCCCCCC').node,'CCCCCCCCCCCCCCCCCCCCCC');
  await throws(()=>parseAddress('My library'),/not a link/);
- await throws(()=>parseAddress('https://h0bb3.github.io/corecad/'),/not a link/);
+ await throws(()=>parseAddress('https://corecad.vibedit.app/'),/not a link/);
  ok(isTicket('abcdefghijklmnopqrstuv'));ok(!isTicket(LINK));
 });
 

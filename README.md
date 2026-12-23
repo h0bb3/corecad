@@ -10,7 +10,7 @@ from several parts: place them, copy them, start them from a box, a cylinder
 or a sphere, and join or cut them with each other. Inspired by the way
 Fusion 360 works.
 
-**[Open CoreCAD](https://h0bb3.github.io/corecad/)**. No installation or account required. For local work, use browser autosave or downloaded files without connecting an agent or using shared folders.
+**[Open CoreCAD](https://corecad.vibedit.app/)**. No installation or account required. For local work, use browser autosave or downloaded files without connecting an agent or using shared folders.
 The geometry libraries load from a CDN, so the first visit needs internet access.
 
 A browser that keeps no project of yours opens with an example to look at: a
@@ -346,7 +346,7 @@ go under ignored `.scratch/`. Tests do not import any scratch prototypes.
   other: to change it, open it in CoreCAD, change it, **Save**, and put the
   file there. `test/example.test.html` builds it, so it stays a project this
   CoreCAD reads.
-- Every colour in `style.css`, `view.html` and `signed-in.html` is a pair,
+- Every colour in `style.css`, `view.html`, `signed-in.html` and `move.html` is a pair,
   `light-dark(light, dark)`. `python tools/pair_colours.py` gives a new
   colour its dark pair (the tests refuse one without); then look at the dark
   page (`python tools/shot.py index.html out.png --dark`) and adjust the dark
@@ -355,11 +355,13 @@ go under ignored `.scratch/`. Tests do not import any scratch prototypes.
 - `tools/e2e_bridge.py` starts the relay in `bridge/` with Node: have `node`
   on the PATH or give its path in `NODE`. The relay's own tests are `npm
   test` in `bridge/`.
-- `main` is the published site (GitHub Pages), about a minute after a push:
+- `main` is the published site, at most 15 minutes after a push (the host
+  of corecad.vibedit.app fetches it):
   the new build is there when `src/version.js` on the site names it. Then
   the same scripts check the public page: `python tools/e2e_api.py
-  "https://h0bb3.github.io/corecad/?test=1"`, and `python tools/e2e_bridge.py
-  --live` through the public relay.
+  "https://corecad.vibedit.app/?test=1"`, and `python tools/e2e_bridge.py
+  --live` through the public relay. `tools/e2e_move.py` plays the old address
+  (h0bb3.github.io/corecad) and the new one in one browser: moving the work.
 - A change to the commands needs its line in the `COMMANDS` list of
   `tools/e2e_api.py`, which is compared with what the page has.
 

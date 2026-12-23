@@ -48,7 +48,7 @@ export async function createCloudTab(packed, context = {}, send) {
     file;
   const scene = context.scene ?? {};
   const share = {
-    page: 'https://h0bb3.github.io/corecad/',
+    page: 'https://corecad.vibedit.app/',
     client: createShareClient({ base: '', fetch: send }),
     opened: () => opened?.docId === d().meta.id ? opened : null,
     setOpened: ({ id, version, base, docId }) => { opened = { id, version, base, docId }; },

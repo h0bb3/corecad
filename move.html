@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>CoreCAD — bring your work here</title>
+    <link rel="icon" href="./assets/corecad.svg" type="image/svg+xml" />
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 14px/1.6 'DM Sans', system-ui, sans-serif; color: light-dark(#293d44, #bfd7df); background: light-dark(#edf2f2, #212a2a); }
+      main { box-sizing: border-box; width: 100%; max-width: 440px; padding: 24px 26px; background: light-dark(#fbfefc, #1a201c); border: 1px solid light-dark(#cddfd2, #2e4134); border-radius: 10px; box-shadow: 0 15px 65px light-dark(#253e3a25, #00000065); }
+      h1 { font-size: 18px; margin: 0 0 8px; color: light-dark(#264d4a, #aed8d4); }
+      p { margin: 0 0 10px; }
+      ul { margin: 0 0 12px; padding-left: 20px; overflow-wrap: anywhere; }
+      a { color: light-dark(#147d70, #64bfb1); }
+      .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+      button { font: inherit; min-height: 40px; padding: 8px 16px; border-radius: 7px; border: 1px solid light-dark(#b9cfc6, #3a5147); background: none; color: inherit; cursor: pointer; }
+      button.primary { background: light-dark(#147d70, #64bfb1); border-color: light-dark(#147d70, #64bfb1); color: light-dark(#fff, #191e1e); font-weight: 600; }
+      button:disabled { opacity: 0.5; cursor: default; }
+      [hidden] { display: none !important; }
+    </style>
+    <script src="./src/theme-first.js"></script>
+    <script type="module" src="./src/move-in.js"></script>
+  </head>
+  <body>
+    <main aria-live="polite">
+      <h1 id="head">Bring your work here</h1>
+      <p id="say">Waiting for the CoreCAD you came from…</p>
+      <ul id="what" hidden></ul>
+      <p id="warn" hidden>Go on only if you came here from your own CoreCAD and know every name above.</p>
+      <div class="row" id="choice" hidden>
+        <button id="yes" class="primary" title="Keep these in this browser, at the new address">Bring it here</button>
+        <button id="no" title="Bring nothing and close this window">Cancel</button>
+      </div>
+    </main>
+  </body>
+</html>

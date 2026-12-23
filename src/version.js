@@ -1,9 +1,11 @@
 // Written by tools/stamp.py: do not edit. BUILD names exactly this set of files;
 // FILES is what the page is made of (src/update.js reads both from the published copy).
-export const BUILD = 'c24ac1e460';
+export const BUILD = '54550eeed4';
 export const FILES = [
   "index.html",
   "view.html",
+  "signed-in.html",
+  "move.html",
   "style.css",
   "assets/corecad.svg",
   "assets/engine.corecad",
@@ -55,11 +57,17 @@ export const FILES = [
   "src/kernel/threemf.js",
   "src/kernel/topo.js",
   "src/kernel/worker.js",
+  "src/move-in.js",
+  "src/move.js",
+  "src/moved-first.js",
+  "src/moved.js",
+  "src/origin.js",
   "src/persist.js",
   "src/share/client.js",
   "src/share/crypto.js",
   "src/share/explorer.js",
   "src/share/page.js",
+  "src/signed-in.js",
   "src/sketch/catalogue.js",
   "src/sketch/editor.js",
   "src/sketch/geom2d.js",

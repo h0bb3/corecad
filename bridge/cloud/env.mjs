@@ -35,7 +35,7 @@ define('localStorage', {
     return kept.size;
   },
 });
-define('location', new URL('https://h0bb3.github.io/corecad/'));
+define('location', new URL('https://corecad.vibedit.app/'));
 const offline = () => Promise.reject(new Error('The cloud tab does not reach the network.'));
 define('fetch', offline);
 define('WebSocket', undefined);

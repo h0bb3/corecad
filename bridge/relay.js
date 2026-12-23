@@ -54,10 +54,12 @@ const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 
-const VERSION = '0.6.2';
+const VERSION = '0.6.3';
 /** A code: 20 to 64 URL-safe characters. Short codes are refused: they could be guessed. */
 const CODE_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
+// Only text is a code or a name. String() of an object from a message throws when its `toString` is not a function.
+const isCode = (code) => typeof code === 'string' && CODE_RE.test(code);
 
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 
@@ -90,9 +92,10 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ..
  */
 function createRelay(options = {}) {
   const opt = {
-    origins: ['https://h0bb3.github.io'],
+    // its own address, and the one it had: browsers that have not moved their work yet still connect from there
+    origins: ['https://corecad.vibedit.app', 'https://h0bb3.github.io'],
     allowLocalOrigins: false,
-    homepage: 'https://h0bb3.github.io/corecad/',
+    homepage: 'https://corecad.vibedit.app/',
     callTimeoutMs: 90_000, // under the 100 s after which a proxy such as Cloudflare gives up on a request
     helloTimeoutMs: 10_000,
     pingMs: 30_000,
@@ -444,7 +447,7 @@ function createRelay(options = {}) {
 
   /** A page that wants to watch a tab says so first: { type: 'watch', code }. */
   function sayWatch(ws, m) {
-    if (!CODE_RE.test(String(m.code ?? ''))) return close(ws, 4401, 'a valid code is needed'), null;
+    if (!isCode(m.code)) return close(ws, 4401, 'a valid code is needed'), null;
     const set = watchers.get(m.code) ?? new Set();
     if (set.size >= opt.maxViewers || viewerCount >= opt.maxViewersTotal) return close(ws, 4429, 'too many viewers; try again later'), null;
     const viewer = { ws, id: ++viewerSeq, code: m.code, alive: true };
@@ -466,10 +469,10 @@ function createRelay(options = {}) {
   }
 
   function sayHello(ws, m) {
-    if (m?.type !== 'hello' || !CODE_RE.test(String(m.code ?? ''))) return close(ws, 4401, 'a hello with a valid code is needed'), null;
+    if (m?.type !== 'hello' || !isCode(m.code)) return close(ws, 4401, 'a hello with a valid code is needed'), null;
     const list = Array.isArray(m.tools) ? m.tools : null;
     const fine = (t) =>
-      t && TOOL_NAME_RE.test(String(t.name ?? '')) && t.name !== STATUS_TOOL.name && typeof t.description === 'string' && t.description.length <= 4000 &&
+      t && typeof t.name === 'string' && TOOL_NAME_RE.test(t.name) && t.name !== STATUS_TOOL.name && typeof t.description === 'string' && t.description.length <= 4000 &&
       t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema);
     if (!list || !list.length || list.length > opt.maxTools || !list.every(fine)) return close(ws, 4400, 'the list of tools is not valid'), null;
     if (deleted.has(keyOf(m.code))) {
@@ -624,6 +627,9 @@ function createRelay(options = {}) {
 
   /** A tab has connected. `ws` is an accepted socket of the `ws` package; `req` its upgrade request. */
   function acceptBrowser(ws, req) {
+    // Before anything else: a malformed frame on a socket nobody listens to for errors ends the whole process,
+    // also on one that is being refused.
+    ws.on('error', () => {});
     if (!originAllowed(String(req?.headers?.origin ?? ''))) return close(ws, 4403, 'this page may not use the bridge');
     let room = null,
       viewer = null;
@@ -633,6 +639,13 @@ function createRelay(options = {}) {
       if (viewer) viewer.alive = true;
     });
     ws.on('message', (data, isBinary) => {
+      try {
+        heard(data, isBinary);
+      } catch {
+        close(ws, 4400, 'not understood'); // one tab's message never ends the process
+      }
+    });
+    function heard(data, isBinary) {
       const size = Array.isArray(data) ? data.reduce((n, d) => n + d.length, 0) : data.length ?? data.byteLength;
       if (isBinary || size > (viewer ? opt.maxViewerMessageBytes : opt.maxMessageBytes)) return close(ws, 4413, 'only text messages up to the size limit');
       let m;
@@ -723,13 +736,12 @@ function createRelay(options = {}) {
       if (!p) return; // answered too late, or never asked
       const content = Array.isArray(m.content) && m.content.every((c) => c && typeof c.type === 'string') ? m.content : null;
       p.done(content ? { content, ...(m.isError ? { isError: true } : {}) } : text('CoreCAD answered in a form the bridge does not understand.', true));
-    });
+    }
     ws.on('close', () => {
       clearTimeout(waiting);
       if (room) leave(room, 'The CoreCAD tab disconnected before it answered. ' + HOW);
       if (viewer) unwatch(viewer);
     });
-    ws.on('error', () => {});
   }
 
   function call(room, name, args) {
@@ -824,7 +836,7 @@ function createRelay(options = {}) {
       res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
       res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }));
     };
-    if (!CODE_RE.test(String(code ?? ''))) return fail(404, 'This is not a CoreCAD address. Copy the address from the Connect dialog in CoreCAD.');
+    if (!isCode(code)) return fail(404, 'This is not a CoreCAD address. Copy the address from the Connect dialog in CoreCAD.');
     const id = req.headers['x-corecad-file'];
     if (id && ['GET', 'DELETE'].includes(req.method)) {
       const key = keyOf(code), k = kept.get(key);

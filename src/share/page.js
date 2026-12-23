@@ -44,8 +44,9 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
     try {
       if (value === null) localStorage.removeItem(key);
       else localStorage.setItem(key, JSON.stringify(value));
+      return true;
     } catch {
-      /* a browser that keeps nothing: it is remembered for this visit only */
+      return false; // a browser that keeps nothing: it is remembered for this visit only
     }
   };
   let places = read(KEY_PLACES, []),
@@ -54,6 +55,17 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
     kept = null, // what the store keeps for them: { places, used, quota, topFolders, maxTopFolders }
     note = '',
     storeVersion = null;
+  // Another tab of this browser may have kept or forgotten places since, and so does the move from the old address
+  // (src/move.js): each change starts from what is kept now. `unkept`: what this tab has that the browser refused.
+  let unkept = false;
+  const stored = () => {
+    const now = read(KEY_PLACES, []);
+    return unkept ? [...now, ...places.filter((p) => !now.some((q) => q.address === p.address))] : now;
+  };
+  const keepPlaces = (all) => {
+    places = all;
+    unkept = !write(KEY_PLACES, all);
+  };
   const newest = new Map();
   const listeners = new Set();
   const changed = () => listeners.forEach((fn) => fn());
@@ -76,11 +88,11 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
     /** A place this browser was given a link to (a folder or file at a link's own node); kept for the person too, when signed in. */
     remember(at) {
       const e = entry(at);
+      places = stored();
       const i = places.findIndex((p) => p.address === at.address);
       const same = i >= 0 && JSON.stringify(places[i]) === JSON.stringify(e);
       if (!same) {
-        places = i >= 0 ? places.map((p, j) => (j === i ? e : p)) : [...places, e];
-        write(KEY_PLACES, places);
+        keepPlaces(i >= 0 ? places.map((p, j) => (j === i ? e : p)) : [...places, e]);
       }
       const theirs = kept?.places.find((p) => p.address === e.address);
       if (live() && !(theirs && theirs.name === e.name && theirs.access === e.access && theirs.kind === e.kind))
@@ -91,8 +103,7 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
      *  the links still work wherever else they are kept. */
     async forget(address) {
       const node = nodeOf(address);
-      places = places.filter((p) => nodeOf(p.address) !== node);
-      write(KEY_PLACES, places);
+      keepPlaces(stored().filter((p) => nodeOf(p.address) !== node));
       for (const p of live() ? kept?.places.filter((x) => nodeOf(x.address) === node) ?? [] : []) {
         try {
           kept = { ...kept, ...(await self.account().removePlace(p.address)) };
@@ -213,7 +224,13 @@ export function createSharePage({ base, page, keySuffix = '', doc }) {
     folders: FOLDERS_PAGE,
   };
   // a sign-in made in another window of this browser, or a sign-out there
-  window.addEventListener('storage', (e) => e.key === KEY_SIGNIN && self.arrived());
+  window.addEventListener('storage', (e) => {
+    if (e.key === KEY_SIGNIN) self.arrived();
+    else if (e.key === KEY_PLACES) {
+      places = stored();
+      changed();
+    }
+  });
   if (live()) self.sync().catch(() => {});
   return self;
 }

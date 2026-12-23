@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/three@0.187.0/ https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/ https://cdn.jsdelivr.net/npm/jsqr@1.4.0/ https://gc.zgo.at/count.v5.js; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://h0bb3.goatcounter.com; media-src 'self' blob:; connect-src 'self' data: blob: https://vibedit.app wss://vibedit.app https://h0bb3.goatcounter.com http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; worker-src 'self' https://cdn.jsdelivr.net/npm/replicad@1.2.1/ https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#eef3f2" />
     <meta name="referrer" content="no-referrer" />
@@ -164,7 +165,7 @@
       }
     </style>
     <script src="./src/theme-first.js"></script>
-    <script data-goatcounter="https://h0bb3.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+    <script data-goatcounter="https://h0bb3.goatcounter.com/count" data-goatcounter-settings='{"path": "/corecad/view.html"}' async src="https://gc.zgo.at/count.v5.js" integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ" crossorigin="anonymous"></script>
 </head>
   <body>
     <div id="viewport"></div>

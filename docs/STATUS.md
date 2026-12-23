@@ -6,7 +6,8 @@ in the order the work was done.
 
 ## Where it stands
 
-CoreCAD is live at [h0bb3.github.io/corecad](https://h0bb3.github.io/corecad/):
+CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
+(since 2026-12-23; before that at h0bb3.github.io/corecad):
 `main` is what is published. The page is build `ca1adc7144`
 (`src/version.js` names the build).
 
@@ -2468,3 +2469,29 @@ work there; the page that watches still does, from a bookmark.
 Later, 2026-11-29: the owner updated the headset's system, and reports that
 the QR code is read in the headset now.
 
+## An address of its own (2026-12-23)
+
+h0bb3.github.io is one origin for all the account's Pages sites, so a script
+on any of them could read what CoreCAD kept in the browser: the tab's MCP code,
+the sign-in, the links to shared folders and the project. CoreCAD now lives at
+https://corecad.vibedit.app/, which no other site shares.
+
+The old address sends a browser with nothing kept straight on, links and all.
+One that has work there is asked to move it: a window at the new address shows
+the names of what it is offered, and keeps it when the person says yes. The
+project comes with what the cloud did while the tab was away. The MCP code and
+the sign-in do not come along, since others may have read them. The cloud copy
+under the old MCP address is deleted, and that address then does nothing. If
+the copy cannot be fetched first, the person is asked, and it stays until they
+delete it under **Your cloud copies**; the old MCP address works on it until
+then. Nothing is removed at the old address before it has arrived, nor if it
+was changed meanwhile.
+
+Also: the pages have a Content-Security-Policy, and the visitor counter is
+loaded at one version with its checksum. Relay 0.6.3 and store 0.2.1 refuse
+values that are not text and malformed frames without ending the process, and
+a save whose body the host has read already.
+
+Verification: `test/move.test.html`; `tools/e2e_move.py`, both origins in one
+browser with the relay and its cloud; the relay's tests, of which the new ones
+fail on 0.6.2.

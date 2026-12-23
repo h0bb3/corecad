@@ -3,7 +3,7 @@
 //
 // A link is written "<id>.<secret>": the folder or file it opens and its 16-byte secret, 45
 // characters. "<id>.<secret>/<id2>" is something under it, reached through that link. In an
-// address for a person it stands after "#shared=" (https://h0bb3.github.io/corecad/#shared=...),
+// address for a person it stands after "#shared=" (https://corecad.vibedit.app/#shared=...),
 // so the browser omits the secret from the page request. The relay sees the entire link
 // when it is supplied to an MCP tool. Signed-in users can also keep links on the server.
 //

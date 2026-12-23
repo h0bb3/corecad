@@ -345,7 +345,8 @@ class Page:
 class Browser:
     """A server for the project folder and a headless Chrome looking at it."""
 
-    def __init__(self, root=ROOT, size=(1280, 800), scale=1, dark=False):
+    def __init__(self, root=ROOT, size=(1280, 800), scale=1, dark=False, flags=()):
+        self.flags = list(flags)    # more flags for Chrome, for this run
         self.root, self.size, self.scale, self.dark = Path(root), size, scale, dark
         self.server = self.chrome = self.lock = self.page = None
 
@@ -360,7 +361,7 @@ class Browser:
             [chrome_path(), '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={profile}',
              f'--window-size={w},{h}', '--hide-scrollbars', '--no-first-run', '--mute-audio', '--disable-extensions',
              '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-             *os.environ.get('CHROME_FLAGS', '').split(), 'about:blank'],
+             *os.environ.get('CHROME_FLAGS', '').split(), *self.flags, 'about:blank'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             end = time.time() + 30

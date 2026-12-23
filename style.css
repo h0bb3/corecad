@@ -2818,3 +2818,66 @@ button.fx-armed {
     padding-right: 9px;
   }
 }
+/* CoreCAD's old address, in a browser that still keeps work there (src/moved.js) */
+#moved {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  padding: 16px;
+  overflow: auto;
+  background: light-dark(#203b3b70, #000000a0);
+  backdrop-filter: blur(3px);
+}
+#moved section {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 480px;
+  margin: auto;
+  padding: 24px 26px;
+  border: 1px solid light-dark(#cddfd2, #2e4134);
+  border-radius: 10px;
+  background: light-dark(#fbfefc, #1a201c);
+  box-shadow: 0 15px 65px light-dark(#253e3a25, #00000065);
+}
+#moved h1 {
+  margin: 0 0 10px;
+  font-size: 19px;
+}
+#moved :is(p, li) {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: light-dark(#3f5a50, #a9c0b6);
+}
+#moved ol {
+  margin: 0 0 6px;
+  padding-left: 22px;
+}
+#moved .moved-note {
+  padding: 8px 12px;
+  border-radius: 7px;
+  color: light-dark(#7a4208, #f2c18f);
+  background: light-dark(#fdf0dd, #3a2a17);
+}
+#moved-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+#moved-actions > * {
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 14px;
+}
+#moved-actions button:not(.primary) {
+  border-color: light-dark(#b9cfc6, #3a5147);
+}
+#moved-actions a.primary {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  text-decoration: none;
+}

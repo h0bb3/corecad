@@ -83,7 +83,7 @@ class Mcp:
         return self.request('tools/call', {'name': tool, 'arguments': arguments})
 
 
-LIVE_PAGE = 'https://h0bb3.github.io/corecad/?test=1&connect'
+LIVE_PAGE = 'https://corecad.vibedit.app/?test=1&connect'
 LIVE_PREFIX = 'https://vibedit.app/CoreCAD/mcp/'
 
 

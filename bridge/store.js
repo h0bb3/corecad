@@ -30,7 +30,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const MB = 1024 * 1024;
 const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -62,7 +62,7 @@ const sha = (text) => crypto.createHash('sha256').update(text).digest('base64url
  */
 function createStore(options = {}) {
   const opt = {
-    origins: ['https://h0bb3.github.io'],
+    origins: ['https://corecad.vibedit.app', 'https://h0bb3.github.io'],
     allowLocalOrigins: false,
     identify: () => null,
     maxBytesPerOwner: 200 * MB,
@@ -479,6 +479,8 @@ function createStore(options = {}) {
   }
   const cors = (origin) => (origin && allowed(origin) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {});
   function readBody(req, limit) {
+    // The host's own parser has read it already: waiting for its end would be for ever.
+    if (req.readableEnded) refuse(415, 'A save is sent as application/octet-stream.');
     return new Promise((resolve, reject) => {
       let size = 0;
       const chunks = [];
