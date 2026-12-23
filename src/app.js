@@ -62,6 +62,7 @@ import { parse as parseDoc, serialize as serializeDoc } from './doc/schema.js';
 import { gzipText, gunzipText } from './core/pack.js';
 import { createMirror, checkInput } from './api/mirror.js';
 import { BUILD, published, freshReload } from './update.js';
+import { isOldAddress } from './origin.js';
 import { ARRIVED } from './move.js';
 import { HAS_DARK, toggleTheme, shade } from './theme.js';
 import { createDrawings } from './drawing/make.js';
@@ -5822,10 +5823,17 @@ if (share) {
     if (modal && modal.kind !== 'shared') closeModal();
     shareDialog.open(link);
   };
-  window.addEventListener('hashchange', arrived);
-  arrived();
+  if (!isOldAddress()) {
+    window.addEventListener('hashchange', arrived);
+    arrived();
+  }
 }
 if (exampleComing) openExample(true);
+// At the old address, in a browser that still keeps work there: only the move to the new one is offered.
+if (isOldAddress())
+  import('./moved.js').then(({ moveAway }) =>
+    moveAway({ projectText: () => (store.state.saveError ? serializeDoc(store.state.doc) : null), bridge, esc, download })
+  );
 // Work moved here from the old address (src/move-in.js, another window): a tab with nothing of its own opens it.
 // In another one it is under Connect, also when this tab saves over it.
 window.addEventListener('storage', (e) => {
