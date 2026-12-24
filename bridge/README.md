@@ -247,6 +247,10 @@ Node, on the project as the tab last sent it.
   WebSockets (`acceptBrowser(ws, req)`) and MCP requests
   (`handleMcp(req, res, code)`). It uses the official MCP SDK in its
   stateless mode: one request, one answer, no sessions.
+  Since 0.6.4 it also carries other pages (`product`, `about`, `firstTool`):
+  [Vesper](https://github.com/h0bb3/vesper) connects at `vibedit.app/Vesper`,
+  to a relay of its own made from the same file, without a cloud. There
+  `shareTools: false` lists a tab's tools under that tab's address only.
 - `server.js`: a small stand-alone host (`PORT=8787 BASE=/CoreCAD node
   server.js`; `ALLOW_LOCAL=1` lets pages on localhost connect). Put it behind
   TLS. It allows 300 requests a minute per client address: the address the

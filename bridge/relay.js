@@ -36,6 +36,10 @@
 // The tab queues forget until the relay confirms removal. The relay sees links sent
 // through MCP. While away, the sharing client runs here and sees the model before encryption.
 //
+// OTHER PAGES. The relay knows nothing about CAD, so it carries other tools that live in a browser tab too: Vesper,
+// a molecular model kit, at vibedit.app/Vesper (options.product and the ones after it; the host makes a relay for
+// each, with nothing in common). They have no cloud and no kept projects.
+//
 // This file has no server of its own. A host gives it:
 //   acceptBrowser(ws, req)        an accepted WebSocket (the `ws` package) and its upgrade request
 //   handleMcp(req, res, code)     an HTTP request (req.body: the parsed JSON, or absent) for /mcp/<code>
@@ -54,7 +58,7 @@ const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 
-const VERSION = '0.6.3';
+const VERSION = '0.6.4';
 /** A code: 20 to 64 URL-safe characters. Short codes are refused: they could be guessed. */
 const CODE_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -68,6 +72,14 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ..
  * @param {string[]} [options.origins]       pages that may connect as a tab (their Origin header)
  * @param {boolean} [options.allowLocalOrigins]  also http://localhost:* and http://127.0.0.1:* (development, tests)
  * @param {string} [options.homepage]        where a person opens CoreCAD (used in messages)
+ * @param {string} [options.product]         the name of the page whose tabs connect here, in messages; in lower case
+ *   also the server's name and the start of its status tool's
+ * @param {string} [options.about]           what it is: "a CAD program"
+ * @param {string} [options.firstTool]       the tool an agent starts with: the one that reads what is open
+ * @param {boolean} [options.shareTools]     whether an address without a tab lists the tools of the tab that said hello
+ *   last, whoever's it was; false: only those that a tab with the same code had (while the relay runs)
+ * @param {number} [options.maxToolBytes]    the largest list of tools a tab may have, as JSON (0: only the message's own
+ *   limit). Give one with `shareTools: false`, which keeps lists after their tabs have gone
  * @param {number} [options.callTimeoutMs]   how long a tab may take to answer a call
  * @param {number} [options.maxMessageBytes] largest message a tab may send
  * @param {number} [options.maxRooms]        how many tabs may be connected at once
@@ -96,6 +108,11 @@ function createRelay(options = {}) {
     origins: ['https://corecad.vibedit.app', 'https://h0bb3.github.io'],
     allowLocalOrigins: false,
     homepage: 'https://corecad.vibedit.app/',
+    product: 'CoreCAD',
+    about: 'a CAD program',
+    firstTool: 'get_state',
+    shareTools: true,
+    maxToolBytes: 0,
     callTimeoutMs: 90_000, // under the 100 s after which a proxy such as Cloudflare gives up on a request
     helloTimeoutMs: 10_000,
     pingMs: 30_000,
@@ -121,6 +138,8 @@ function createRelay(options = {}) {
     maxDeletesPerHour: 60, // so that no one person can push the others' marks out (maxDeleted)
     ...options,
   };
+  const NAME = opt.product,
+    ID = NAME.toLowerCase();
   /** code -> { code, ws, tools, instructions, pending: Map, seq, alive, since } */
   const rooms = new Map();
   /** code -> Set of { ws, id, code, alive }: who watches the tab with this code. They wait when no tab is there. */
@@ -130,6 +149,9 @@ function createRelay(options = {}) {
   const watching = (code) => [...(watchers.get(code) ?? [])];
   // What tools/list answers while no tab is connected: the tools of the last tab that said hello.
   let knownTools = [];
+  /** Without `shareTools`: key -> the tools a tab with that code had, as JSON (parsed they take many times the room), the
+   *  latest last, at most maxRooms of them. */
+  const ownTools = new Map();
   // ---- the cloud: the projects of signed-in tabs, for a cloud tab to work on while the tab is away
   const cloudOffered = !!(opt.cloud && opt.identify);
   /** Where a code's project is kept: the SHA-256 of the code, so that no code is written to disk. */
@@ -320,7 +342,7 @@ function createRelay(options = {}) {
   /** A call for a tab that is away: done in the cloud tab, in order, on the project as it is kept. */
   function callCloud(key, name, args) {
     const k = opt.cloud ? kept.get(key) : null;
-    if (!k?.doc) return Promise.resolve(text(deleted.has(key) ? DELETED : `No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true));
+    if (!k?.doc) return Promise.resolve(text(deleted.has(key) ? DELETED : `No ${NAME} tab is connected to this address. ${HOW} Then try again.`, true));
     if (resting(k)) return Promise.resolve(text(RESTING, true));
     k.busy++;
     used(key, k); // a call is a use: the address does not rest while an agent works through it
@@ -394,8 +416,8 @@ function createRelay(options = {}) {
     idle();
   }
   const STATUS_TOOL = {
-    name: 'corecad_status',
-    description: 'Reports whether the tab is connected, the cloud is handling calls or the address is resting. The relay can read sharing links supplied through MCP. Use this first if another tool reports no connection.',
+    name: ID + '_status',
+    description: !opt.cloud && NAME !== 'CoreCAD' ? `Reports whether a ${NAME} tab is connected to this address. Use this first if another tool reports no connection.` : 'Reports whether the tab is connected, the cloud is handling calls or the address is resting. The relay can read sharing links supplied through MCP. Use this first if another tool reports no connection.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   };
   const HOW = `Open ${opt.homepage} in a browser, choose Connect, and keep that tab open.`;
@@ -475,6 +497,7 @@ function createRelay(options = {}) {
       t && typeof t.name === 'string' && TOOL_NAME_RE.test(t.name) && t.name !== STATUS_TOOL.name && typeof t.description === 'string' && t.description.length <= 4000 &&
       t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema);
     if (!list || !list.length || list.length > opt.maxTools || !list.every(fine)) return close(ws, 4400, 'the list of tools is not valid'), null;
+    if (opt.maxToolBytes && Buffer.byteLength(JSON.stringify(list)) > opt.maxToolBytes) return close(ws, 4400, 'the list of tools is too large'), null;
     if (deleted.has(keyOf(m.code))) {
       // its owner deleted this address with its copy: the tab hears it and takes a new address (src/api/bridge.js)
       send(ws, { type: 'deleted' });
@@ -511,11 +534,16 @@ function createRelay(options = {}) {
     if (old) {
       // The same code from another tab: the newer one takes over, as the person just asked for it there.
       send(old.ws, { type: 'replaced' });
-      leave(old, 'The CoreCAD tab was replaced by another tab with the same address. Try again.');
+      leave(old, `The ${NAME} tab was replaced by another tab with the same address. Try again.`);
       close(old.ws, 4409, 'replaced by another tab');
     }
     rooms.set(room.code, room);
-    knownTools = room.tools;
+    if (opt.shareTools) knownTools = room.tools;
+    else {
+      ownTools.delete(room.key);
+      ownTools.set(room.key, JSON.stringify(room.tools));
+      if (ownTools.size > opt.maxRooms) ownTools.delete(ownTools.keys().next().value);
+    }
     const k = kept.get(room.key);
     if (k) {
       k.tools = room.tools;
@@ -735,17 +763,17 @@ function createRelay(options = {}) {
       const p = room.pending.get(m.id);
       if (!p) return; // answered too late, or never asked
       const content = Array.isArray(m.content) && m.content.every((c) => c && typeof c.type === 'string') ? m.content : null;
-      p.done(content ? { content, ...(m.isError ? { isError: true } : {}) } : text('CoreCAD answered in a form the bridge does not understand.', true));
+      p.done(content ? { content, ...(m.isError ? { isError: true } : {}) } : text(`${NAME} answered in a form the bridge does not understand.`, true));
     }
     ws.on('close', () => {
       clearTimeout(waiting);
-      if (room) leave(room, 'The CoreCAD tab disconnected before it answered. ' + HOW);
+      if (room) leave(room, `The ${NAME} tab disconnected before it answered. ${HOW}`);
       if (viewer) unwatch(viewer);
     });
   }
 
   function call(room, name, args) {
-    if (room.pending.size >= opt.maxPending) return Promise.resolve(text('CoreCAD is still working on earlier commands. Wait for them, then try again.', true));
+    if (room.pending.size >= opt.maxPending) return Promise.resolve(text(`${NAME} is still working on earlier commands. Wait for them, then try again.`, true));
     return new Promise((resolve) => {
       const id = ++room.seq,
         timers = [];
@@ -776,43 +804,43 @@ function createRelay(options = {}) {
       };
       timers.push(
         setTimeout(
-          () => p.done(text(`CoreCAD did not answer within ${Math.round(opt.callTimeoutMs / 1000)} s. It may still be working: ask get_state before trying again.`, true)),
+          () => p.done(text(`${NAME} did not answer within ${Math.round(opt.callTimeoutMs / 1000)} s. It may still be working: ask ${opt.firstTool} before trying again.`, true)),
           opt.callTimeoutMs
         )
       );
       // a tab that takes part says `took` at once; one that does not is asleep or frozen
       if (handsOver(room)) timers.push(setTimeout(() => !p.took && handover(room, () => room.pending.get(id) === p && !p.took), opt.tookMs));
       room.pending.set(id, p);
-      if (!send(room.ws, { type: 'call', id, name, arguments: args })) handsOver(room) ? p.move() : p.done(text('The CoreCAD tab could not be reached. ' + HOW, true));
+      if (!send(room.ws, { type: 'call', id, name, arguments: args })) handsOver(room) ? p.move() : p.done(text(`The ${NAME} tab could not be reached. ${HOW}`, true));
     });
   }
-  /** What corecad_status says. */
+  /** What the status tool says. */
   function status(now, k, key) {
     if (now && !now.away)
       return (
-        `A CoreCAD tab is connected (for ${Math.round((Date.now() - now.since) / 1000)} s) with ${now.tools.length} tools. Start with get_state.` +
+        `A ${NAME} tab is connected (for ${Math.round((Date.now() - now.since) / 1000)} s) with ${now.tools.length} tools. Start with ${opt.firstTool}.` +
         (handsOver(now) ? ' Cloud work continues when the tab is away. The host keeps the model and private cloud exports unencrypted and sees sharing links sent through MCP. To request deletion, clear "Keep working when this tab is away" in Connect.' : '')
       );
     if (k?.doc && resting(k) && !now) return RESTING;
     if (k?.doc)
       return `The CoreCAD tab is away${now ? ' and coming back' : ''}. Its project is in the cloud tab, where the tools work on it as in the tab, including screenshots, private export downloads and list_shared/save_shared with a link. There is no live selection. The host keeps the model and private cloud exports unencrypted and sees sharing links sent through MCP. The project syncs when the tab returns. To request deletion, clear "Keep working when this tab is away" in Connect. A pending request can leave this address active.`;
-    return deleted.has(key) ? DELETED : `No CoreCAD tab is connected to this address. ${HOW}`;
+    return deleted.has(key) ? DELETED : `No ${NAME} tab is connected to this address. ${HOW}`;
   }
 
   function buildServer(code) {
     const room = rooms.get(code);
     const server = new Server(
-      { name: 'corecad', version: VERSION },
+      { name: ID, version: VERSION },
       {
         capabilities: { tools: {} },
-        instructions: room?.instructions || (cloudOffered && kept.get(keyOf(code))?.instructions) || `CoreCAD is a CAD program that runs in the user's browser tab; this server passes commands to that tab. If no tab is connected: ${HOW}`,
+        instructions: room?.instructions || (cloudOffered && kept.get(keyOf(code))?.instructions) || `${NAME} is ${opt.about} that runs in the user's browser tab; this server passes commands to that tab. If no tab is connected: ${HOW}`,
       }
     );
     server.setRequestHandler(ListToolsRequestSchema, async () => {
       const now = rooms.get(code),
         k = cloudOffered ? kept.get(keyOf(code)) : null;
       if (now) send(now.ws, { type: 'seen', what: 'tools/list' });
-      return { tools: [STATUS_TOOL, ...(now?.tools ?? (k?.doc ? k.tools : knownTools))] };
+      return { tools: [STATUS_TOOL, ...(now?.tools ?? (k?.doc ? k.tools : opt.shareTools ? knownTools : JSON.parse(ownTools.get(keyOf(code)) ?? '[]')))] };
     });
     server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const name = request.params.name,
@@ -821,8 +849,8 @@ function createRelay(options = {}) {
         k = cloudOffered ? kept.get(keyOf(code)) : null;
       if (name === STATUS_TOOL.name) return text(status(now, k, keyOf(code)));
       const tools = now?.tools ?? (k?.doc ? k.tools : null);
-      if (!tools) return text(deleted.has(keyOf(code)) ? DELETED : `No CoreCAD tab is connected to this address. ${HOW} Then try again.`, true);
-      if (!tools.some((t) => t.name === name)) return text(`CoreCAD has no tool "${name}".`, true);
+      if (!tools) return text(deleted.has(keyOf(code)) ? DELETED : `No ${NAME} tab is connected to this address. ${HOW} Then try again.`, true);
+      if (!tools.some((t) => t.name === name)) return text(`${NAME} has no tool "${name}".`, true);
       if (now?.syncing && !now.away) return text('The tab is saving the cloud changes. Try again when sync finishes.', true);
       if (now && !now.away) return call(now, name, args);
       return callCloud(keyOf(code), name, args);
@@ -836,7 +864,7 @@ function createRelay(options = {}) {
       res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
       res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }));
     };
-    if (!isCode(code)) return fail(404, 'This is not a CoreCAD address. Copy the address from the Connect dialog in CoreCAD.');
+    if (!isCode(code)) return fail(404, `This is not a ${NAME} address. Copy the address from the Connect dialog in ${NAME}.`);
     const id = req.headers['x-corecad-file'];
     if (id && ['GET', 'DELETE'].includes(req.method)) {
       const key = keyOf(code), k = kept.get(key);
@@ -885,7 +913,7 @@ function createRelay(options = {}) {
   /** What a person sees who opens the bridge's address in a browser. */
   function info(req, res) {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify({ name: 'corecad-bridge', version: VERSION, about: `Connects an MCP client to a CoreCAD browser tab. ${HOW}` }));
+    res.end(JSON.stringify({ name: ID + '-bridge', version: VERSION, about: `Connects an MCP client to a ${NAME} browser tab. ${HOW}` }));
   }
 
   // Tabs that went away without saying so (a closed laptop) are noticed by a ping they do not answer.
@@ -897,7 +925,7 @@ function createRelay(options = {}) {
         } catch {
           /* gone */
         }
-        leave(room, 'The CoreCAD tab stopped answering. ' + HOW);
+        leave(room, `The ${NAME} tab stopped answering. ${HOW}`);
         continue;
       }
       room.alive = false;

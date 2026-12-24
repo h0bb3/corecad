@@ -125,6 +125,50 @@ test('with no tab connected the client is told how to connect one, and still see
   await c.close();
 });
 
+test('the relay carries another page under its own name, which shows a tab\'s tools to its own address only', async () => {
+  const other = await start({ port: 0, base: '/Vesper', relayOptions: { origins: ['https://h0bb3.github.io'], homepage: 'https://h0bb3.github.io/vesper/', product: 'Vesper', about: 'a molecular model kit', firstTool: 'get_molecule', shareTools: false, maxToolBytes: 4000, callTimeoutMs: 200 } });
+  const at = (code) => `http://127.0.0.1:${other.port}/Vesper/mcp/${code}`;
+  const connect = async (code) => {
+    const c = new Client({ name: 'test-client', version: '1.0.0' });
+    await c.connect(new StreamableHTTPClientTransport(new URL(at(code))));
+    return c;
+  };
+  const say = async (c, name) => textOf(await c.callTool({ name, arguments: {} }));
+  const names = async (c) => (await c.listTools()).tools.map((x) => x.name);
+  try {
+    const ws = new WebSocket(`ws://127.0.0.1:${other.port}/Vesper/ws`, { headers: { Origin: 'https://h0bb3.github.io' } });
+    await new Promise((resolve) => {
+      ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', code: CODE, tools: TOOLS })));
+      ws.on('message', (d) => JSON.parse(d.toString()).type === 'ready' && resolve());
+    });
+    const big = new WebSocket(`ws://127.0.0.1:${other.port}/Vesper/ws`, { headers: { Origin: 'https://h0bb3.github.io' } });
+    big.on('open', () => big.send(JSON.stringify({ type: 'hello', code: OTHER, tools: [{ ...TOOLS[0], inputSchema: { type: 'object', pad: 'x'.repeat(4000) } }] })));
+    assert.equal(await new Promise((resolve) => big.on('close', resolve)), 4400, 'a list of tools over maxToolBytes is refused');
+    const mine = await connect(CODE),
+      stranger = await connect(OTHER);
+    assert.equal(mine.getServerVersion().name, 'vesper');
+    assert.match(mine.getInstructions(), /^Vesper is a molecular model kit that runs in the user's browser tab/);
+    assert.deepEqual(await names(mine), ['vesper_status', 'get_state', 'extrude']);
+    assert.deepEqual(await names(stranger), ['vesper_status'], 'nobody else sees what a tab says its tools are');
+    assert.match(await say(mine, 'vesper_status'), /^A Vesper tab is connected .* Start with get_molecule\.$/);
+    assert.match(await say(mine, 'extrude'), /^Vesper did not answer within .* ask get_molecule before/);
+    ws.close();
+    await new Promise((resolve) => ws.once('close', resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(await names(mine), ['vesper_status', 'get_state', 'extrude'], 'its own address keeps them when the tab is gone');
+    const gone = 'No Vesper tab is connected to this address. Open https://h0bb3.github.io/vesper/ in a browser, choose Connect, and keep that tab open.';
+    assert.equal(await say(mine, 'extrude'), gone + ' Then try again.');
+    assert.equal(await say(stranger, 'vesper_status'), gone);
+    const info = await (await fetch(`http://127.0.0.1:${other.port}/Vesper`)).json();
+    assert.equal(info.name, 'vesper-bridge');
+    for (const text of [JSON.stringify(info), JSON.stringify(await mine.listTools()), await (await fetch(at('short'), { method: 'POST', body: '{}' })).text()]) assert.doesNotMatch(text, /corecad/i);
+    await mine.close();
+    await stranger.close();
+  } finally {
+    await other.close();
+  }
+});
+
 test('an unknown tool, a tab that never answers, and a tab that leaves mid-call', async () => {
   let t = await tab({ answer: () => null }).ready;
   const c = await client();
