@@ -46,6 +46,10 @@ def run(p, url='index.html?test=1'):
     def numbers():
         return {n['name']: n for n in call('get_state').get('numbers', [])}
 
+    def aligned_names():
+        left = p.js('''[...document.querySelectorAll('.number-row .tree-name')].map(e => e.getBoundingClientRect().left)''')
+        assert len(set(left)) == 1, left
+
     def editing(name, value, uses):
         p.wait(f'document.activeElement.matches(\'[data-number="{name}"] #number-input\')')
         shown = p.js('''(() => {
@@ -164,6 +168,7 @@ def run(p, url='index.html?test=1'):
     long_name = 'socket_with_clearance_on_both_long_sides'
     call('set_number', name='socket', rename=long_name)
     editing('clearance', '0.25', numbers()['clearance']['used_by'])
+    aligned_names()
     assert p.js('document.activeElement.selectionStart === 3 && document.activeElement.selectionEnd === 3')
     assert long_name in p.js('document.getElementById("number-uses").textContent')
     # The next row must stay under the pointer until the button is released.
@@ -174,7 +179,6 @@ def run(p, url='index.html?test=1'):
     editing('wall', '3', by['wall']['used_by'])
     p.key('Escape')
     closed('wall')
-    assert call('undo')['undone'] == f'Rename socket to {long_name}'
     step('direct uses under the field, Tab, Enter, Esc, a long renamed formula, caret and history kept')
 
     # ---- the same list by touch in the dark drawer
@@ -185,6 +189,7 @@ def run(p, url='index.html?test=1'):
     p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
     p.tap('[data-number="wall"]')
     editing('wall', '3', by['wall']['used_by'])
+    aligned_names()
     p.screenshot(shots / 'numbers_wall_phone.png')
     p.type('unknown + 1')
     p.key('Enter')
@@ -197,6 +202,7 @@ def run(p, url='index.html?test=1'):
     p.call('Emulation.setTouchEmulationEnabled', enabled=False)
     p.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
     p.click('#theme-button')
+    assert call('undo')['undone'] == f'Rename socket to {long_name}'
     assert call('get_document') == before
     step('phone drawer: a tap shows every use, a refused formula keeps its text and focus')
 

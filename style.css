@@ -1362,6 +1362,15 @@ main {
   color: light-dark(#7c9795, #6f8987);
   text-align: center;
 }
+@media (max-width: 760px), (any-pointer: coarse) {
+  /* Use the 6px gap on each side so the button still takes the same space as the 14px spacer. */
+  .part-row button.twist {
+    min-width: 26px;
+    min-height: 30px;
+    margin: -6px;
+    font-size: 14px;
+  }
+}
 .part-row.used .tree-name,
 .part-row.used .feature-symbol,
 .part-row.hidden-part .tree-name,
@@ -1774,6 +1783,7 @@ main {
 }
 /* A named number: its name, the formula it is worked out from, its value; typed over in place. */
 .number-row .feature-symbol {
+  flex-shrink: 0;
   font-weight: 600;
 }
 .number-row .tree-name {

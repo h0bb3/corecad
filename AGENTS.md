@@ -23,11 +23,13 @@ This describes the existing routine. It grants no permission of its own, and an 
 
   Ask the ringmaster once, with the context needed to decide.
 
-## The project tree (t1009, t1014)
+## The project tree (t1009, t1014, t1035)
 
 - Folding a part hides only its history. Its children still have rows. A folded group hides the rows below it too. Count each failing feature once at the outermost folded group hiding it, otherwise at its own folded part. Use the same build result as the feature rows, including during preview. A linked copy has no history to count.
 - NUMBERS shows the saved direct uses from `numberRows(doc).used_by` while a value is being edited. Typing leaves them alone. A rebuild can replace the field before the person finishes typing, so preserve the text and caret. When switching numbers, closing the first editor on mouse press would move the next row before the click lands.
-- Exercise both in `tools/e2e_more.py` and `tools/e2e_numbers.py` with a fresh browser profile. Both accept the page address with `?test=1`.
+- A build can finish with failed features and an empty `state.error`. After building, the status dot follows the count in the attention message. Feature failures alone do not call for Retry.
+- Keep names in NUMBERS aligned even during editing. On touchscreens a tap just outside the fold button selects the part. Use the gaps around the arrow to enlarge the target while keeping the part aligned with a linked copy that has no button.
+- Exercise the tree in `tools/e2e_more.py` and `tools/e2e_numbers.py` with a fresh browser profile. Both accept the page address with `?test=1`.
 
 ## The page's address (t889)
 

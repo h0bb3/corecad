@@ -88,6 +88,17 @@ def run(p, url='index.html?test=1'):
         })''')
         assert found == ([[part, label, 'false', True]] if part else []), found
 
+    def status(text, error):
+        shown = p.js('''[document.getElementById('status').textContent, !!document.querySelector('#status-dot.error')]''')
+        assert shown == [text, error], shown
+
+    def tap_twist(selector):
+        x, y, w, h = p.rect(selector)
+        assert w >= 24 and h >= 24, (selector, w, h)
+        # A tap near the corner, outside the old arrow, must not select the row.
+        p.call('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=x + 2, y=y + 2)])
+        p.call('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+
     plate = call('get_document')
     parent = call('copy_part', part='o1')['part']['id']
     group = call('add_group')['part']['id']
@@ -99,6 +110,7 @@ def run(p, url='index.html?test=1'):
     p.click(f'[data-twist="{parent}"]')
     p.click('[data-feature="f3"]'); p.click('[data-action="suppress"]'); wait()
     assert p.js('corecad.build.features[3].status') == 'error'
+    status('1 feature needs attention', True)
     hidden()
     p.click(fold_part)
     hidden('o1')
@@ -117,10 +129,12 @@ def run(p, url='index.html?test=1'):
     p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
     hidden(group)
     p.screenshot('.scratch/e2e-more-group-phone.png')
-    p.tap(fold_group)
+    tap_twist(fold_group)
     p.wait('!!document.querySelector(\'[data-part="o1"]\')')
     hidden('o1')
-    p.tap(fold_part)
+    # The larger button takes no more room than the spacer on the linked copy.
+    assert p.rect('[data-part="o1"] .feature-symbol')[0] == p.rect(f'[data-part="{sibling}"] .feature-symbol')[0]
+    tap_twist(fold_part)
     p.wait('!!document.querySelector(\'[data-feature="f4"].error\')')
     hidden()
     assert p.js('!!document.querySelector(\'[data-feature="f3"].selected\')')
@@ -131,6 +145,7 @@ def run(p, url='index.html?test=1'):
     p.click('#theme-button')
     p.click('[data-action="suppress"]'); wait()
     assert p.js('corecad.build.features.every(f=>f.status==="ok")')
+    status('Ready', False)
     p.click(fold_group)
     hidden()
     p.key('z', modifiers=2); wait()
@@ -142,6 +157,7 @@ def run(p, url='index.html?test=1'):
     p.click('[data-feature="f2"]'); p.click('[data-action="suppress"]'); wait()
     p.click(fold_group)
     hidden(group, '2 hidden errors')
+    status('2 features need attention', True)
     p.key('z', modifiers=2); wait()
     hidden()
     p.click(fold_group)

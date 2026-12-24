@@ -2191,10 +2191,10 @@ store.subscribe((state) => {
     if (noteDraft && !noteById(state.doc, noteDraft.id)) noteDraft = null;
   }
   renderWelcome(state);
-  id('status-dot').className = 'status-dot' + (state.busy ? ' busy' : state.error ? ' error' : '');
+  const failed = state.build?.features.filter((f) => f.status === 'error').length ?? 0;
+  id('status-dot').className = 'status-dot' + (state.busy ? ' busy' : state.error || failed ? ' error' : '');
   id('stop').hidden = !state.busy || !state.kernelReady;
   id('retry').hidden = state.kernelReady && !state.error;
-  const failed = state.build?.features.filter((f) => f.status === 'error').length ?? 0;
   id('status').textContent = state.busy
     ? state.progress
       ? `Building ${
