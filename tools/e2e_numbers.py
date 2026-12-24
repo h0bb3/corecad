@@ -10,6 +10,7 @@ number on the model given a formula, a sketch's dimension given one in its dialo
 import json
 import math
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -180,6 +181,20 @@ def run(p, url='index.html?test=1'):
     p.key('Escape')
     closed('wall')
     step('direct uses under the field, Tab, Enter, Esc, a long renamed formula, caret and history kept')
+
+    # ---- the window becomes narrow and wide again round a half typed number
+    p.click('[data-number="wall"]')
+    editing('wall', '3', by['wall']['used_by'])
+    p.type('2.5 + 0.3')
+    for width in (700, 1440):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=900, deviceScaleFactor=1, mobile=False)
+        p.wait(f'innerWidth === {width} && document.body.classList.contains("tree-open")')
+        time.sleep(.3)
+        editing('wall', '2.5 + 0.3', by['wall']['used_by'])
+        assert p.rect('#number-input')[0] >= 0, 'the number being typed is in sight'
+    p.key('Escape')
+    closed('wall')
+    p.js('document.body.classList.contains("tree-open") && document.querySelector("#tree-toggle").click()')
 
     # ---- the same list by touch in the dark drawer
     p.click('#theme-button')

@@ -107,6 +107,60 @@ def run(p):
     p.call('Emulation.clearDeviceMetricsOverride')
     step('the heading of the tree keeps its height; on a phone the whole bar of the cut can be reached')
 
+    # ---- Tab and Shift+Tab pass the tree while it is put away, and reach it when it is shown (t1056)
+    in_tree = '!!document.activeElement.closest(".browser")'
+    in_sight = '''(() => { const e = document.activeElement, r = e.getBoundingClientRect();
+      return e === document.body || (r.right > 0 && r.left < innerWidth && getComputedStyle(e).visibility === 'visible'); })()'''
+
+    def size(width, height=820, mobile=False):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
+        p.wait(f'innerWidth === {width}')
+        # the page hears of its new width with the next frame it draws, which takes a while without a graphics card
+        p.wait('document.querySelector(".browser").inert === (innerWidth <= 760 && !document.body.classList.contains("tree-open"))')
+        time.sleep(.3)  # the drawer slides for 0.18 s
+
+    def reaches(back=False):
+        """Whether the tree gets the focus on the way between the bar above it and the model."""
+        p.js('document.querySelector("%s").focus()' % ('#viewport canvas[tabindex]' if back else '#tree-toggle'))
+        assert not p.js(in_tree)
+        for _ in range(80):
+            p.key('Tab', modifiers=8 if back else 0)
+            assert p.js(in_sight), p.js('document.activeElement.outerHTML.slice(0, 200)')
+            if p.js(in_tree):
+                return True
+            if p.js('document.activeElement.matches("%s")' % ('#tree-toggle' if back else '#viewport canvas[tabindex]')):
+                return False
+        raise AssertionError('Tab came neither to the tree nor past it')
+
+    for width, height, mobile in ((700, 820, False), (390, 844, True)):
+        size(width, height, mobile)
+        assert not reaches() and not reaches(back=True), f'the closed tree takes the focus at {width} px'
+        p.click('#tree-toggle')
+        p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
+        assert reaches() and reaches(back=True), f'the open tree cannot be reached at {width} px'
+        p.js('document.querySelector("#tree-toggle").click()')  # closed with the focus still in it
+        assert p.js('document.activeElement.id') == 'tree-toggle', p.js('document.activeElement.outerHTML.slice(0, 200)')
+        p.js('document.querySelector("#viewport canvas[tabindex]").focus()')
+        p.key('Tab', modifiers=8)  # before it has slid out
+        assert not p.js(in_tree), 'the tree takes the focus while it slides out'
+        time.sleep(.3)
+        assert not reaches()
+    size(1000)
+    # No button for the drawer here: start from the canvas and come back.
+    p.js('document.querySelector("#viewport canvas[tabindex]").focus()')
+    for _ in range(80):
+        p.key('Tab', modifiers=8)
+        if p.js(in_tree):
+            break
+    assert p.js(in_tree), 'the tree beside the model can be reached in a wide window'
+    size(700)
+    assert p.js('document.activeElement.id') == 'tree-toggle', 'the window became narrow round the focus'
+    p.js('document.activeElement.blur()')
+    p.call('Emulation.clearDeviceMetricsOverride')
+    p.wait('innerWidth > 1000')
+    settle(.3)
+    step('Tab passes the closed tree and reaches the open one; the focus is not lost when it is put away')
+
     first = doc['meta']['id']
     p.click('[data-action="close-example"]')
     assert not shown('#example-note')

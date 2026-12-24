@@ -2506,3 +2506,15 @@ fail on 0.6.2.
   that the tab must be connected and **Show code for the watching page** chosen.
 
 Verification: `tools/e2e_example.py`, at 320, 390 and 700 px and on desktop.
+
+## Tab passes the closed tree (2026-12-25)
+
+In a narrow window Tab went into the tree of parts while it was put away, on
+to buttons outside the screen. The closed drawer takes no focus now. Open, or
+beside the model in a wide window, it is reached as before. When it is put
+away with the focus in it, the **Parts** button gets the focus. A window made
+narrow while a number is typed in the tree opens the drawer and keeps the text.
+
+Verification: `tools/e2e_example.py`, with Tab and Shift+Tab at 700 × 820 and
+390 × 844, also while the drawer slides, and a window made narrow with the
+focus in the tree; `tools/e2e_numbers.py`, the same with a number half typed.

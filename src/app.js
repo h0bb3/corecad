@@ -5732,11 +5732,23 @@ function copyAddress(forAgent = false) {
     () => toast('Could not copy: select the address and copy it yourself.')
   );
 }
-/** Opens or closes the tree of parts where it is a drawer (a phone). */
+const narrow = matchMedia('(max-width: 760px)'); // where style.css makes the tree a drawer
+/** Opens or closes the tree of parts where it is a drawer (a phone). Closed it is inert, at once and not when
+ *  it has slid out: Tab passes it, and the button that opens it takes the focus that was in it. */
 function setTree(open) {
+  const tree = $('.browser'),
+    toggle = id('tree-toggle'),
+    away = narrow.matches && !open;
   document.body.classList.toggle('tree-open', open);
-  id('tree-toggle')?.setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-expanded', String(open));
+  if (away && tree.contains(document.activeElement)) toggle.focus({ preventScroll: true });
+  tree.inert = away;
 }
+// The window became narrow or wide. A number being typed in the tree stays in sight: a lost focus would drop it.
+narrow.addEventListener('change', () =>
+  setTree(document.body.classList.contains('tree-open') || (narrow.matches && document.activeElement?.id === 'number-input'))
+);
+setTree(false);
 // a finger or a click on the model closes the drawer
 document.addEventListener('pointerdown', (e) => {
   if (document.body.classList.contains('tree-open') && e.target.closest?.('#viewport')) setTree(false);

@@ -29,6 +29,7 @@ This describes the existing routine. It grants no permission of its own, and an 
 - NUMBERS shows the saved direct uses from `numberRows(doc).used_by` while a value is being edited. Typing leaves them alone. A rebuild can replace the field before the person finishes typing, so preserve the text and caret. When switching numbers, closing the first editor on mouse press would move the next row before the click lands.
 - A build can finish with failed features and an empty `state.error`. After building, the status dot follows the count in the attention message. Feature failures alone do not call for Retry.
 - Keep names in NUMBERS aligned even during editing. On touchscreens a tap just outside the fold button selects the part. Use the gaps around the arrow to enlarge the target while keeping the part aligned with a linked copy that has no button.
+- Where the tree is a drawer (760 px and narrower) the closed one is `inert`, so Tab passes it from the moment it begins to close. Open and close it only through `setTree()`, which also gives the focus in it to the Parts button. A window that becomes narrow while a number is typed opens the drawer, since losing the focus drops the draft. The width stands both in `style.css` and in `narrow` in `src/app.js`. Tested in `tools/e2e_example.py` and `tools/e2e_numbers.py` (t1056).
 - Exercise the tree in `tools/e2e_more.py` and `tools/e2e_numbers.py` with a fresh browser profile. Both accept the page address with `?test=1`.
 
 ## The page's address (t889)
