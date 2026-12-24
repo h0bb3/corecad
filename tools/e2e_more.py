@@ -1,12 +1,13 @@
 """Secondary mouse/keyboard flows: dragging, arcs, holes, chamfers and files."""
 import json
 import math
+import sys
 import time
 from pathlib import Path
 from browser import Browser, ROOT
 
 
-def run(p):
+def run(p, url='index.html?test=1'):
     def wait(expr='!corecad.busy', timeout=25):
         return p.wait('window.corecad && (' + expr + ')', timeout=timeout)
 
@@ -23,7 +24,7 @@ def run(p):
     def fresh():
         p.click('[data-action="new"]'); p.click('[data-modal="new"]'); wait()
 
-    p.goto('index.html?test=1')
+    p.goto(url)
     wait('window.corecadReady && !corecad.busy', 40)
     fresh()
     p.click('[data-plane="XZ"]')
@@ -74,18 +75,89 @@ def run(p):
     p.screenshot('.scratch/e2e-more-hole-chamfer.png')
     print('PASS typed rectangle, editable dimensions, blind hole and rim chamfer')
 
-    # Suppression causes an explicit lost reference; enabling the hole repairs it.
+    # A folded part still shows its children. The linked sibling has no history of its own.
+    def call(command, **args):
+        result = p.js(f'corecad.run({json.dumps(command)}, {json.dumps(args)})')
+        assert result['ok'], result.get('error')
+        return result['result']
+
+    def hidden(part=None, label='1 hidden error'):
+        found = p.js('''[...document.querySelectorAll('.hidden-errors')].map(e => {
+            const row = e.closest('[data-part]'), twist = row.querySelector('[data-twist]');
+            return [row.dataset.part, e.innerText, twist.ariaExpanded, twist.getAttribute('aria-describedby') === e.id];
+        })''')
+        assert found == ([[part, label, 'false', True]] if part else []), found
+
+    plate = call('get_document')
+    parent = call('copy_part', part='o1')['part']['id']
+    group = call('add_group')['part']['id']
+    call('move_part', part=group, parent=parent)
+    call('move_part', part='o1', parent=group)
+    sibling = call('copy_part', part='o1', linked=True)['part']['id']
+    fold_part = '[data-twist="o1"]'
+    fold_group = f'[data-twist="{group}"]'
+    p.click(f'[data-twist="{parent}"]')
     p.click('[data-feature="f3"]'); p.click('[data-action="suppress"]'); wait()
     assert p.js('corecad.build.features[3].status') == 'error'
+    hidden()
+    p.click(fold_part)
+    hidden('o1')
+    assert p.js(f'!!document.querySelector(\'[data-part="{sibling}"]\') && !document.querySelector(\'[data-feature="f4"]\')')
+    p.screenshot('.scratch/e2e-more-part-error.png')
+    p.click(fold_group)
+    hidden(group)
+    assert not p.js('!!document.querySelector(\'[data-part="o1"]\')')
+    p.screenshot('.scratch/e2e-more-group-error.png')
+
+    # Follow the same error through the drawer, in the other theme.
+    p.click('#theme-button')
+    p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=1, mobile=True)
+    p.call('Emulation.setTouchEmulationEnabled', enabled=True)
+    p.tap('#tree-toggle')
+    p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
+    hidden(group)
+    p.screenshot('.scratch/e2e-more-group-phone.png')
+    p.tap(fold_group)
+    p.wait('!!document.querySelector(\'[data-part="o1"]\')')
+    hidden('o1')
+    p.tap(fold_part)
+    p.wait('!!document.querySelector(\'[data-feature="f4"].error\')')
+    hidden()
+    assert p.js('!!document.querySelector(\'[data-feature="f3"].selected\')')
+    p.tap('#tree-toggle')
+    p.wait('!document.body.classList.contains("tree-open")')
+    p.call('Emulation.setTouchEmulationEnabled', enabled=False)
+    p.call('Emulation.setDeviceMetricsOverride', width=1440, height=960, deviceScaleFactor=1, mobile=False)
+    p.click('#theme-button')
     p.click('[data-action="suppress"]'); wait()
     assert p.js('corecad.build.features.every(f=>f.status==="ok")')
-    p.click('[data-feature="f4"]'); p.click('[data-action="edit-feature"]')
+    p.click(fold_group)
+    hidden()
+    p.key('z', modifiers=2); wait()
+    hidden(group)
+    p.key('y', modifiers=2); wait()
+    hidden()
+    p.click(fold_group)
+    # Without the plate both the hole and its rim fail, each just once.
+    p.click('[data-feature="f2"]'); p.click('[data-action="suppress"]'); wait()
+    p.click(fold_group)
+    hidden(group, '2 hidden errors')
+    p.key('z', modifiers=2); wait()
+    hidden()
+    p.click(fold_group)
+    print('PASS folded histories, group, linked sibling, phone drawer, selection, repair and undo/redo')
+
+    p.click('[data-feature="f4"]'); p.click(fold_part); p.click('[data-action="edit-feature"]')
     fill('#blend-size', 30)
     wait('!corecad.busy && corecad.build.tag===JSON.stringify(corecad.draft)')
     assert p.js('document.getElementById("apply-feature").disabled')
     assert p.js('!document.getElementById("preview-error").hidden')
+    hidden('o1')
     p.key('Escape'); wait('!corecad.busy && !corecad.editing')
+    hidden()
+    p.click(fold_part)
     assert abs(p.js('corecad.build.bodies[0].volume') - expected) < .02
+    call('load_document', document=plate)
     print('PASS lost-reference warnings and failed blend cancellation')
 
     # Actual download and file-input reopen, separate from autosave.
@@ -136,7 +208,7 @@ def run(p):
 if __name__ == '__main__':
     with Browser(size=(1440, 960)) as browser:
         try:
-            run(browser.page)
+            run(browser.page, sys.argv[1] if len(sys.argv) > 1 else 'index.html?test=1')
         except Exception:
             p = browser.page
             print('State:', p.js('({doc:window.corecad?.doc,sketch:window.corecad?.sketch,draft:window.corecad?.draft,build:window.corecad?.build?.features,toast:document.getElementById("toast")?.textContent})'))

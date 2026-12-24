@@ -312,6 +312,12 @@ class Page:
             self.down(button, modifiers, c)
             self.up(button, modifiers, c)
 
+    def tap(self, selector):
+        """Tap the middle of a control with touch emulation enabled."""
+        x, y = self.centre(selector)
+        self.call('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=x, y=y)])
+        self.call('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+
     def drag(self, x0, y0, x1, y1, steps=12, button='left', modifiers=0):
         self.move(x0, y0, modifiers=modifiers)
         self.down(button, modifiers)

@@ -23,6 +23,12 @@ This describes the existing routine. It grants no permission of its own, and an 
 
   Ask the ringmaster once, with the context needed to decide.
 
+## The project tree (t1009, t1014)
+
+- Folding a part hides only its history. Its children still have rows. A folded group hides the rows below it too. Count each failing feature once at the outermost folded group hiding it, otherwise at its own folded part. Use the same build result as the feature rows, including during preview. A linked copy has no history to count.
+- NUMBERS shows the saved direct uses from `numberRows(doc).used_by` while a value is being edited. Typing leaves them alone. A rebuild can replace the field before the person finishes typing, so preserve the text and caret. When switching numbers, closing the first editor on mouse press would move the next row before the click lands.
+- Exercise both in `tools/e2e_more.py` and `tools/e2e_numbers.py` with a fresh browser profile. Both accept the page address with `?test=1`.
+
 ## The page's address (t889)
 
 - CoreCAD lives at https://corecad.vibedit.app/, an origin no other site shares. vibedit serves the page's files from the checkout the cloud uses (cron, 15 minutes), so a new top-level page file must also be listed there (`src/server.js`). Browser storage belongs to an origin: at the old address, https://h0bb3.github.io/corecad/, every other Pages site of the account can read and write it.

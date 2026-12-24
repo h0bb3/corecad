@@ -1400,6 +1400,19 @@ main {
   white-space: nowrap;
   min-width: 3em;
 }
+.part-problem {
+  flex: 1;
+  min-width: 3em;
+}
+.part-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hidden-errors {
+  font-size: 11px;
+  color: light-dark(#a3342a, #f0a59c);
+}
 .part-note {
   flex-shrink: 2;
 }
@@ -1763,6 +1776,10 @@ main {
 .number-row .feature-symbol {
   font-weight: 600;
 }
+.number-row .tree-name {
+  flex: 1 0 auto;
+  max-width: 45%;
+}
 .number-row .part-note {
   margin-left: auto;
   max-width: 50%;
@@ -1784,6 +1801,29 @@ main {
   width: 60%;
   font: 12px 'SFMono-Regular', Consolas, monospace;
   padding: 2px 6px;
+}
+.number-editor {
+  background: light-dark(#e7f2ee, #1f2d28);
+}
+.number-editor .tree-name,
+#number-uses {
+  overflow-wrap: anywhere;
+}
+#number-uses {
+  padding: 0 16px 10px 20px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: light-dark(#4b625a, #a7bdb3);
+}
+#number-uses strong {
+  font-weight: 600;
+}
+#number-uses ul {
+  padding-left: 16px;
+  margin: 2px 0 0;
+}
+#number-uses li::marker {
+  color: var(--accent);
 }
 
 .sheet-bar select {

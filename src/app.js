@@ -1621,12 +1621,12 @@ function renderBrowser() {
     );
     return;
   }
-  const results = store.state.build?.features ?? [],
+  const results = new Map(store.state.build?.features.map((r) => [r.id, r])),
     bodies = store.state.build?.bodies ?? [],
     used = usedParts(),
     symbols = { import: '⇩', sketch: '▱', extrude: '⬡', revolve: '◔', hole: '⊙', fillet: '◜', chamfer: '◩', shell: '◫', mirror: '◧', sweep: '⌇', loft: '⏢', box: '▣', cylinder: '◎', sphere: '●', combine: '◐' };
   const featureRow = (f, depth) => {
-    const r = results.find((r) => r.id === f.id);
+    const r = results.get(f.id);
     return `<button class="tree-row ${selectedFeature === f.id ? 'selected' : ''} ${
       r?.status ?? ''
     }" style="--depth:${depth}" data-feature="${f.id}" title="${esc(
@@ -1635,9 +1635,19 @@ function renderBrowser() {
       f.name
     )}</span><span class="dot"></span></button>`;
   };
-  // Every part with its own history under it; a part's children are indented under it.
+  // Only groups fold their children away. Count each feature at the outermost folded
+  // group hiding it, or at its own part if just its history is folded.
+  const foldedGroup = (id) => collapsed.has(id) && partById(doc, id)?.group,
+    hiddenErrors = new Map();
+  if (collapsed.size) {
+    for (const f of doc.features) {
+      if (results.get(f.id)?.status !== 'error') continue;
+      const row = ancestorsOf(doc, f.part).findLast(foldedGroup) ?? f.part;
+      if (collapsed.has(row)) hiddenErrors.set(row, (hiddenErrors.get(row) ?? 0) + 1);
+    }
+  }
   const partRows = treeOrder(doc)
-    .filter(({ part: p }) => !ancestorsOf(doc, p.id).some((a) => collapsed.has(a) && partById(doc, a)?.group))
+    .filter(({ part: p }) => !ancestorsOf(doc, p.id).some(foldedGroup))
     .map(({ part: p, depth }) => {
       const fs = featuresOf(doc, p.id),
         own = bodies.filter((b) => b.part === p.id),
@@ -1662,7 +1672,10 @@ function renderBrowser() {
           : 'original is gone'
         : '';
       const pinned = p.pin ? 'pinned to ' + (partById(doc, p.pin.on.part)?.name ?? '?') : '';
-      const note = [said, moved, pinned].filter(Boolean).join(' · ');
+      const note = [said, moved, pinned].filter(Boolean).join(' · '),
+        caption = `<span class="tree-name">${esc(p.name)}</span>${note ? `<span class="part-note">${esc(note)}</span>` : ''}`,
+        errors = hiddenErrors.get(p.id),
+        twist = `${open ? 'Fold away' : 'Show'} ${p.group ? 'what is in this group' : 'the history of this part'}`;
       return (
         `<div role="button" tabindex="0" draggable="true" class="tree-row part-row ${
           !selectedFeature && selectedPart === p.id ? 'selected' : ''
@@ -1674,13 +1687,15 @@ function renderBrowser() {
           p.group ? 'A group: click to select, double-click to place it, drag parts onto it to put them in' : 'Click to select, double-click to place it, drag onto another part to put it under that'
         }${p.description ? esc('\n\n' + p.description) : ''}">${
           fs.length || inside
-            ? `<button class="twist" data-twist="${p.id}" title="${open ? 'Fold away' : 'Show'} ${
-                p.group ? 'what is in this group' : 'the history of this part'
-              }">${open ? '▾' : '▸'}</button>`
+            ? `<button class="twist" data-twist="${p.id}" title="${twist}" aria-label="${twist}" aria-expanded="${open}"${
+                errors ? ` aria-describedby="errors-${p.id}"` : ''
+              }>${open ? '▾' : '▸'}</button>`
             : '<span class="twist"></span>'
-        }<span class="feature-symbol">${p.source ? '⇲' : p.group ? '▤' : p.link ? '⧉' : fs.length ? '⬢' : '▢'}</span><span class="tree-name">${esc(
-          p.name
-        )}</span>${note ? `<span class="part-note">${esc(note)}</span>` : ''}<button class="swatch" data-part-colour="${
+        }<span class="feature-symbol">${p.source ? '⇲' : p.group ? '▤' : p.link ? '⧉' : fs.length ? '⬢' : '▢'}</span>${
+          errors
+            ? `<span class="part-problem"><span class="part-caption">${caption}</span><span class="hidden-errors" id="errors-${p.id}">${errors} hidden error${errors === 1 ? '' : 's'}</span></span>`
+            : caption
+        }<button class="swatch" data-part-colour="${
           p.id
         }" style="--c:${p.color ?? 'transparent'}" title="The colour of this part: click to change it"></button><button class="eye" data-part-eye="${
           p.id
@@ -1709,6 +1724,7 @@ function renderBrowser() {
       );
     })
     .join('');
+  const previousInput = id('number-input');
   box.innerHTML = `<div class="tree-section"><div class="group-title">ORIGIN <button class="eye" data-action="planes" title="Show or hide the three origin planes">◇</button></div>${[
     'XY',
     'XZ',
@@ -1741,7 +1757,7 @@ function renderBrowser() {
       ? '<div class="browser-note">History is rolled back.<br><button data-action="end-history" title="Rebuild through the last feature">Return to end</button></div>'
       : ''
   }`;
-  if (numberEdit) wireNumberInput();
+  if (numberEdit) wireNumberInput(previousInput);
   renderFeatureActions();
 }
 // ------------------------------------------------------------------ notes on the model
@@ -2004,6 +2020,11 @@ function notesSection(doc) {
 // ------------------------------------------------------------------ named numbers in the list
 /** The named number being typed over in the list, and what has been typed: { name, text, busy }. */
 let numberEdit = null;
+// Keep the row under the pointer until the click. Blurring first would close the list of uses
+// and move the next number away between the press and the release.
+id('browser-content').addEventListener('mousedown', (e) => {
+  if (numberEdit && e.target.closest('button[data-number], #number-uses')) e.preventDefault();
+});
 /** The project's named numbers, each with its value and the formula it is worked out from; one may be typed over. */
 function numbersSection(doc) {
   const rows = numberRows(doc);
@@ -2013,20 +2034,24 @@ function numbersSection(doc) {
       const value = n.value === null ? '?' : fmt(n.value, 4),
         title =
           `${n.name} = ${n.formula ? `${n.formula} = ` : ''}${value}` +
-          (n.used_by.length ? `\nUsed by ${n.used_by.join(', ')}` : '\nNothing is worked out from it yet') +
+          (n.used_by.length ? `\nUsed by ${n.used_by.join(', ')}` : '\nNot used yet.') +
           '\nClick to change it: type a number, or a formula of the other numbers' +
-          (n.description ? '\n\n' + n.description : '');
-      return `<div role="button" tabindex="0" class="tree-row number-row" data-number="${esc(n.name)}" title="${esc(title)}"><span class="feature-symbol">#</span><span class="tree-name">${esc(
-        n.name
-      )}</span>${
-        numberEdit?.name === n.name
-          ? `<input id="number-input" class="number-input" autocomplete="off" spellcheck="false" title="A number, or a formula of the other named numbers (+ - * / and brackets) · Enter applies it, Esc leaves it">`
-          : `${n.formula ? `<span class="part-note">= ${esc(n.formula)}</span>` : ''}<span class="number-value">${value}</span>`
-      }</div>`;
+          (n.description ? '\n\n' + n.description : ''),
+        row = `class="tree-row number-row" data-number="${esc(n.name)}" title="${esc(title)}"`,
+        name = `<span class="feature-symbol" aria-hidden="true">#</span><span class="tree-name">${esc(n.name)}</span>`;
+      if (numberEdit?.name === n.name) {
+        const uses = n.used_by.length
+          ? `<strong>Used by</strong><ul>${n.used_by.map((use) => `<li>${esc(use)}</li>`).join('')}</ul>`
+          : 'Not used yet.';
+        return `<div class="number-editor"><label ${row}>${name}<input id="number-input" class="number-input" aria-describedby="number-uses" autocomplete="off" spellcheck="false" title="A number, or a formula of the other named numbers (+ - * / and brackets) · Enter applies it, Esc leaves it"></label><div id="number-uses">${uses}</div></div>`;
+      }
+      return `<button ${row}>${name}${
+        n.formula ? `<span class="part-note">= ${esc(n.formula)}</span>` : ''
+      }<span class="number-value">${value}</span></button>`;
     })
     .join('')}</div>`;
 }
-function wireNumberInput() {
+function wireNumberInput(previous) {
   const input = id('number-input');
   if (!input) {
     numberEdit = null;
@@ -2036,16 +2061,30 @@ function wireNumberInput() {
   input.addEventListener('input', () => numberEdit && (numberEdit.text = input.value));
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === 'Enter') applyNumberEdit();
-    else if (e.key === 'Escape') closeNumberEdit();
+    if (e.key === 'Enter') {
+      e.preventDefault(); // do not also activate the button that gets focus back
+      if (!numberEdit.busy) applyNumberEdit();
+    } else if (e.key === 'Escape') closeNumberEdit();
   });
-  input.addEventListener('blur', () => numberEdit && !numberEdit.busy && setTimeout(() => numberEdit && !numberEdit.busy && document.activeElement !== id('number-input') && closeNumberEdit()));
+  input.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (input.isConnected && numberEdit && !numberEdit.busy && document.activeElement !== input) closeNumberEdit();
+    });
+  });
   input.focus();
-  input.select();
+  // A build can redraw the list in the middle of typing. Select everything only on first opening.
+  if (previous?.closest('[data-number]')?.dataset.number === numberEdit.name)
+    input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
+  else {
+    input.select();
+    input.closest('.number-editor').scrollIntoView({ block: 'nearest' });
+  }
 }
 function closeNumberEdit() {
+  const focus = document.activeElement.closest('[data-number]')?.dataset.number;
   numberEdit = null;
   renderBrowser();
+  if (focus) $(`[data-number="${focus}"]`)?.focus({ preventScroll: true });
 }
 async function applyNumberEdit() {
   const { name } = numberEdit,
@@ -2167,7 +2206,7 @@ store.subscribe((state) => {
     : state.error
     ? 'Geometry unavailable · ' + state.error
     : failed
-    ? `${failed} feature${failed === 1 ? '' : 's'} need attention`
+    ? `${failed} ${failed === 1 ? 'feature needs' : 'features need'} attention`
     : editor
     ? editor.instruction
     : 'Ready';
@@ -4042,7 +4081,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.number !== undefined) {
-    if (e.target.closest('#number-input') || numberEdit?.busy) return;
+    if (numberEdit?.name === d.number || numberEdit?.busy) return;
     const n = numberByName(store.state.doc, d.number);
     if (!n) return;
     numberEdit = { name: n.name, text: typeof n.value === 'string' ? n.value : fmt(n.value, 6), busy: false };

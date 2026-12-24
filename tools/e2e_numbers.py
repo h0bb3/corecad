@@ -46,6 +46,21 @@ def run(p, url='index.html?test=1'):
     def numbers():
         return {n['name']: n for n in call('get_state').get('numbers', [])}
 
+    def editing(name, value, uses):
+        p.wait(f'document.activeElement.matches(\'[data-number="{name}"] #number-input\')')
+        shown = p.js('''(() => {
+            const input = document.activeElement, info = document.getElementById(input.getAttribute('aria-describedby'));
+            return [input.value, info.querySelector('strong')?.innerText ?? info.innerText,
+                    [...info.querySelectorAll('li')].map(e => e.innerText),
+                    info.getBoundingClientRect().top >= input.getBoundingClientRect().bottom,
+                    info.scrollWidth <= info.clientWidth && info.clientWidth > 0];
+        })()''')
+        assert shown == [value, 'Used by' if uses else 'Not used yet.', uses, True, True], shown
+
+    def closed(focus):
+        p.wait('!document.querySelector("#number-input, #number-uses")')
+        assert p.js('document.activeElement.dataset.number') == focus
+
     def dim(sketch, kind, value):
         return next(d for d in call('get_sketch', sketch=sketch)['dimensions'] if d['type'] == kind and abs(d['value'] - value) < 1e-6)
 
@@ -125,14 +140,84 @@ def run(p, url='index.html?test=1'):
     call('undo')
     step('the tail made longer: both parts follow, one undo step; a number the model cannot take is refused with the reason')
 
+    # ---- read the direct uses without changing the model or losing the redo step
+    before = call('get_document')
+    assert 'the number socket' in by['clearance']['used_by']
+    p.click('[data-number="clearance"]')
+    editing('clearance', '0.2', by['clearance']['used_by'])
+    p.screenshot(shots / 'numbers_clearance.png')
+    p.key('Tab')
+    closed('wall')
+    p.key('Enter')
+    editing('wall', '3', by['wall']['used_by'])
+    p.screenshot(shots / 'numbers_wall.png')
+    p.type('depth / 4')
+    editing('wall', 'depth / 4', by['wall']['used_by'])
+    p.key('Escape')
+    closed('wall')
+    assert call('get_document') == before and call('get_state')['can_redo']
+
+    # While the person types, an agent renames a formula that uses this number.
+    p.click('[data-number="clearance"]')
+    p.type('0.25')
+    p.key('ArrowLeft')
+    long_name = 'socket_with_clearance_on_both_long_sides'
+    call('set_number', name='socket', rename=long_name)
+    editing('clearance', '0.25', numbers()['clearance']['used_by'])
+    assert p.js('document.activeElement.selectionStart === 3 && document.activeElement.selectionEnd === 3')
+    assert long_name in p.js('document.getElementById("number-uses").textContent')
+    # The next row must stay under the pointer until the button is released.
+    p.move(*p.centre('[data-number="wall"]'))
+    p.down()
+    p.js('new Promise(resolve => setTimeout(resolve, 0))')
+    p.up()
+    editing('wall', '3', by['wall']['used_by'])
+    p.key('Escape')
+    closed('wall')
+    assert call('undo')['undone'] == f'Rename socket to {long_name}'
+    step('direct uses under the field, Tab, Enter, Esc, a long renamed formula, caret and history kept')
+
+    # ---- the same list by touch in the dark drawer
+    p.click('#theme-button')
+    p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=1, mobile=True)
+    p.call('Emulation.setTouchEmulationEnabled', enabled=True)
+    p.tap('#tree-toggle')
+    p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
+    p.tap('[data-number="wall"]')
+    editing('wall', '3', by['wall']['used_by'])
+    p.screenshot(shots / 'numbers_wall_phone.png')
+    p.type('unknown + 1')
+    p.key('Enter')
+    p.wait('document.getElementById("toast").textContent.includes(\'There is no number named "unknown"\')')
+    editing('wall', 'unknown + 1', by['wall']['used_by'])
+    p.key('Escape')
+    closed('wall')
+    p.tap('#tree-toggle')
+    p.wait('!document.body.classList.contains("tree-open")')
+    p.call('Emulation.setTouchEmulationEnabled', enabled=False)
+    p.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    p.click('#theme-button')
+    assert call('get_document') == before
+    step('phone drawer: a tap shows every use, a refused formula keeps its text and focus')
+
     # ---- renamed: every formula with it; deleted only when nothing uses it
     call('set_number', name='wall', rename='skin')
     st = call('get_state')
     assert next(f for f in st['features'] if f['id'] == fillet)['formulas'] == {'radius': 'skin / 2'}
     assert dim(h, 'horizontal distance', 36.4)['formula'] == 'socket + 2 * skin'
     assert 'wall' not in numbers() and numbers()['skin']['value'] == 3
+    p.click('[data-number="skin"]')
+    editing('skin', '3', by['wall']['used_by'])
+    p.key('Escape')
+    closed('skin')
     fails('set_number', 'skin is used by', name='skin', value=None)
     call('set_number', name='spare', value=1)
+    p.click('[data-number="spare"]')
+    editing('spare', '1', [])
+    p.key('Enter')
+    closed('spare')
+    assert call('undo')['undone'] == 'New number spare'
+    call('redo')
     assert call('set_number', name='spare', value=None)['deleted'] == 'spare' and 'spare' not in numbers()
     # sizes given as formulas wherever a size is given; a formula of unknown names is refused
     call('edit_feature', id=fillet, radius='skin / 3')
@@ -161,11 +246,12 @@ def run(p, url='index.html?test=1'):
     p.type('tail + nothing')
     p.key('Enter')
     p.wait('document.getElementById("toast").textContent.includes(\'There is no number named "nothing"\')')
-    assert p.js('!!document.getElementById("number-input")'), 'refused: it stays open to be typed again'
+    editing('tail', 'tail + nothing', numbers()['tail']['used_by'])
     p.key('a', modifiers=2)
     p.type('25')
     p.key('Enter')
     p.wait('!corecad.busy && !document.getElementById("number-input") && corecad.doc.numbers.find(n => n.name === "tail").value === 25', timeout=60)
+    closed('tail')
     near(volume(holder), holder_volume(25, r=1), 0.5, what='typed in the list')
     assert call('undo')['undone'] == 'Set tail = 25'
     call('redo')
@@ -236,7 +322,7 @@ def run(p, url='index.html?test=1'):
 
 
 if __name__ == '__main__':
-    with Browser(size=(1400, 900)) as b:
+    with Browser(size=(1440, 900)) as b:
         try:
             run(b.page, sys.argv[1] if len(sys.argv) > 1 else 'index.html?test=1')
         except Exception as e:
