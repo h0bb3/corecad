@@ -313,6 +313,7 @@ main {
 }
 .browser-heading {
   height: 51px;
+  flex: none; /* a long tree scrolls; it does not press this row flat */
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1579,7 +1580,9 @@ main {
   position: absolute;
   top: 56px;
   left: 18px;
+  max-width: calc(100% - 36px);
   display: flex;
+  flex-wrap: wrap; /* a phone: the plane and the slider, and under them the number, Flip and Whole */
   align-items: center;
   z-index: 2;
   padding: 3px 5px;
@@ -1603,15 +1606,25 @@ main {
   background: light-dark(#dfefea, #1f322c);
   color: light-dark(#0e7b68, #68c3ae);
 }
+.sectionbar .bar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
 .sectionbar .bar-label {
   padding: 0 6px 0 4px;
+  white-space: nowrap;
 }
 .sectionbar input[type='range'] {
   width: 170px;
+  min-width: 0;
   margin: 0 8px;
   accent-color: var(--accent);
 }
 .sectionbar .bar-field {
+  padding-left: 4px;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1624,6 +1637,34 @@ main {
 }
 #viewport.sectioning .context-note {
   top: 100px;
+}
+@media (max-width: 760px) {
+  .sectionbar {
+    left: 8px;
+    max-width: calc(100% - 16px);
+  }
+}
+@media (max-width: 560px) {
+  .sectionbar {
+    right: 8px;
+    row-gap: 4px;
+  }
+  .sectionbar .bar-group {
+    flex: 1 1 100%;
+  }
+  .sectionbar button {
+    min-height: 32px;
+    padding: 5px 10px;
+  }
+  .sectionbar input[type='range'] {
+    flex: 1;
+  }
+  .sectionbar .bar-field {
+    margin-right: auto;
+  }
+  #viewport.sectioning .context-note {
+    top: 140px;
+  }
 }
 .dim-input {
   position: absolute;

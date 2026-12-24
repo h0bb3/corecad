@@ -754,9 +754,9 @@ function renderSectionBar() {
   // Built again only when the plane or the reach changes: a slider that is replaced while it is dragged lets go.
   setHTML(
     'sectionbar',
-    `<span class="bar-label">Cut along</span>${Object.keys(SECTION_PLANES)
+    `<span class="bar-group"><span class="bar-label">Cut along</span>${Object.keys(SECTION_PLANES)
       .map((p) => `<button data-action="section-${p}" data-on="${p}" title="Cut along the ${p} plane; the cut moves along ${'xyz'[SECTION_PLANES[p]]}">${p}</button>`)
-      .join('')}<input id="section-slider" type="range" min="${lo}" max="${hi}" step="${step}" title="Where the cut is. Drag here, or drag the arrow on the cut in the view."><label class="bar-field" title="Where the cut is along ${axis}, in mm"><span>${axis} =</span><input id="section-at" inputmode="decimal" title="Where the cut is along ${axis}, in mm. Type a number or arithmetic, then Enter."></label><button data-action="section-flip" data-on="flip" title="Show the other half">Flip</button><button data-action="section-off" title="Put the model back whole">Whole</button>`
+      .join('')}<input id="section-slider" type="range" min="${lo}" max="${hi}" step="${step}" title="Where the cut is. Drag here, or drag the arrow on the cut in the view."></span><span class="bar-group"><label class="bar-field" title="Where the cut is along ${axis}, in mm"><span>${axis} =</span><input id="section-at" inputmode="decimal" title="Where the cut is along ${axis}, in mm. Type a number or arithmetic, then Enter."></label><button data-action="section-flip" data-on="flip" title="Show the other half">Flip</button><button data-action="section-off" title="Put the model back whole">Whole</button></span>`
   );
   for (const b of bar.querySelectorAll('[data-on]')) b.classList.toggle('on', b.dataset.on === 'flip' ? section.flip : b.dataset.on === section.plane);
   id('section-slider').value = section.at;

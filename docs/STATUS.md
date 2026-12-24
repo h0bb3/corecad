@@ -2495,3 +2495,14 @@ a save whose body the host has read already.
 Verification: `test/move.test.html`; `tools/e2e_move.py`, both origins in one
 browser with the relay and its cloud; the relay's tests, of which the new ones
 fail on 0.6.2.
+
+## Small faults of looks (2026-12-24)
+
+- On a phone the bar of a cut ran out of the screen, with the number, **Flip**
+  and **Whole** out of reach. It wraps to two rows now.
+- A long tree pressed the row with PROJECT and mm flat against the toolbar.
+  It keeps its height, and the tree scrolls.
+- The watching page said that the Connect dialog shows a code. It says now
+  that the tab must be connected and **Show code for the watching page** chosen.
+
+Verification: `tools/e2e_example.py`, at 320, 390 and 700 px and on desktop.

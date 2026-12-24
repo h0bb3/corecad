@@ -87,6 +87,26 @@ def run(p):
     p.screenshot(ROOT / '.scratch' / 'e2e_example.png')
     step('a browser that kept no project opens with the engine, cut open, and does not keep it')
 
+    # ---- the long tree does not press its heading flat, and every control of the cut is on the screen of a phone
+    assert p.js('document.querySelector(".browser-heading").offsetHeight') == 51
+    for width in (320, 390, 700):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=844, deviceScaleFactor=1, mobile=True)
+        p.wait(f'innerWidth === {width}')
+        time.sleep(.2)
+        out = p.js('''[...document.querySelectorAll('#sectionbar button, #sectionbar input')].filter((e) => {
+          const r = e.getBoundingClientRect(), on = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return r.left < 0 || r.right > innerWidth || on !== e;
+        }).map((e) => e.id || e.textContent)''')
+        assert not out, f'out of reach at {width} px: {out}'
+    p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=1, mobile=True)
+    flip = p.js('corecad.looking.section.flip')
+    p.click('[data-action="section-flip"]')
+    p.wait(f'corecad.looking.section.flip === {json.dumps(not flip)}', timeout=5)
+    p.click('[data-action="section-flip"]')
+    p.wait(f'corecad.looking.section.flip === {json.dumps(flip)}', timeout=5)
+    p.call('Emulation.clearDeviceMetricsOverride')
+    step('the heading of the tree keeps its height; on a phone the whole bar of the cut can be reached')
+
     first = doc['meta']['id']
     p.click('[data-action="close-example"]')
     assert not shown('#example-note')
