@@ -162,7 +162,8 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   xray = false, // the solids drawn see-through
   sectionDrag = null, // the arrow on the cut, while it is dragged: { s0, at0, anchor, dir, sign }
   sectionHot = false, // the mouse is on that arrow
-  alone = null; // one part shown by itself (setAlone): { part, opened, known, camera, section }
+  alone = null, // one part shown by itself (setAlone): { part, opened, known, camera, section }
+  aloneChanged = false; // another part is alone, or none, since the picture was last made
 const REST_MS = 300; // how long the mouse must stay on something for it to be what the person points at
 const collapsed = new Set(); // the parts whose history is folded away in the browser
 const PRIMITIVES = ['box', 'cylinder', 'sphere'];
@@ -884,10 +885,8 @@ function setAlone(pid) {
     d = viewDoc();
   if (!pid) {
     if (!was) return;
-    endAlone();
+    endAlone(!draft && !mover && !replaneId); // no jump in the middle of an edit of the part itself
     refreshScene();
-    // an edit has a camera of its own, and the projection has a button of its own
-    if (!editor && !draft && !mover) view.view = { ...was.camera, ortho: view.view.ortho };
     return;
   }
   alone = { part: pid, opened: store.state.opened, known: new Set(d.parts.map((p) => p.id)), camera: was?.camera ?? view.view, section: was?.section ?? null };
@@ -896,16 +895,10 @@ function setAlone(pid) {
     toast(store.state.busy ? 'The model is still being built.' : `${partById(d, pid)?.name ?? 'This part'} has no solid to show.`);
     return;
   }
-  const kept = selection.filter((h) => !aside(pickedBody(h)?.part));
-  if (kept.length < selection.length) {
-    selection = kept;
-    view.select(kept);
-    id('context-note').textContent = '';
-  }
+  aloneChanged = true;
   view.hover(null);
   refreshScene();
-  const half = section && halfSpace(section);
-  if (half && shownBoxes().every((b) => half.n.reduce((sum, n, i) => sum + Math.min(n * b[0][i], n * b[1][i]), 0) >= half.d - 1e-6)) {
+  if (section && cutAway(halfSpace(section))) {
     // the cut would take away the whole of it: it waits until the others are back
     alone.section = section;
     setSection(null);
@@ -914,13 +907,43 @@ function setAlone(pid) {
   renderAlone();
   renderBrowser();
 }
-/** No part is alone any more; the camera stays, and the picture is made again by whoever asks. */
-function endAlone() {
+/** Whether a cut takes away all there is in the picture. By the triangles: the box of a turned part is larger than it. */
+const cutAway = ({ n, d }) =>
+  !view.pickBodies.some((b) => {
+    const P = b.mesh.positions,
+      m = b.matrix ?? Mat.IDENTITY;
+    for (let i = 0; i < P.length; i += 3) if (VM.dot(n, Mat.point(m, [P[i], P[i + 1], P[i + 2]])) < d - 1e-3) return true;
+    return false;
+  });
+/** No part is alone any more. `back`: seen from where the model was seen, as the others may be far from the part;
+ *  a sketch has a camera of its own. Whoever asks makes the picture again (refreshScene). */
+function endAlone(back = true) {
   const was = alone;
   alone = null;
+  aloneChanged = true;
+  // the projection has a button of its own
+  if (back && !editor && was.opened === store.state.opened) view.view = { ...was.camera, ortho: view.view.ortho };
   if (was.section && !section && was.opened === store.state.opened) setSection(was.section);
   renderAlone();
   renderBrowser();
+}
+/** What is chosen and no longer in the picture (a face of a part that is hidden, and was alone) is let go. */
+function dropUnseen() {
+  aloneChanged = false;
+  pointed = stillThere(pointed);
+  const kept = selection.filter(stillThere);
+  if (kept.length < selection.length) {
+    selection = kept;
+    view.select(kept);
+    id('context-note').textContent = '';
+  }
+  renderColourPanel();
+}
+/** This part is about to be changed: that is to be seen, also while another is alone. */
+function showToo(pid) {
+  if (!pid || !aside(pid)) return;
+  endAlone();
+  refreshScene();
 }
 /** The others come back by themselves when they are needed: the part is gone or in another project, a new part
  *  has come, or what is being worked on, or may be chosen for it, is not in the picture. */
@@ -928,7 +951,7 @@ function checkAlone() {
   if (!alone) return false;
   const d = viewDoc(),
     scope = aloneScope(d),
-    at = draft?.feature.part ?? mover?.id ?? editor?.feature.part;
+    at = draft?.feature.part ?? mover?.id ?? editor?.feature.part ?? jointDrag?.id ?? featureById(d, replaneId)?.part;
   if (
     scope &&
     alone.opened === store.state.opened &&
@@ -1200,6 +1223,7 @@ function jointInput(e) {
       e.target.value = fmt(p.joint.value, 4);
       return;
     }
+    showToo(p.id);
     store.commit(r.doc, `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, v)}`);
   }
 }
@@ -1319,6 +1343,7 @@ function ghostsOf(d, pid, bodies) {
 /** Hands the view what the kernel last built, placed by the document that is on screen. */
 function refreshScene() {
   checkAlone();
+  const changed = aloneChanged;
   const b = store.state.build,
     d = viewDoc(),
     shown = sceneFor(b?.bodies, d),
@@ -1332,6 +1357,7 @@ function refreshScene() {
   view.origin(selectedPart && !editor ? worldOf(d).get(selectedPart) : null);
   renderSectionBar(); // the slider reaches over the model as it is now
   renderMetrics();
+  if (changed) dropUnseen();
 }
 /** The part a new sketch goes into: the selected one, else the newest with a history; null when one must be made. */
 function homePart(d = store.state.doc) {
@@ -1387,6 +1413,7 @@ function renderColourPanel() {
 }
 /** Gives the selected faces, or else the selected part, a colour; '' takes it away. */
 function applyColour(hex) {
+  showToo(selectedPart);
   const t = colourTarget(),
     d = store.state.doc;
   if (t.faces) {
@@ -1427,7 +1454,7 @@ function placedFrame(f) {
 }
 function profileData() {
   const s = activeSketch();
-  if (!s) return null;
+  if (!s || aside(s.part)) return null;
   try {
     return { s, frame: placedFrame(s), regions: findRegions(s) };
   } catch {
@@ -2004,7 +2031,7 @@ function lookAtNote(nid) {
   if (!row) return;
   selectedNote = nid;
   if (aside(row.note.target.part)) {
-    endAlone();
+    endAlone(false);
     refreshScene();
   }
   const c = row.note.camera;
@@ -3574,7 +3601,8 @@ function moveFrame() {
     parentW = p.parent ? placementOf(p.parent, d) : Mat.IDENTITY,
     bodies = store.state.build?.bodies ?? [];
   const boxesOf = (pid) => contentOf(d, pid).flatMap((item) => bodies.filter((b) => b.part === item.from).map((b) => Mat.box(Mat.mul(W, item.rel), b.bbox)));
-  let boxes = boxesOf(p.id);
+  // alone, the arrows stand at what is seen of it, without what stands under it
+  let boxes = alone?.part === p.id ? shownScene(bodies, d).map((b) => Mat.box(b.matrix, b.bbox)) : boxesOf(p.id);
   // A copy that the kernel has not built yet has the shape of its original: the arrows and rings
   // stand where they will stand, and do not jump when the copy arrives.
   if (!boxes.length && mover.like) boxes = boxesOf(mover.like);
@@ -3783,6 +3811,7 @@ const actions = {
     view.dirty();
   },
   colour: () => {
+    showToo(selectedPart);
     colouring = true;
     renderColourPanel();
   },
@@ -3831,6 +3860,7 @@ const actions = {
   },
   'alone-off': () => {
     setAlone(null);
+    setTree(false);
     view.canvas.focus({ preventScroll: true });
   },
   joints: () => {
@@ -4334,10 +4364,11 @@ document.addEventListener('click', (e) => {
       toast('Finish or cancel the current edit first.');
       return;
     }
-    if (replaneId && !['close-panel', 'fit', 'projection', 'planes', 'theme'].includes(d.action)) {
+    if (replaneId && !['close-panel', 'fit', 'projection', 'planes', 'theme', 'alone-off'].includes(d.action)) {
       toast('Choose a new sketch plane or cancel the plane change first.');
       return;
     }
+    if (['suppress', 'rollback', 'delete-feature'].includes(d.action)) showToo(featureById(store.state.doc, selectedFeature)?.part);
     actions[d.action]?.();
     return;
   }
@@ -5497,7 +5528,7 @@ const api = createCommands({
       return;
     }
     const on = featureById(store.state.doc, fid)?.part ?? pid;
-    if (on && aside(on)) endAlone(); // what was changed is to be seen
+    if (on && aside(on)) endAlone(false); // what was changed is to be seen
     selectedFeature = fid;
     selectedPart = on ?? (partById(store.state.doc, selectedPart) ? selectedPart : null);
     selection = [];

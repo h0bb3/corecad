@@ -37,7 +37,7 @@ This describes the existing routine. It grants no permission of its own, and an 
 - **Show alone** is a way of looking, like Section and X-ray: `alone` in `src/app.js`, never in the project, in Undo or in an export. A part's `hidden` is the project's and stays untouched, which is why going back is exact. Do not build it on `hidden`.
 - A part is shown without what stands under it (the engine's rod stands under the piston); a group with everything in it. Hidden or used up as a tool, the part is seen all the same.
 - Ask `outOfSight()` or `aside()`, not `hidden`, whether something drawn over the model (handles, numbers, notes) belongs in the picture, and take the solids from `shownScene()`.
-- `checkAlone` brings the others back when a new part comes, another part is worked on, Combine has to choose among them, or the project is another. Going back by the button also restores the camera, except in the middle of an edit. A cut that would take away the whole part waits in `alone.section`.
+- `checkAlone` brings the others back when a new part comes, another part is worked on, Combine has to choose among them, or the project is another. A command or button that changes a part without `draft`, `mover`, `editor`, `jointDrag` or `replaneId` calls `showToo(part)` first. The camera goes back with the others, except into a sketch and when the button is pressed in the middle of an edit of the part itself. After the change `dropUnseen` lets go of faces no longer in the picture. A cut that would take away the whole part waits in `alone.section`.
 - Test with `python tools/e2e_alone.py`.
 
 ## Measuring with a finger (t1082)

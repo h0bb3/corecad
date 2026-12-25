@@ -151,6 +151,60 @@ def run(p):
     assert drawn() == before
     step('moving another part, a new part or the loss of the part itself brings the model back; a move of the part does not')
 
+    # ---- what a review found: a choice that is out of sight, a turned part and a cut, other parts changed meanwhile
+    def alone_from(name):
+        hit(row(o[name])); settle()
+        p.click(ALONE); settle()
+
+    def in_view(name):
+        x0, y0, w, h = p.rect('#viewport')
+        x, y = p.js(f"""(() => {{ const b = corecad.pickBodies.find((b) => b.part === {json.dumps(o[name])}), t = b.matrix,
+          q = [0,1,2].map((k) => (b.bbox[0][k] + b.bbox[1][k]) / 2);
+          return corecad.screen([0,1,2].map((r) => t[4*r]*q[0] + t[4*r+1]*q[1] + t[4*r+2]*q[2] + t[4*r+3])); }})()""")
+        return x0 < x < x0 + w and y0 < y < y0 + h
+
+    call('set_section', plane=None)
+    hit(f'[data-part-eye="{o["Piston"]}"]'); settle()
+    alone_from('Piston')
+    x, y, w, h = p.rect('#viewport')
+    face = next([x + w / 2, y + h / 2 + dy] for dy in range(-120, 121, 15)
+                if (p.js(f'corecad.pick([{x + w / 2}, {y + h / 2 + dy}])') or {}).get('type') == 'face')
+    p.click(*face); settle()
+    assert [s['type'] for s in p.js('corecad.selection')] == ['face']
+    p.click('.toolbar [data-action="colour"]')
+    assert 'face of Piston' in text('#panel'), text('#panel')
+    p.click(BACK); settle()
+    assert p.js('corecad.selection') == [] and 'the whole of Piston' in text('#panel'), 'a face of a hidden part is not chosen'
+    p.click('#panel [data-action="close-panel"]')
+    hit(f'[data-part-eye="{o["Piston"]}"]'); settle()
+    call('set_section', plane='XY', at=-52)               # through the box of the turned flywheel, not through it
+    alone_from('Flywheel')
+    assert p.js('corecad.looking.section') is None, 'the cut left nothing of it'
+    p.click(BACK); settle()
+    assert p.js('corecad.looking.section.at') == -52
+    call('set_section', plane=None)
+    alone_from('Spark plug')
+    hit(row(o['Base'])); p.key('m'); settle()
+    assert not bar() and in_view('Base'), 'the camera goes back with the others'
+    p.key('Escape'); settle()
+    alone_from('Piston')
+    hit(row(o['Crankshaft'])); settle()
+    p.js("""(() => { const f = document.querySelector('.joint-value'); f.value = '30'; f.dispatchEvent(new Event('change', { bubbles: true })); })()"""); settle()
+    assert not bar(), 'a joint of another part'
+    p.click('#undo'); settle()
+    alone_from('Piston')
+    hit(f'[data-part-colour="{o["Base"]}"]'); settle()
+    assert not bar(), 'the colour of another part'
+    p.click('#panel [data-action="close-panel"]')
+    alone_from('Piston')
+    s = [f['id'] for f in p.js('corecad.doc.features') if f['part'] == o['Rod'] and f['type'] == 'sketch'][-1]
+    hit(f'[data-feature="{s}"]'); settle()
+    assert bar()
+    p.click('[data-action="replane"]'); settle()
+    assert not bar() and o['Rod'] in drawn(), 'a face of the rod can be chosen'
+    p.click('#panel [data-action="close-panel"]'); settle()
+    step('a face out of sight is let go; a turned part and a cut; a joint, a colour, a plane of another part show the model, framed')
+
     # ---- a used-up tool, a group, a part with nothing in it
     call('new_document', name='Three'); settle()
     a = box([20, 20, 20])
@@ -202,6 +256,11 @@ def run(p):
     p.screenshot(ROOT / '.scratch' / 'e2e_alone_3.png')
     p.tap(BACK); settle()
     assert drawn() == before and camera() == cam and not bar()
+    p.tap('#tree-toggle'); time.sleep(.4)
+    p.tap(ALONE); time.sleep(.4); settle()
+    p.tap('#tree-toggle'); time.sleep(.4)
+    p.tap('#browser-actions [data-action="alone-off"]'); time.sleep(.4); settle()
+    assert not bar() and not p.js('document.body.classList.contains("tree-open")'), 'from the drawer too'
     step('at 390 px: the drawer closes, both bars can be reached, and one tap goes back')
 
     errors = p.errors()
