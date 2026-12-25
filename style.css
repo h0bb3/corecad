@@ -88,6 +88,7 @@ input[type='checkbox'] {
   gap: 10px;
 }
 .brand {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -129,6 +130,7 @@ input[type='checkbox'] {
 .save-state {
   font-size: 11px;
   color: light-dark(#84958f, #778882);
+  white-space: nowrap;
 }
 .app-actions {
   margin-left: auto;
@@ -1207,6 +1209,44 @@ main {
   }
 }
 @media (max-width: 1000px) {
+  .appbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .brand {
+    flex: none;
+    gap: 7px;
+  }
+  .brand small {
+    display: none;
+  }
+  .bar-divider {
+    margin: 0 2px;
+  }
+  .project-name {
+    flex-shrink: 1000;
+    min-width: 0;
+    padding: 7px 6px;
+  }
+  .app-actions {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 2px;
+  }
+  .app-actions > * {
+    flex: none;
+  }
+  .app-actions button:not(.icon-button) {
+    padding: 7px 8px;
+  }
+  .export-button {
+    min-width: 0;
+    margin-left: 3px;
+  }
+  .export-button span {
+    margin-left: 6px;
+  }
   .browser {
     width: 200px;
   }
@@ -1222,7 +1262,17 @@ main {
     margin: 0 5px;
   }
   .viewbar {
+    left: 10px;
+    max-width: calc(100% - 20px);
+    overflow-x: auto;
+    scrollbar-width: none;
     gap: 0;
+  }
+  .viewbar > * {
+    flex: none;
+  }
+  .viewbar > span {
+    margin: 0 2px;
   }
   .viewbar button {
     padding: 5px;
@@ -1683,6 +1733,12 @@ main {
   white-space: nowrap;
   background: light-dark(#dfefea, #1f322c);
   color: light-dark(#0e7b68, #68c3ae);
+}
+@media (max-width: 1000px) {
+  .sectionbar {
+    left: 10px;
+    max-width: calc(100% - 20px);
+  }
 }
 @media (max-width: 760px) {
   .sectionbar {
@@ -2196,6 +2252,91 @@ main {
   /* how to orbit says nothing yet on an empty project, and its line is needed by the planes */
   .welcome:not([hidden]) ~ .view-help {
     display: none;
+  }
+}
+/* Short windows (landscape phones, split panes): keep the example note below the cut bar without overlap. */
+@media (max-height: 520px) {
+  .example-note {
+    left: 8px;
+    bottom: 8px;
+    width: calc(100% - 16px);
+    padding: 8px 34px 8px 12px;
+    background: light-dark(#f8fbfa, #1a2222);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .example-note .eyebrow {
+    display: none;
+  }
+  .example-note p {
+    margin-top: 4px;
+  }
+  .example-note p:first-of-type {
+    margin-top: 0;
+  }
+  .example-note:not([hidden]) ~ .view-help {
+    display: none;
+  }
+}
+@media (max-height: 440px) {
+  .appbar {
+    height: 42px;
+  }
+  .toolbar {
+    height: 52px;
+  }
+  .tool {
+    padding: 4px 8px;
+    gap: 2px;
+  }
+  .tool svg {
+    width: 18px;
+    height: 18px;
+  }
+  .tool-divider {
+    height: 26px;
+  }
+  .finish {
+    padding: 6px 12px;
+  }
+  .statusbar {
+    height: 24px;
+  }
+  .viewbar {
+    top: 6px;
+  }
+  .sectionbar {
+    top: calc(43px + var(--alone, 0px));
+  }
+  .alonebar {
+    top: 43px;
+  }
+  .context-note {
+    top: calc(47px + var(--alone, 0px));
+  }
+  #viewport.sectioning .context-note {
+    top: calc(87px + var(--alone));
+  }
+  .panel {
+    top: 43px;
+    max-height: calc(100% - 49px);
+  }
+  .example-note {
+    bottom: 6px;
+    padding: 7px 34px 7px 12px;
+    max-height: calc(100% - 50px);
+    overflow-y: auto;
+  }
+  #viewport.sectioning .example-note {
+    max-height: calc(100% - 95px);
+  }
+}
+@media (max-width: 560px) and (max-height: 440px) {
+  #viewport.sectioning .context-note {
+    top: calc(127px + var(--alone));
+  }
+  #viewport.sectioning .example-note {
+    max-height: calc(100% - 131px);
   }
 }
 /* Folders: the explorer of shared folders and files (src/share/explorer.js). */

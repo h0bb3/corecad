@@ -2547,3 +2547,18 @@ take away the whole part.
 
 Verification: `tools/e2e_alone.py`, by mouse at 1400 × 900 and by finger at
 390 × 844.
+
+## Top bar at 761–1000 px and cut bar on short screens (2026-12-25)
+
+- Between 761 and 1000 px the top bar's buttons ran past the right edge, leaving
+  the `?` help button off-screen at 761 px and clipped at 768 px, and the view
+  bar reached the edge. Under 1000 px the bar now tightens its padding and hides
+  the `0.2` badge, `.project-name` shrinks before `.app-actions`, and `.viewbar`
+  stays within the viewport.
+- On short landscape screens (such as 568 × 320 and 844 × 390) the bar of a cut
+  lay over the example note. Under 520 px height the example note uses its
+  compact banner form and hides the orbit hint; under 440 px height the top
+  bars and status bar compact so the cut bar clears the example note.
+
+Verification: `tools/e2e_example.py` at 761, 768, 844 and 1000 px width and at
+320 × 844, 390 × 844, 700 × 844, 568 × 320 and 844 × 390.

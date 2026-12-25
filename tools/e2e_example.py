@@ -89,15 +89,45 @@ def run(p):
 
     # ---- the long tree does not press its heading flat, and every control of the cut is on the screen of a phone
     assert p.js('document.querySelector(".browser-heading").offsetHeight') == 51
-    for width in (320, 390, 700):
-        p.call('Emulation.setDeviceMetricsOverride', width=width, height=844, deviceScaleFactor=1, mobile=True)
-        p.wait(f'innerWidth === {width}')
+    for width, height, mobile in ((320, 844, True), (390, 844, True), (700, 844, True), (568, 320, True), (844, 390, True)):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
+        p.wait(f'innerWidth === {width} && innerHeight === {height}')
         time.sleep(.2)
         out = p.js('''[...document.querySelectorAll('#sectionbar button, #sectionbar input')].filter((e) => {
           const r = e.getBoundingClientRect(), on = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
           return r.left < 0 || r.right > innerWidth || on !== e;
         }).map((e) => e.id || e.textContent)''')
-        assert not out, f'out of reach at {width} px: {out}'
+        assert not out, f'out of reach at {width}x{height}: {out}'
+        assert p.js('document.documentElement.scrollWidth <= innerWidth'), f'horizontal overflow at {width}x{height}'
+        # the bar of the cut must sit clearly above the example note, leaving its first line and × uncovered (t1051)
+        overlap = p.js('''(() => {
+          const s = document.getElementById('sectionbar').getBoundingClientRect(),
+                n = document.getElementById('example-note').getBoundingClientRect(),
+                p = document.querySelector('#example-note p').getBoundingClientRect(),
+                x = document.querySelector('#example-note .start-close').getBoundingClientRect(),
+                v = document.getElementById('viewport').getBoundingClientRect(),
+                onP = document.elementFromPoint(p.left + 8, p.top + 6),
+                onX = document.elementFromPoint(x.left + x.width / 2, x.top + x.height / 2);
+          return {
+            sectionOverNote: s.bottom > n.top,
+            noteOut: n.bottom > v.bottom + 1 || n.top < v.top,
+            firstLineCovered: !onP || !onP.closest('#example-note'),
+            closeCovered: onX !== document.querySelector('#example-note .start-close'),
+            sBottom: Math.round(s.bottom), nTop: Math.round(n.top),
+          };
+        })()''')
+        assert not any(overlap[k] for k in ('sectionOverNote', 'noteOut', 'firstLineCovered', 'closeCovered')), f'example note clash at {width}x{height}: {overlap}'
+    for width in (761, 768, 844, 1000):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=844, deviceScaleFactor=1, mobile=False)
+        p.wait(f'innerWidth === {width} && innerHeight === 844')
+        time.sleep(.2)
+        out = p.js('''[...document.querySelectorAll('.app-actions button')].filter((e) => !e.hidden).filter((e) => {
+          const r = e.getBoundingClientRect(), on = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return r.left < 0 || r.right > innerWidth || !on || !e.contains(on);
+        }).map((e) => e.dataset.action || e.textContent.trim())''')
+        assert not out, f'top bar button clipped at {width} px: {out}'
+        assert p.js('document.documentElement.scrollWidth <= innerWidth'), f'horizontal overflow at {width} px'
+        assert p.js('document.querySelector(".viewbar").getBoundingClientRect().right <= innerWidth'), f'viewbar clipped at {width} px'
     p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=1, mobile=True)
     flip = p.js('corecad.looking.section.flip')
     p.click('[data-action="section-flip"]')
@@ -105,7 +135,7 @@ def run(p):
     p.click('[data-action="section-flip"]')
     p.wait(f'corecad.looking.section.flip === {json.dumps(flip)}', timeout=5)
     p.call('Emulation.clearDeviceMetricsOverride')
-    step('the heading of the tree keeps its height; on a phone the whole bar of the cut can be reached')
+    step('the heading of the tree keeps its height; the top bar fits at 761–1000 px and the cut bar clears the example note')
 
     # ---- between two edges: Shift+click with the mouse, a button in the note with a finger (t1082)
     note = lambda: text('#context-note')
