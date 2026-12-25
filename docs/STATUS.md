@@ -2518,3 +2518,16 @@ narrow while a number is typed in the tree opens the drawer and keeps the text.
 Verification: `tools/e2e_example.py`, with Tab and Shift+Tab at 700 × 820 and
 390 × 844, also while the drawer slides, and a window made narrow with the
 focus in the tree; `tools/e2e_numbers.py`, the same with a number half typed.
+
+## Measuring between two things with a finger (2026-12-25)
+
+A finger has no Shift, so on a phone there was no way to the second thing.
+After a tap on a face or an edge the note under the view bar now has a button,
+**Measure to another**. The next tap adds what it hits, and the distance is
+worked out and drawn as after Shift+click. Until then the model can be turned
+and zoomed, a tap beside it or on the same thing changes nothing, and
+**Cancel** in the note takes the question back. With no panel open the note
+has the width of a phone's screen. With a mouse all is as before.
+
+Verification: `tools/e2e_example.py`, the thickness of the engine's base plate
+at 1400 px with Shift+click and at 390 × 844 with taps, the same words from both.

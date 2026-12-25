@@ -179,6 +179,8 @@ see [bridge/README.md](bridge/README.md), "The store".
   number along the side or edge it measures.
 - Click one thing and Shift-click another: the distance between them is
   drawn (hole to hole, face to face, a hole from a side), or their angle.
+  With a finger: tap one, press **Measure to another** in the note under the
+  view bar, and tap the other.
 - **Dimensions** (D) shows the numbers that drive the selected part, each
   on the line it measures, with its overall size in grey. A number says what
   it is when the mouse is on it. Click a number, type, Enter.

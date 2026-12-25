@@ -845,6 +845,20 @@ main {
   line-height: 1.6;
   pointer-events: none;
 }
+/* after a tap: the way to the second thing, for a finger, which has no Shift */
+.context-note button {
+  display: block;
+  margin-top: 4px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid light-dark(#d0ded9, #2e403a);
+  border-radius: 8px;
+  background: light-dark(#fcfefd, #192020);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: auto;
+}
 .panel {
   position: absolute;
   z-index: 5;
@@ -1315,6 +1329,10 @@ main {
   .panel {
     top: 62px;
     width: 240px;
+  }
+  /* with no panel beside it, the note has the width of the screen */
+  .context-note:has(+ .panel[hidden]) {
+    max-width: calc(100% - 42px);
   }
   .view-help {
     display: none;

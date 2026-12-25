@@ -324,6 +324,7 @@ const view = createViewport(id('viewport'), {
   },
 });
 view.overlay((ctx) => {
+  checkMeasureNote();
   if (mirror.viewers.size) mirror.set('joints', jointsForSeat());
   if (view.xr.active) view.xr.joints(jointsShown()); // their handles in the room
   if (editor) editor.draw(ctx);
@@ -604,6 +605,8 @@ function selectionNote() {
   if (sel.length === 1) {
     const p = sel[0],
       size = sizeOf(p.body, p.kind, p.index).text;
+    // A finger has no Shift: the button in the note (showSelectionNote) is its way to the second thing.
+    if (byFinger) return `${p.kind === 'edge' ? 'Edge · ' : p.body.mesh.faces[p.index].plane ? 'Flat face · ' : ''}${size}` + (measureNote?.on ? ' · Tap another face or edge.' : '');
     return p.kind === 'edge'
       ? `Edge · ${size} · Shift-click more edges, then Fillet or Chamfer; a second one gives the distance between them.`
       : p.body.mesh.faces[p.index].plane
@@ -615,6 +618,37 @@ function selectionNote() {
     return `Between them: ${m.text} (${m.what})` + (m.delta ? ` · ΔX ${mm(Math.abs(m.delta[0]))}  ΔY ${mm(Math.abs(m.delta[1]))}  ΔZ ${mm(Math.abs(m.delta[2]))}` : '');
   }
   return total(sel).text;
+}
+/** Whether the page was last touched with a finger, rather than clicked with a mouse or a pen. */
+let byFinger = false;
+document.addEventListener('pointerdown', (e) => (byFinger = e.pointerType === 'touch'), true);
+/** The button in the note on what one tap chose: { selection, button, on }. `on`: the next tap adds to it. */
+let measureNote = null;
+/** Writes the note on the selection; after a tap on one thing, with the button that lets the next tap choose the
+ *  second. on: it was pressed. */
+function showSelectionNote(on = false) {
+  const note = id('context-note'),
+    focused = !!measureNote && document.activeElement === measureNote.button;
+  measureNote = null;
+  if (byFinger && selection.filter(stillThere).length === 1) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.action = 'measure-to';
+    button.textContent = on ? 'Cancel' : 'Measure to another';
+    measureNote = { selection, button, on };
+  }
+  note.textContent = selectionNote();
+  if (!measureNote) return;
+  note.append(measureNote.button);
+  if (focused) measureNote.button.focus();
+}
+/** The button goes with what it is about: when that is no longer chosen or there, or the note says something else. */
+function checkMeasureNote() {
+  if (!measureNote) return;
+  const shown = measureNote.button.isConnected;
+  if (shown && measureNote.selection === selection && selection.some(stillThere)) return;
+  measureNote = null;
+  if (shown) id('context-note').textContent = '';
 }
 /** A number on the model was clicked: it is the chosen one, and if it drives the model it can be typed over. */
 function editDimension({ box, d }) {
@@ -1329,7 +1363,10 @@ function drawProfiles(ctx) {
 }
 function modelClick(p, e) {
   if (modal) return;
-  const bubble = draft || replaneId || seatCam ? null : noteAt(p);
+  checkMeasureNote();
+  // "Measure to another" was pressed: this chooses the second thing, whatever is drawn over it.
+  const second = !!measureNote?.on && !seatCam;
+  const bubble = second || draft || replaneId || seatCam ? null : noteAt(p);
   if (bubble) {
     noting = false;
     openNote(bubble.id);
@@ -1346,7 +1383,7 @@ function modelClick(p, e) {
     newNoteDialog(hit);
     return;
   }
-  const label = draft || replaneId || seatCam ? null : labelAt(p);
+  const label = second || draft || replaneId || seatCam ? null : labelAt(p);
   if (label) {
     editDimension(label);
     return;
@@ -1389,6 +1426,10 @@ function modelClick(p, e) {
     setHoleFace(hit);
     return;
   }
+  if (!hit && second) {
+    toast('Tap a face or an edge of the model.'); // a finger misses easily: the first thing stays chosen
+    return;
+  }
   if (!hit) {
     selection = [];
     pointed = null;
@@ -1397,12 +1438,18 @@ function modelClick(p, e) {
     const cutBody = draft ? null : view.pickBodies.find((b) => b.id === view.cutAt(...p, seatCam));
     if (cutBody) {
       if (cutBody.part !== selectedPart) selectPart(cutBody.part);
-      id('context-note').textContent = `The cut through ${partById(store.state.doc, cutBody.part)?.name ?? 'a part'} · Click a face inside to measure it; Shift-click another for the distance between them.`;
+      id('context-note').textContent = `The cut through ${partById(store.state.doc, cutBody.part)?.name ?? 'a part'} · ${byFinger ? 'Tap a face inside to measure it.' : 'Click a face inside to measure it; Shift-click another for the distance between them.'}`;
     }
     return;
   }
   const key = (h) => `${h.body}:${h.type}:${h.face ?? h.edge}`;
-  selection = e.shiftKey
+  if (second && selection.some((h) => key(h) === key(hit))) {
+    toast('That one is chosen already: tap another face or edge.');
+    return;
+  }
+  selection = second
+    ? [...selection.filter(stillThere), hit]
+    : e.shiftKey
     ? selection.some((h) => key(h) === key(hit))
       ? selection.filter((h) => key(h) !== key(hit))
       : [...selection, hit]
@@ -1416,7 +1463,7 @@ function modelClick(p, e) {
   view.select(selection);
   view.dirty();
   renderBrowser();
-  id('context-note').textContent = selectionNote();
+  showSelectionNote();
   renderColourPanel();
 }
 function renderTools() {
@@ -2423,9 +2470,10 @@ function fitNoteDialog() {
 window.visualViewport?.addEventListener('resize', fitNoteDialog);
 window.visualViewport?.addEventListener('scroll', fitNoteDialog);
 // A tap opens the note on pointerup. Do not send a second, compatibility
-// click to the field or button that just appeared under the finger.
+// click to the field or button that just appeared under the finger. The same
+// for the button in the note on what the tap chose.
 view.canvas.addEventListener('touchend', (e) => {
-  if (id('note-text') && e.cancelable) e.preventDefault();
+  if ((id('note-text') || measureNote) && e.cancelable) e.preventDefault();
 }, { passive: false });
 function showModal(title, body, buttons, handler, wide = false) {
   const opener = modal?.opener ?? document.activeElement;
@@ -3632,6 +3680,10 @@ const actions = {
     renderToggles();
     view.dirty();
   },
+  'measure-to': () => {
+    checkMeasureNote();
+    if (measureNote) showSelectionNote(!measureNote.on);
+  },
   section: () => {
     if (section) setSection(null);
     else {
@@ -3653,7 +3705,7 @@ const actions = {
   },
   xray: () => {
     setXray(!xray);
-    if (xray) toast('See-through. Every edge shows and can be clicked; Shift-click a second one for the distance between them.');
+    if (xray) toast('See-through. Every edge shows and can be ' + (byFinger ? 'tapped.' : 'clicked; Shift-click a second one for the distance between them.'));
   },
   xr: () => {
     if (view.xr.active) return view.xr.exit();

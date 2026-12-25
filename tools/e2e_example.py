@@ -107,6 +107,77 @@ def run(p):
     p.call('Emulation.clearDeviceMetricsOverride')
     step('the heading of the tree keeps its height; on a phone the whole bar of the cut can be reached')
 
+    # ---- between two edges: Shift+click with the mouse, a button in the note with a finger (t1082)
+    note = lambda: text('#context-note')
+    chosen = lambda: len(call('get_selection')['selected'])
+    corners = lambda: [p.js(f'corecad.screen([75, 10, {z}])') for z in (-47, -55)]  # the base plate's right end
+    top, bottom = corners()
+    p.click(*top)
+    assert 'Shift-click' in note() and p.js('!document.querySelector("#context-note button")'), note()
+    p.click(*bottom, modifiers=8)
+    by_mouse = note()
+    assert by_mouse.startswith('Between them: 8 mm'), by_mouse
+    p.key('Escape')
+
+    p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=2, mobile=True)
+    p.call('Emulation.setTouchEmulationEnabled', enabled=True, maxTouchPoints=5)
+    p.wait('innerWidth === 390')
+    time.sleep(.3)
+    p.tap('[data-action="fit"]')
+    time.sleep(.3)
+
+    def tap(at):
+        p.call('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=at[0], y=at[1])])
+        p.call('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+
+    button = '#context-note [data-action="measure-to"]'
+    top, bottom = corners()
+    tap(top)
+    p.wait(f'!!document.querySelector({json.dumps(button)})', timeout=5)
+    assert note() == 'Edge · 70 mm' + 'Measure to another', note()
+    x, y, w, h = p.rect(button)
+    assert h >= 40 and x >= 0 and x + w <= 390, (x, y, w, h)
+    assert p.js(f'document.elementFromPoint({x + w / 2}, {y + h / 2}).dataset.action') == 'measure-to', 'nothing lies over it'
+    p.screenshot(ROOT / '.scratch' / 'e2e_example_measure_1.png')
+    p.tap(button)
+    assert 'Tap another face or edge' in note() and text(button) == 'Cancel', note()
+    p.screenshot(ROOT / '.scratch' / 'e2e_example_measure_2.png')
+    tap((375, 640))                                      # beside the model: the first edge stays chosen
+    tap(top)                                             # and the same edge again is no second one
+    assert chosen() == 1 and text(button) == 'Cancel', note()
+    # the model can be turned before the second tap
+    p.call('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=200, y=640)])
+    for i in range(1, 5):
+        p.call('Input.dispatchTouchEvent', type='touchMove', touchPoints=[dict(x=200 + 5 * i, y=640)])
+    p.call('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+    assert corners()[1] != bottom and text(button) == 'Cancel', 'turned, and still asking for the second'
+    top, bottom = corners()
+    tap(bottom)
+    p.wait('document.querySelector("#context-note").textContent.startsWith("Between them")', timeout=5)
+    assert note() == by_mouse and chosen() == 2, (note(), by_mouse)
+    assert '8 mm' in [n['text'] for n in p.js('corecad.numbers')], 'the thickness stands on the model too'
+    p.screenshot(ROOT / '.scratch' / 'e2e_example_measure_3.png')
+    # a tap by itself chooses one thing, as before; Cancel takes the question back; the button goes with its edge
+    tap(bottom)
+    assert chosen() == 1 and text(button) == 'Measure to another'
+    p.tap(button)
+    p.tap(button)
+    assert text(button) == 'Measure to another'
+    tap(top)
+    assert chosen() == 1 and text(button) == 'Measure to another'
+    p.tap(button)
+    p.key('Escape')
+    p.wait(f'!document.querySelector({json.dumps(button)})', timeout=5)
+    assert not note() and not chosen()
+    tap(bottom)
+    assert chosen() == 1 and text(button) == 'Measure to another', 'nothing is left of the question that was put away'
+    p.key('Escape')
+    p.call('Emulation.setTouchEmulationEnabled', enabled=False)
+    p.call('Emulation.clearDeviceMetricsOverride')
+    p.wait('innerWidth === 1400')
+    p.click('[data-action="fit"]')
+    step('the thickness of a plate between two edges: with Shift+click, and with a finger at 390 px')
+
     # ---- Tab and Shift+Tab pass the tree while it is put away, and reach it when it is shown (t1056)
     in_tree = '!!document.activeElement.closest(".browser")'
     in_sight = '''(() => { const e = document.activeElement, r = e.getBoundingClientRect();

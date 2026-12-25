@@ -764,7 +764,7 @@ export function createCommands(app) {
         throw Error(
           word === 'pointed'
             ? 'The mouse has not come to rest on a face or an edge: ask the person to hold it there, or to click.'
-            : 'Nothing is selected in the page: ask the person to click a face or an edge (Shift-click a second one to measure between them), or say what to measure with "from" and "to".'
+            : 'Nothing is selected in the page: ask the person to click a face or an edge (Shift-click a second one to measure between them; with a finger, Measure to another and a second tap), or say what to measure with "from" and "to".'
         );
       return hits.map(asPick);
     }
