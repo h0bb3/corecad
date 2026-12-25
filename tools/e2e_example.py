@@ -7,8 +7,10 @@ the person's project like any other; an agent's new_document leaves it too; and 
 page starts as it did.
 """
 import json
+import struct
 import sys
 import time
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -496,6 +498,139 @@ def run(p):
     p.call('Emulation.clearDeviceMetricsOverride')
     p.wait('innerWidth === 1400')
     step('one click in PARTS heading shows all hidden parts in one undoable step, at 1440 and 390 px')
+
+    # ---- scroll shadows and Tab focus clearance on .app-actions and .viewbar at 390 px (t1145)
+    def png_pixels(path):
+        data = Path(path).read_bytes()
+        assert data[:8] == b'\x89PNG\r\n\x1a\n'
+        pos, w = 8, 0
+        h = bpp = 0
+        idat = bytearray()
+        while pos < len(data):
+            n = struct.unpack('>I', data[pos:pos + 4])[0]
+            kind = data[pos + 4:pos + 8]
+            chunk = data[pos + 8:pos + 8 + n]
+            pos += 12 + n
+            if kind == b'IHDR':
+                w, h, depth, ctype = struct.unpack('>IIBB', chunk[:10])
+                assert depth == 8 and ctype in (2, 6), (depth, ctype)
+                bpp = 3 if ctype == 2 else 4
+            elif kind == b'IDAT':
+                idat.extend(chunk)
+        raw = zlib.decompress(bytes(idat))
+        stride = w * bpp
+        rows = []
+        prev = bytearray(stride)
+        for y in range(h):
+            off = y * (stride + 1)
+            flt, line = raw[off], bytearray(raw[off + 1:off + 1 + stride])
+            if flt == 1:
+                for i in range(bpp, stride):
+                    line[i] = (line[i] + line[i - bpp]) & 255
+            elif flt == 2:
+                for i in range(stride):
+                    line[i] = (line[i] + prev[i]) & 255
+            elif flt == 3:
+                for i in range(stride):
+                    a = line[i - bpp] if i >= bpp else 0
+                    line[i] = (line[i] + ((a + prev[i]) >> 1)) & 255
+            elif flt == 4:
+                for i in range(stride):
+                    a = line[i - bpp] if i >= bpp else 0
+                    b = prev[i]
+                    c = prev[i - bpp] if i >= bpp else 0
+                    p0 = a + b - c
+                    pa, pb, pc = abs(p0 - a), abs(p0 - b), abs(p0 - c)
+                    pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                    line[i] = (line[i] + pr) & 255
+            rows.append(line)
+            prev = line
+        return lambda x, y: (0.299 * rows[y][x * bpp] + 0.587 * rows[y][x * bpp + 1] + 0.114 * rows[y][x * bpp + 2])
+
+    p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=1, mobile=True)
+    p.wait('innerWidth === 390 && innerHeight === 844')
+    time.sleep(.2)
+    assert p.js('document.documentElement.scrollWidth <= innerWidth')
+    for sel in ('.app-actions', '.viewbar'):
+        meta = p.js(f'''(() => {{
+          const e = document.querySelector({json.dumps(sel)}), cs = getComputedStyle(e);
+          return {{ overflow: e.scrollWidth - e.clientWidth, attach: cs.backgroundAttachment }};
+        }})()''')
+        assert meta['overflow'] > 50 and meta['attach'].startswith('local, local, scroll, scroll'), (sel, meta)
+
+    for theme in ('light', 'dark'):
+        p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': theme}])
+        time.sleep(.15)
+        samples = {}
+        for pos, frac in (('start', 0.0), ('end', 1.0)):
+            p.js(f'''(() => {{
+              for (const s of ['.app-actions', '.viewbar']) {{
+                const e = document.querySelector(s);
+                e.scrollLeft = Math.round((e.scrollWidth - e.clientWidth) * {frac});
+              }}
+            }})()''')
+            time.sleep(.1)
+            shot = ROOT / '.scratch' / f'e2e_example_shadows_{theme}_{pos}.png'
+            p.screenshot(shot)
+            luma = png_pixels(shot)
+            for sel, dy in (('.app-actions', 4), ('.viewbar', 3)):
+                x, y, w, h = p.rect(sel)
+                sy = int(y) + dy
+                samples[(sel, pos)] = (luma(int(x) + 4, sy), luma(int(x + w / 2), sy), luma(int(x + w) - 5, sy))
+        for sel in ('.app-actions', '.viewbar'):
+            sl_l, sl_m, sl_r = samples[(sel, 'start')]
+            el_l, el_m, el_r = samples[(sel, 'end')]
+            assert el_r - sl_r >= 10, (theme, sel, 'right shadow missing at start or stuck at end', samples[(sel, 'start')], samples[(sel, 'end')])
+            assert sl_l - el_l >= 10, (theme, sel, 'left shadow missing at end or stuck at start', samples[(sel, 'start')], samples[(sel, 'end')])
+            assert abs(el_m - el_r) <= 4, (theme, sel, 'right shadow did not clear at end', samples[(sel, 'end')])
+            assert abs(sl_m - sl_l) <= 5, (theme, sel, 'left shadow did not clear at start', samples[(sel, 'start')])
+    p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'light'}])
+    time.sleep(.1)
+
+    for sel, start_sel, backwards in (
+        ('.app-actions', '#tree-toggle', False),
+        ('.app-actions', '#tools button', True),
+        ('.viewbar', '.viewbar button[data-view="home"]', False),
+        ('.viewbar', '#sectionbar button', True),
+    ):
+        p.js(f'document.querySelector({json.dumps(sel)}).scrollLeft = {0 if not backwards else 9999};'
+             f'document.querySelector({json.dumps(start_sel)}).focus();')
+        seen = 0
+        for _ in range(25):
+            p.key('Tab', modifiers=8 if backwards else 0)
+            info = p.js(f'''(() => {{
+              const c = document.querySelector({json.dumps(sel)}), e = document.activeElement;
+              if (!c.contains(e)) return null;
+              const cr = c.getBoundingClientRect(), r = e.getBoundingClientRect();
+              return {{
+                sl: Math.round(c.scrollLeft), max: Math.round(c.scrollWidth - c.clientWidth),
+                leftGap: Math.round(r.left - cr.left), rightGap: Math.round(cr.right - r.right),
+                docOverflow: document.documentElement.scrollWidth - innerWidth,
+              }};
+            }})()''')
+            if info:
+                seen += 1
+                assert info['docOverflow'] <= 0, (sel, info)
+                assert info['leftGap'] >= (20 if info['sl'] > 1 else 0), (sel, backwards, info)
+                assert info['rightGap'] >= (20 if info['sl'] < info['max'] - 1 else 0), (sel, backwards, info)
+            elif seen:
+                break
+        assert seen >= 8, (sel, backwards, seen)
+
+    # Scrolled-to buttons at the far end stay clickable without horizontal page scroll
+    p.js('for (const s of [".app-actions", ".viewbar"]) { const e = document.querySelector(s); e.scrollLeft = e.scrollWidth; }')
+    p.click('#joints')
+    p.wait('document.querySelector("#joints").classList.contains("on")', timeout=5)
+    p.click('#joints')
+    p.wait('!document.querySelector("#joints").classList.contains("on")', timeout=5)
+    p.click('[data-action="help"]')
+    p.wait('!!document.querySelector("#modal-root .modal")', timeout=5)
+    p.key('Escape')
+    p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
+    assert p.js('document.documentElement.scrollWidth <= innerWidth')
+    p.call('Emulation.clearDeviceMetricsOverride')
+    p.wait('innerWidth === 1400')
+    step('scroll shadows on .app-actions and .viewbar show in light and dark at 390 px, vanish at ends, and Tab keeps focus clear')
 
     errors = p.errors()
     assert not errors, errors

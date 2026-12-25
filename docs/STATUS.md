@@ -2593,3 +2593,18 @@ Verification: `tools/e2e_example.py` at 1440 × 900 and by finger at 390 × 844
 (light and dark), `tools/e2e_more.py` (hidden parts and bodies, single undo/redo
 step, keyboard focus, blocked during edits), `tools/e2e_alone.py` (separate from
 Show alone), `tools/e2e_numbers.py` (click lands while typing a named number).
+
+## Scroll shadows on the top and view bars on narrow screens (2026-12-25)
+
+On phones (390 × 844) and narrow windows (≤ 1000 px), `.app-actions` and
+`.viewbar` scrolled horizontally without any edge cue, clipping buttons such as
+**Import** and **Measure** mid-word. Both bars now use the same pure CSS
+`background-attachment: local` + `scroll` edge shadows as `.toolbar` in light
+and dark themes, with translucent active/export button tints so clipped active
+pills do not hide the shadow. Keyboard focus (`Tab` / `Shift+Tab`) scrolls
+focused buttons clear of the edge shadows without shifting pointer clicks or
+introducing document horizontal overflow.
+
+Verification: `tools/e2e_example.py` at 390 × 844 in light and dark themes
+(pixel checks at both scroll ends, Tab and Shift+Tab clearance through every
+control, clicking scrolled buttons) and at 761–1000 px and 1400 px.

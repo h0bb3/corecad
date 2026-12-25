@@ -2626,8 +2626,22 @@ function modalTab(backwards) {
   if (backwards) (controls[index - 1] ?? controls.at(-1))?.focus();
   else (controls[index + 1] ?? controls[0])?.focus();
 }
+/** Keeps a keyboard-focused control in a horizontally scrollable bar clear of its edge shadows (t1145). */
+function keepBarFocusInSight(control) {
+  if (!(control instanceof HTMLElement) || !control.matches(':focus-visible')) return;
+  const bar = control.closest('.app-actions, .viewbar');
+  if (!bar || bar.scrollWidth <= bar.clientWidth + 1) return;
+  const pad = 24;
+  const br = bar.getBoundingClientRect(), cr = control.getBoundingClientRect();
+  const max = bar.scrollWidth - bar.clientWidth;
+  let next = bar.scrollLeft;
+  if (cr.right > br.right - pad) next += cr.right - (br.right - pad);
+  if (cr.left - (next - bar.scrollLeft) < br.left + pad) next -= (br.left + pad) - (cr.left - (next - bar.scrollLeft));
+  bar.scrollLeft = Math.max(0, Math.min(max, next));
+}
 document.addEventListener('focusin', (e) => {
-  if (modal && !id('modal-root').contains(e.target)) modalTab(false);
+  if (modal && !id('modal-root').contains(e.target)) { modalTab(false); return; }
+  keepBarFocusInSight(e.target);
 });
 // A phone can pan the visual viewport as well as shrink it when the keyboard opens.
 function fitNoteDialog() {

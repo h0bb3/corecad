@@ -1230,9 +1230,22 @@ main {
   }
   .app-actions {
     min-width: 0;
+    align-self: stretch;
+    margin-right: -10px;
+    padding: 0 10px 0 4px;
     overflow-x: auto;
     scrollbar-width: none;
+    scroll-padding-inline: 24px;
     gap: 2px;
+    /* The first two layers travel with the buttons and cover each shadow at its end (t1145). */
+    --bar: var(--surface);
+    --edge: light-dark(#26474140, #000000d9);
+    background:
+      linear-gradient(to right, var(--bar) 50%, transparent) left / 36px 100% no-repeat local,
+      linear-gradient(to left, var(--bar) 50%, transparent) right / 36px 100% no-repeat local,
+      linear-gradient(to right, var(--edge), transparent) left / 16px 100% no-repeat,
+      linear-gradient(to left, var(--edge), transparent) right / 16px 100% no-repeat,
+      var(--bar);
   }
   .app-actions > * {
     flex: none;
@@ -1243,6 +1256,7 @@ main {
   .export-button {
     min-width: 0;
     margin-left: 3px;
+    background: light-dark(#2070580a, #64bfb10f);
   }
   .export-button span {
     margin-left: 6px;
@@ -1266,7 +1280,17 @@ main {
     max-width: calc(100% - 20px);
     overflow-x: auto;
     scrollbar-width: none;
+    scroll-padding-inline: 24px;
     gap: 0;
+    /* Opaque bar so the local cover layers hide each shadow at its end (t1145). */
+    --bar: light-dark(#fdfefe, #191f1f);
+    --edge: light-dark(#26474140, #000000d9);
+    background:
+      linear-gradient(to right, var(--bar) 50%, transparent) left / 36px 100% no-repeat local,
+      linear-gradient(to left, var(--bar) 50%, transparent) right / 36px 100% no-repeat local,
+      linear-gradient(to right, var(--edge), transparent) left / 16px 100% no-repeat,
+      linear-gradient(to left, var(--edge), transparent) right / 16px 100% no-repeat,
+      var(--bar);
   }
   .viewbar > * {
     flex: none;
@@ -1276,6 +1300,9 @@ main {
   }
   .viewbar button {
     padding: 5px;
+  }
+  .viewbar :is(button, select):focus-visible {
+    outline-offset: 1px;
   }
   .panel {
     width: 260px;
@@ -1302,6 +1329,10 @@ main {
   /* a phone: the bars keep every button and scroll sideways, and the page itself stays as wide as the screen */
   .brand {
     flex: none;
+  }
+  .app-actions {
+    margin-right: -9px;
+    padding-right: 9px;
   }
   .app-actions,
   .viewbar {
@@ -1547,7 +1578,7 @@ main {
 
 /* Numbers on the model: the toggles in the view bar, and the box a number is typed over in. */
 .viewbar button.on {
-  background: light-dark(#dfefea, #1f322c);
+  background: light-dark(#0d8a6821, #49c4971c);
   color: light-dark(#0e7b68, #68c3ae);
 }
 /* An agent is at work in the model: a frame round the view and a line that says what it does. */
