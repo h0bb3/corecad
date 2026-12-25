@@ -28,6 +28,7 @@ export const icons = {
   'new-group': 'M3 6h6l2 2h10v11H3zm9 5v5m-2.5-2.5h5',
   'fold-all': 'm7 3 5 5 5-5M7 21l5-5 5 5M4 12h16',
   'unfold-all': 'm7 8 5-5 5 5M7 16l5 5 5-5M4 12h16',
+  'show-all': 'M1.5 12C4.5 6.5 8 5 12 5s7.5 1.5 10.5 7c-3 5.5-6.5 7-10.5 7S4.5 17.5 1.5 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
   note: 'M4 4h16v11H10l-5 4v-4H4zM8 8h8m-8 3h5',
 };
 export const icon = (name) =>

@@ -219,8 +219,41 @@ def run(p, url='index.html?test=1'):
     p.key('z', modifiers=2); wait()
     p.click('[data-part-eye="o1"]'); wait()
     assert p.js('corecad.doc.parts[0].hidden') and p.js('corecad.scene.length') == 0
-    p.click('[data-part-eye="o1"]'); wait()
+    assert p.js('document.querySelector(\'[data-action="show-all"]\')?.title') == 'Show all hidden parts'
+    # Blocked while an edit (move) is open; leaves hidden state untouched.
+    p.click('[data-part="o1"] .tree-name'); p.key('m'); wait('!document.getElementById("panel").hidden')
+    p.click('[data-action="show-all"]')
+    assert 'Apply or cancel' in p.js('document.getElementById("toast").textContent') and p.js('corecad.doc.parts[0].hidden')
+    p.key('Escape'); wait('document.getElementById("panel").hidden')
+    # Single-part project: keyboard activation moves focus to + when fold-all is absent.
+    p.js('document.querySelector(\'[data-action="show-all"]\').focus()')
+    p.key('Enter'); wait()
+    assert p.js('!document.querySelector(\'[data-action="show-all"]\') && corecad.scene.length === 1')
+    assert p.js('document.activeElement.matches(\'.group-title [data-action="new-part"]\')')
+    p.js('document.activeElement.blur()')
+    # Multi-body part + second part: hide one renamed body and one part, show both in one undoable step.
+    extra = call('add_part')['part']['id']
+    es = call('add_sketch', plane='XY', part=extra)['id']
+    call('add_to_sketch', sketch=es, shapes=[dict(type='rectangle', center=[90, 0], width=10, height=10)])
+    call('extrude', sketch=es, distance=10)
+    s2 = call('add_sketch', plane='XY', part='o1')['id']
+    call('add_to_sketch', sketch=s2, shapes=[dict(type='rectangle', center=[-30, 0], width=10, height=10)])
+    b2 = call('extrude', sketch=s2, distance=10, operation='new')['id']
+    wait()
+    p.click(f'[data-body="{b2}"]'); fill('#name-value', 'Tab'); p.key('Enter'); wait()
+    p.click(f'[data-visible="{b2}"]'); wait()
+    assert p.js('document.querySelector(\'[data-action="show-all"]\')?.title') == 'Show all hidden bodies'
+    p.click(f'[data-part-eye="{extra}"]'); wait()
+    assert p.js('document.querySelector(\'[data-action="show-all"]\')?.title') == 'Show all hidden parts and bodies'
     assert p.js('corecad.scene.length') == 1
+    p.click('[data-action="show-all"]'); wait()
+    assert p.js('!document.querySelector(\'[data-action="show-all"]\') && corecad.scene.length === 3')
+    assert p.js(f'corecad.doc.bodies[{json.dumps(b2)}]?.name') == 'Tab', 'body name kept when hidden cleared'
+    p.key('z', modifiers=2); wait()
+    assert p.js(f'corecad.doc.parts.find(x=>x.id==={json.dumps(extra)}).hidden && corecad.doc.bodies[{json.dumps(b2)}]?.hidden && corecad.scene.length === 1')
+    p.key('y', modifiers=2); wait()
+    assert p.js('!document.querySelector(\'[data-action="show-all"]\') && corecad.scene.length === 3')
+    call('load_document', document=plate); wait()
     p.click('[data-feature="f2"]'); p.click('[data-action="rollback"]'); wait()
     assert abs(p.js('corecad.build.bodies[0].volume')-24000) < .01
     p.click('[data-action="end-history"]'); wait()

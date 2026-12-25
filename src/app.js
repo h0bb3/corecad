@@ -168,6 +168,18 @@ const REST_MS = 300; // how long the mouse must stay on something for it to be w
 const collapsed = new Set(); // the parts whose history is folded away in the browser
 /** The parts with something to fold away: a history, or what is in a group. */
 const foldable = (doc) => doc.parts.filter((p) => featuresOf(doc, p.id).length || (p.group && childrenOf(doc, p.id).length));
+/** Whether a part stands inside a linked import, where the project may not change it. */
+const lockedImport = (doc, pid) => {
+  const g = importOf(doc, pid);
+  return !!g && g.id !== pid;
+};
+/** Hidden parts and built bodies that this project may show (not inside a linked import). */
+const hiddenIn = (doc, bodies = store.state.build?.bodies ?? []) => ({
+  parts: doc.parts.filter((p) => p.hidden && !lockedImport(doc, p.id)),
+  bodies: bodies.filter((b) => doc.bodies[b.id]?.hidden && !lockedImport(doc, b.part)),
+});
+const hiddenNoun = ({ parts, bodies }) =>
+  parts.length && bodies.length ? 'parts and bodies' : parts.length ? 'parts' : 'bodies';
 const PRIMITIVES = ['box', 'cylinder', 'sphere'];
 /** The features that have a dialog in the page. The others (revolve) are made by command and changed by their numbers. */
 const DIALOGS = ['extrude', 'hole', 'fillet', 'chamfer', 'box', 'cylinder', 'sphere', 'combine'];
@@ -1916,7 +1928,9 @@ function renderBrowser() {
   const previousInput = id('number-input'),
     folds = foldable(doc),
     unfold = folds.every((p) => collapsed.has(p.id)), // while any is open, the button folds the rest too
-    foldAll = unfold ? 'Open all parts' : 'Fold away all parts';
+    foldAll = unfold ? 'Open all parts' : 'Fold away all parts',
+    hidden = hiddenIn(doc, bodies),
+    showAll = hidden.parts.length || hidden.bodies.length ? 'Show all hidden ' + hiddenNoun(hidden) : '';
   box.innerHTML = `<div class="tree-section"><div class="group-title">ORIGIN <button class="eye" data-action="planes" title="Show or hide the three origin planes">◇</button></div>${[
     'XY',
     'XZ',
@@ -1929,6 +1943,10 @@ function renderBrowser() {
     .join('')}</div>${numbersSection(doc)}${notesSection(doc)}<div class="group-title">PARTS <b>${
     doc.parts.length
   }</b><span class="title-buttons">${
+    showAll
+      ? `<button class="eye" data-action="show-all" title="${showAll}" aria-label="${showAll}">${icon('show-all')}</button>`
+      : ''
+  }${
     folds.length > 1
       ? `<button class="eye" data-twist-all title="${foldAll}" aria-label="${foldAll}">${icon(unfold ? 'unfold-all' : 'fold-all')}</button>`
       : ''
@@ -2223,7 +2241,7 @@ let numberEdit = null;
 // Keep the row under the pointer until the click. Blurring first would close the list of uses
 // and move the next number away between the press and the release.
 id('browser-content').addEventListener('mousedown', (e) => {
-  if (numberEdit && e.target.closest('button[data-number], #number-uses, [data-twist-all]')) e.preventDefault();
+  if (numberEdit && e.target.closest('button[data-number], #number-uses, [data-twist-all], [data-action="show-all"]')) e.preventDefault();
 });
 /** The project's named numbers, each with its value and the formula it is worked out from; one may be typed over. */
 function numbersSection(doc) {
@@ -3898,6 +3916,34 @@ const actions = {
   cylinder: () => beginFeature('cylinder'),
   sphere: () => beginFeature('sphere'),
   combine: () => beginFeature('combine'),
+  'show-all': () => {
+    const doc = store.state.doc,
+      hidden = hiddenIn(doc);
+    if (!hidden.parts.length && !hidden.bodies.length) return;
+    const focused = document.activeElement?.matches?.('[data-action="show-all"]'),
+      partIds = new Set(hidden.parts.map((p) => p.id)),
+      nextParts = partIds.size
+        ? doc.parts.map((p) => {
+            if (!partIds.has(p.id)) return p;
+            const { hidden: _, ...rest } = p;
+            return rest;
+          })
+        : doc.parts,
+      nextBodies = hidden.bodies.length ? { ...doc.bodies } : doc.bodies;
+    for (const b of hidden.bodies) {
+      const { hidden: _, ...rest } = nextBodies[b.id] ?? {};
+      if (Object.keys(rest).length) nextBodies[b.id] = rest;
+      else delete nextBodies[b.id];
+    }
+    const stillAside =
+      alone &&
+      hidden.parts.every((p) => aside(p.id, doc) || seenAnyway(doc).has(p.id)) &&
+      hidden.bodies.every((b) => aside(b.part, doc));
+    if (!store.commit({ ...doc, parts: nextParts, bodies: nextBodies }, 'Show all hidden')) return;
+    if (stillAside) toast(`All hidden ${hiddenNoun(hidden)} will be shown when you go back to the model.`);
+    if (focused && !numberEdit)
+      ($('[data-twist-all]') ?? $('.group-title [data-action="new-part"]'))?.focus({ preventScroll: true });
+  },
   'new-part': () => {
     const made = makePart(store.state.doc, { parent: container() });
     selectedFeature = null;
@@ -4375,6 +4421,7 @@ document.addEventListener('click', (e) => {
         'edit-feature',
         'rename-project',
         'replane',
+        'show-all',
         'new-part',
         'move-part',
         'copy-part',

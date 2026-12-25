@@ -1476,6 +1476,8 @@ main {
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 @media (max-width: 760px), (any-pointer: coarse) {
   /* Larger to tap; the margins give the room back, so the heading keeps its height. */

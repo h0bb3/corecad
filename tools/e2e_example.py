@@ -448,6 +448,55 @@ def run(p):
     forget()
     visit()
     p.wait(BUILT, timeout=120)
+
+    # ---- show all hidden parts with one click in PARTS heading (t1134), at 1440 and 390 px
+    show_all = '[data-action="show-all"]'
+    parts = {x['name']: x['id'] for x in p.js('corecad.doc.parts')}
+    assert not p.js(f'!!document.querySelector({json.dumps(show_all)})'), 'hidden when nothing is hidden'
+    for width, height, mobile in ((1440, 900, False), (390, 844, True)):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
+        p.call('Emulation.setTouchEmulationEnabled', enabled=mobile)
+        p.wait(f'innerWidth === {width}')
+        if mobile:
+            p.tap('#tree-toggle')
+            p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
+            time.sleep(.3)
+        press = p.tap if mobile else p.click
+        for name in ('Crankcase', 'Cylinder'):
+            eye = f'[data-part-eye="{parts[name]}"]'
+            p.js(f'document.querySelector({json.dumps(eye)}).scrollIntoView({{block: "center"}})')
+            press(eye)
+            settle(.3)
+        p.wait(f'!!document.querySelector({json.dumps(show_all)}) && corecad.scene.length === 6')
+        p.js(f'document.querySelector({json.dumps(show_all)}).scrollIntoView({{block: "nearest"}})')
+        assert p.js(f'(() => {{ const b = document.querySelector({json.dumps(show_all)}); return b.title === "Show all hidden parts" && b.ariaLabel === b.title; }})()')
+        if mobile:
+            sx, sy, sw, sh = p.rect(show_all)
+            fx, _, fw, _ = p.rect(fold_all)
+            nx = p.rect('.group-title [data-action="new-part"]')[0]
+            assert sw >= 32 and sh >= 32 and sx + sw <= fx and fx + fw <= nx, (sx, sw, fx, fw, nx)
+        p.screenshot(ROOT / '.scratch' / f'e2e_example_show_all_{width}.png')
+        press(show_all)
+        p.wait(f'!document.querySelector({json.dumps(show_all)}) && corecad.scene.length === 8')
+        p.key('z', modifiers=2)
+        p.wait(f'!!document.querySelector({json.dumps(show_all)}) && corecad.scene.length === 6')
+        assert all(p.js(f'corecad.doc.parts.find(x => x.id === {json.dumps(parts[n])}).hidden') for n in ('Crankcase', 'Cylinder'))
+        if mobile:
+            press(show_all)
+            p.wait(f'!document.querySelector({json.dumps(show_all)}) && corecad.scene.length === 8')
+            p.tap('#tree-toggle')
+            p.wait('!document.body.classList.contains("tree-open")')
+        else:
+            p.js(f'document.querySelector({json.dumps(show_all)}).focus()')
+            p.key('Enter')
+            p.wait(f'!document.querySelector({json.dumps(show_all)}) && corecad.scene.length === 8')
+            assert p.js('document.activeElement.matches("[data-twist-all]")'), 'focus stays in PARTS heading'
+            p.js('document.activeElement.blur()')
+    p.call('Emulation.setTouchEmulationEnabled', enabled=False)
+    p.call('Emulation.clearDeviceMetricsOverride')
+    p.wait('innerWidth === 1400')
+    step('one click in PARTS heading shows all hidden parts in one undoable step, at 1440 and 390 px')
+
     errors = p.errors()
     assert not errors, errors
     print('ALL EXAMPLE CHECKS PASSED')

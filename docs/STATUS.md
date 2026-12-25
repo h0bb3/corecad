@@ -2577,3 +2577,19 @@ the last part. Another project starts with its parts open.
 Verification: `tools/e2e_example.py` at 1440 × 900 and by finger at 390 × 844,
 `tools/e2e_more.py` with failed steps in a group, `tools/e2e_numbers.py` with a
 number half typed.
+
+## Show all hidden parts with one click (2026-12-25)
+
+When inspecting an assembly (such as the Engine example) and hiding several
+parts or bodies with the eye icons (`○`), bringing them all back required
+clicking each hidden eye one by one. The **PARTS** heading now shows an eye
+button beside the fold-all and **+** buttons whenever at least one part or
+built body (outside a linked import) is hidden; one click shows all of them in
+a single undoable step (`Ctrl+Z` hides them all again), and the button hides
+again when everything is visible. It is separate from **Show alone** (which is
+purely a view state) and adds no new keyboard shortcut.
+
+Verification: `tools/e2e_example.py` at 1440 × 900 and by finger at 390 × 844
+(light and dark), `tools/e2e_more.py` (hidden parts and bodies, single undo/redo
+step, keyboard focus, blocked during edits), `tools/e2e_alone.py` (separate from
+Show alone), `tools/e2e_numbers.py` (click lands while typing a named number).

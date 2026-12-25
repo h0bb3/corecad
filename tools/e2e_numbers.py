@@ -178,6 +178,16 @@ def run(p, url='index.html?test=1'):
         p.click('[data-twist-all]')
         assert p.js('document.querySelectorAll(\'[data-twist][aria-expanded="true"]\').length') == left_open
         editing('clearance', '0.25', numbers()['clearance']['used_by'])
+    # Show all hidden in the middle of typing also lands without shifting the heading or losing the draft (t1134).
+    call('edit_part', part=tail, hidden=True)
+    p.wait('!!document.querySelector(\'[data-action="show-all"]\')')
+    p.js('document.querySelector(\'[data-action="show-all"]\').scrollIntoView({ block: "nearest" })')
+    p.click('[data-action="show-all"]')
+    p.wait('!document.querySelector(\'[data-action="show-all"]\') && !corecad.busy')
+    editing('clearance', '0.25', numbers()['clearance']['used_by'])
+    assert p.js('document.activeElement.selectionStart === 3 && document.activeElement.selectionEnd === 3')
+    call('undo')
+    call('undo')
     # The next row must stay under the pointer until the button is released.
     p.move(*p.centre('[data-number="wall"]'))
     p.down()

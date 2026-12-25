@@ -105,8 +105,22 @@ def run(p):
     assert drawn() == [o['Flywheel']] and text('#toast') == 'Base will be hidden when you go back to the model.', text('#toast')
     hit(f'[data-part-eye="{o["Base"]}"]'); settle()
     assert text('#toast') == 'Base will be shown when you go back to the model.'
+    # Show all hidden while a part is alone: unhides in the project without leaving Show alone (t1134).
+    assert there('[data-action="show-all"]')
+    hit('[data-action="show-all"]'); settle()
+    assert drawn() == [o['Flywheel']] and bar() and not there('[data-action="show-all"]')
+    assert text('#toast') == 'All hidden parts will be shown when you go back to the model.', text('#toast')
+    p.click('#undo'); settle()
+    assert there('[data-action="show-all"]') and p.js(f'corecad.doc.parts.find(x => x.id === {json.dumps(o["Flywheel"])}).hidden')
     p.click('#browser-actions [data-action="alone-off"]'); settle()
     assert drawn() == before and camera() == cam, 'back past both'
+    # With nothing hidden in the project, Show alone does not bring up the Show all hidden button.
+    hit('[data-action="show-all"]'); settle()
+    hit(row(o['Piston'])); p.click(ALONE); settle()
+    assert bar() and not there('[data-action="show-all"]')
+    p.click(BACK); settle()
+    p.click('#undo'); settle()
+    assert drawn() == before
     step('from one part straight to another, also a hidden one; back is still to the model as it was')
 
     # ---- the cut: kept, but one that takes the whole part away waits
