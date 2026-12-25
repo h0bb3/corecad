@@ -174,6 +174,7 @@ def run(p, url='index.html?test=1'):
     assert long_name in p.js('document.getElementById("number-uses").textContent')
     # Folding the parts away in the middle of typing leaves what is typed, and the click lands (t1119).
     for left_open in (0, 2):
+        p.js('document.querySelector("[data-twist-all]").scrollIntoView({ block: "nearest" })')
         p.click('[data-twist-all]')
         assert p.js('document.querySelectorAll(\'[data-twist][aria-expanded="true"]\').length') == left_open
         editing('clearance', '0.25', numbers()['clearance']['used_by'])
