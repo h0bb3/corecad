@@ -2531,3 +2531,19 @@ has the width of a phone's screen. With a mouse all is as before.
 
 Verification: `tools/e2e_example.py`, the thickness of the engine's base plate
 at 1400 px with Shift+click and at 390 × 844 with taps, the same words from both.
+
+## One part alone (2026-12-25)
+
+To see the engine's piston by itself one had to hide the other parts one by
+one, and remember which were hidden before. A selected part now has **Show
+alone** among its actions: only it is shown, and framed. A bar under the view
+bar says which part it is and has the way back, **Back to model**, which
+shows the same parts as before from the same camera. The project is not
+changed by it, so a part that was hidden is still hidden. A group is shown
+with what is in it, a hidden or used-up part is seen too, and one can go from
+part to part. When something else has to be seen (a new part, another part
+moved or edited) the model comes back by itself. A cut stays, unless it would
+take away the whole part.
+
+Verification: `tools/e2e_alone.py`, by mouse at 1400 × 900 and by finger at
+390 × 844.

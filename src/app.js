@@ -161,7 +161,8 @@ let measureOn = pref('measure', true), // sizes where the mouse rests or clicks
 let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip } (view/section.js)
   xray = false, // the solids drawn see-through
   sectionDrag = null, // the arrow on the cut, while it is dragged: { s0, at0, anchor, dir, sign }
-  sectionHot = false; // the mouse is on that arrow
+  sectionHot = false, // the mouse is on that arrow
+  alone = null; // one part shown by itself (setAlone): { part, opened, known, camera, section }
 const REST_MS = 300; // how long the mouse must stay on something for it to be what the person points at
 const collapsed = new Set(); // the parts whose history is folded away in the browser
 const PRIMITIVES = ['box', 'cylinder', 'sphere'];
@@ -442,16 +443,16 @@ function shownDimensions() {
   if (dimsOn) {
     const used = usedParts(),
       own = partById(d, selectedPart),
-      hidden = (pid) => [pid, ...ancestorsOf(d, pid)].some((x) => partById(d, x)?.hidden),
+      hidden = (pid) => outOfSight(d, pid),
       scope = new Set(
         own ? [own.id, ...descendantsOf(d, own.id).filter((x) => own.group || used.has(x))] : d.parts.filter((p) => !hidden(p.id)).map((p) => p.id)
       );
-    features = d.features.filter((f) => scope.has(f.part));
+    features = d.features.filter((f) => scope.has(f.part) && !aside(f.part));
   } else if (numbersFor === selectedFeature) {
     // Only a feature the person clicked in the history: one that was just made is selected too, and its
     // numbers would lie over the very geometry that is clicked next.
     const f = featureById(d, selectedFeature);
-    if (f) features = ['extrude', 'revolve'].includes(f.type) ? [featureById(d, f.sketch), f].filter(Boolean) : [f];
+    if (f && !aside(f.part)) features = ['extrude', 'revolve'].includes(f.type) ? [featureById(d, f.sketch), f].filter(Boolean) : [f];
   }
   return features.filter(built).flatMap((f) => {
     const sketch = f.type === 'sketch' ? f : ['extrude', 'revolve'].includes(f.type) ? featureById(d, f.sketch) : null;
@@ -852,7 +853,106 @@ function drawSectionArrow(ctx) {
   drawArrows(ctx, [arrow], sectionHot || sectionDrag ? arrow.axis : -1);
   if (sectionDrag) pill(ctx, `${sectionAxis(section)} = ${fmt(section.at)}`, arrow.b[0], arrow.b[1] - 22, INK.measure);
 }
-/** How the person is looking at the model, for an agent: the way the camera looks, a cut, see-through. */
+// One part by itself, to inspect it. Like a cut it is a way of looking and never part of the model: which parts
+// are hidden is the document's, is not touched, and is what comes back.
+/** What is shown while a part is: itself with its tools, or everything in a group. Null when no part is alone. */
+function aloneScope(d = viewDoc()) {
+  const p = alone && partById(d, alone.part),
+    used = usedParts();
+  return p ? new Set([p.id, ...descendantsOf(d, p.id).filter((x) => p.group || used.has(x))]) : null;
+}
+/** Another part is shown by itself, so this one is not. */
+const aside = (pid, d = viewDoc()) => !(aloneScope(d)?.has(pid) ?? true);
+/** The part shown by itself and what it stands in: hidden or used up, they are seen all the same. */
+const seenAnyway = (d) => new Set(alone ? [alone.part, ...ancestorsOf(d, alone.part)] : []);
+/** Whether a part is not in the picture because it, or what it stands in, is hidden, or because another is alone. */
+function outOfSight(d, pid) {
+  const anyway = seenAnyway(d);
+  return aside(pid, d) || [pid, ...ancestorsOf(d, pid)].some((x) => partById(d, x)?.hidden && !anyway.has(x));
+}
+/** The solids in the picture, each where it stands (sceneOf); of one part only, while it is alone. */
+function shownScene(bodies, d) {
+  if (!alone) return sceneOf(d, bodies, usedParts());
+  const scope = aloneScope(d),
+    anyway = seenAnyway(d),
+    parts = d.parts.map((p) => (p.hidden && anyway.has(p.id) ? { ...p, hidden: false } : p));
+  return sceneOf({ ...d, parts }, bodies, new Map([...usedParts()].filter(([x]) => !anyway.has(x)))).filter((b) => scope?.has(b.part));
+}
+/** Shows a part by itself, and all of it in the view; or (null) what was shown before, seen from where it was seen. */
+function setAlone(pid) {
+  const was = alone,
+    d = viewDoc();
+  if (!pid) {
+    if (!was) return;
+    endAlone();
+    refreshScene();
+    // an edit has a camera of its own, and the projection has a button of its own
+    if (!editor && !draft && !mover) view.view = { ...was.camera, ortho: view.view.ortho };
+    return;
+  }
+  alone = { part: pid, opened: store.state.opened, known: new Set(d.parts.map((p) => p.id)), camera: was?.camera ?? view.view, section: was?.section ?? null };
+  if (!shownScene(store.state.build?.bodies ?? [], d).length) {
+    alone = was;
+    toast(store.state.busy ? 'The model is still being built.' : `${partById(d, pid)?.name ?? 'This part'} has no solid to show.`);
+    return;
+  }
+  const kept = selection.filter((h) => !aside(pickedBody(h)?.part));
+  if (kept.length < selection.length) {
+    selection = kept;
+    view.select(kept);
+    id('context-note').textContent = '';
+  }
+  view.hover(null);
+  refreshScene();
+  const half = section && halfSpace(section);
+  if (half && shownBoxes().every((b) => half.n.reduce((sum, n, i) => sum + Math.min(n * b[0][i], n * b[1][i]), 0) >= half.d - 1e-6)) {
+    // the cut would take away the whole of it: it waits until the others are back
+    alone.section = section;
+    setSection(null);
+  }
+  view.fit();
+  renderAlone();
+  renderBrowser();
+}
+/** No part is alone any more; the camera stays, and the picture is made again by whoever asks. */
+function endAlone() {
+  const was = alone;
+  alone = null;
+  if (was.section && !section && was.opened === store.state.opened) setSection(was.section);
+  renderAlone();
+  renderBrowser();
+}
+/** The others come back by themselves when they are needed: the part is gone or in another project, a new part
+ *  has come, or what is being worked on, or may be chosen for it, is not in the picture. */
+function checkAlone() {
+  if (!alone) return false;
+  const d = viewDoc(),
+    scope = aloneScope(d),
+    at = draft?.feature.part ?? mover?.id ?? editor?.feature.part;
+  if (
+    scope &&
+    alone.opened === store.state.opened &&
+    d.parts.every((p) => alone.known.has(p.id) || scope.has(p.id)) &&
+    (!at || scope.has(at)) &&
+    draft?.feature.type !== 'combine'
+  )
+    return false;
+  endAlone();
+  return true;
+}
+/** Under the view bar: which part is alone, and the way back. */
+function renderAlone() {
+  const bar = id('alonebar');
+  id('viewport').classList.toggle('one-alone', !!alone);
+  bar.hidden = !alone;
+  if (!alone) return;
+  const name = partById(viewDoc(), alone.part)?.name ?? '';
+  setHTML(
+    'alonebar',
+    `<span class="bar-label" title="Only ${esc(name)} is shown">Only <b>${esc(name)}</b></span><button data-action="alone-off" title="Show the parts that were shown before, from where you saw them. What was hidden stays hidden.">Back to model</button>`
+  );
+}
+/** How the person is looking at the model, for an agent: the way the camera looks, a cut, see-through, a part alone. */
 function looking() {
   const { back, up } = VM.basis(view.view),
     near = (a, b) => VM.dot(a, b) > 0.9995,
@@ -861,6 +961,7 @@ function looking() {
     camera: { view: named, towards: back.map((v) => -v), up, projection: view.view.ortho ? 'orthographic' : 'perspective' },
     section: section && !editor ? { ...section, text: sectionText(section) } : null,
     xray: xray && !editor,
+    ...(alone ? { alone: { part: alone.part, name: partById(viewDoc(), alone.part)?.name } } : {}),
   };
 }
 // ------------------------------------------------------------------ joints, moved by hand
@@ -873,7 +974,10 @@ let jointsAll = false; // Joints: the handle of every joint, whatever is chosen
 function shownMiddle(pid, d) {
   const W = placementOf(pid, d),
     bodies = store.state.build?.bodies ?? [],
-    boxes = contentOf(d, pid).flatMap((item) => bodies.filter((b) => b.part === item.from).map((b) => Mat.box(Mat.mul(W, item.rel), b.bbox)));
+    boxes =
+      alone?.part === pid
+        ? shownScene(bodies, d).map((b) => Mat.box(b.matrix, b.bbox)) // without what stands under it
+        : contentOf(d, pid).flatMap((item) => bodies.filter((b) => b.part === item.from).map((b) => Mat.box(Mat.mul(W, item.rel), b.bbox)));
   return boxes.length ? [0, 1, 2].map((i) => (Math.min(...boxes.map((b) => b[0][i])) + Math.max(...boxes.map((b) => b[1][i]))) / 2) : null;
 }
 /** A part's joint as it stands in space (view/joint-handle.js): its handle is a ring round the axis where it
@@ -890,7 +994,7 @@ function jointInSpace(d, p, own) {
  *  or (`all`) every one. Not those of hidden parts, nor while something else has the view. */
 function jointsShown(d = viewDoc(), all = jointsAll) {
   if (editor || draft || mover || openSheet) return [];
-  const shown = (p) => p?.joint && ![p.id, ...ancestorsOf(d, p.id)].some((x) => partById(d, x)?.hidden),
+  const shown = (p) => p?.joint && !outOfSight(d, p.id),
     chosen = partById(d, selectedPart),
     ids = all ? d.parts.filter(shown).map((p) => p.id) : chosen ? [chosen.id, ...descendantsOf(d, chosen.id)].filter((x) => shown(partById(d, x))) : [];
   ids.sort((a, b) => (b === selectedPart) - (a === selectedPart));
@@ -1046,7 +1150,7 @@ function drawPins(ctx) {
   const d = viewDoc(),
     p = partById(d, selectedPart);
   if (!p) return;
-  const pins = [...(p.pin ? [p] : []), ...loopsThrough(d, p.id).filter((x) => x.id !== p.id)];
+  const pins = [...(p.pin ? [p] : []), ...loopsThrough(d, p.id).filter((x) => x.id !== p.id)].filter((x) => !aside(x.id, d));
   ctx.save();
   ctx.strokeStyle = JOINT_INK;
   ctx.lineWidth = 1.5;
@@ -1192,8 +1296,8 @@ function viewDoc() {
 const usedParts = () => new Map(Object.entries(store.state.build?.used ?? {}));
 /** What is drawn of `bodies`: each where it stands, the selected part marked when there are several. */
 function sceneFor(bodies, d = viewDoc()) {
-  const mark = !editor && !draft && d.parts.length > 1 ? selectedPart : null;
-  return sceneOf(d, bodies ?? [], usedParts()).map((b) => {
+  const mark = !editor && !draft && d.parts.length > 1 && selectedPart !== alone?.part ? selectedPart : null;
+  return shownScene(bodies ?? [], d).map((b) => {
     const look = appearanceOf(d, b, b.mesh.faces);
     return { ...b, color: look.color, faceColors: look.faces, ...(b.part === mark ? { chosen: true } : {}) };
   });
@@ -1204,8 +1308,9 @@ const pickedBody = (hit) => view.pickBodies.find((b) => b.id === hit.body);
 const LINKED = 'This is a linked copy: work on the original, or make the copy independent with Unlink.';
 /** A part that is being placed but is not in the picture (a tool that was used up, a hidden part): its solids, drawn faintly. */
 function ghostsOf(d, pid, bodies) {
-  const used = usedParts();
-  if (![pid, ...ancestorsOf(d, pid)].some((x) => partById(d, x)?.hidden || used.has(x))) return [];
+  const used = usedParts(),
+    anyway = seenAnyway(d);
+  if (![pid, ...ancestorsOf(d, pid)].some((x) => (partById(d, x)?.hidden || used.has(x)) && !anyway.has(x))) return [];
   const W = placementOf(pid, d);
   return contentOf(d, pid).flatMap((item) =>
     bodies.filter((b) => b.part === item.from).map((b) => ({ ...b, matrix: Mat.mul(W, item.rel) }))
@@ -1213,6 +1318,7 @@ function ghostsOf(d, pid, bodies) {
 }
 /** Hands the view what the kernel last built, placed by the document that is on screen. */
 function refreshScene() {
+  checkAlone();
   const b = store.state.build,
     d = viewDoc(),
     shown = sceneFor(b?.bodies, d),
@@ -1225,6 +1331,7 @@ function refreshScene() {
   );
   view.origin(selectedPart && !editor ? worldOf(d).get(selectedPart) : null);
   renderSectionBar(); // the slider reaches over the model as it is now
+  renderMetrics();
 }
 /** The part a new sketch goes into: the selected one, else the newest with a history; null when one must be made. */
 function homePart(d = store.state.doc) {
@@ -1548,7 +1655,11 @@ function renderFeatureActions() {
   if (p) {
     setHTML('browser-actions', about(p) + (p.joint ? jointControls(p) : p.pin ? `<p class="joint-together">${pinText(store.state.doc, p)}.</p>` : '') + jointsUnder(p) + `<button data-action="move-part" title="Place ${esc(
       p.name
-    )}: position, rotation and parent · M">Move</button><button data-action="copy-part" title="A copy of its own, with its own history, free to change">Copy</button><button data-action="link-part" title="A linked copy: it shows this part in another place and changes with it">Linked copy</button>${
+    )}: position, rotation and parent · M">Move</button>${
+      alone?.part === p.id
+        ? '<button data-action="alone-off" title="Show the parts that were shown before, from where you saw them. What was hidden stays hidden.">Back to model</button>'
+        : `<button data-action="alone" title="Show only ${esc(p.name)}, and all of it in the view. Nothing in the project changes">Show alone</button>`
+    }<button data-action="copy-part" title="A copy of its own, with its own history, free to change">Copy</button><button data-action="link-part" title="A linked copy: it shows this part in another place and changes with it">Linked copy</button>${
       p.link
         ? '<button data-action="unlink-part" title="Make this linked copy a part of its own, with its own history">Unlink</button>'
         : p.source
@@ -1589,6 +1700,7 @@ function renderBrowser() {
           rolled,
           selectedPart,
           [...collapsed],
+          alone?.part,
           openSheet,
           numberEdit?.name,
           selectedNote,
@@ -1727,7 +1839,7 @@ function renderBrowser() {
       return (
         `<div role="button" tabindex="0" draggable="true" class="tree-row part-row ${
           !selectedFeature && selectedPart === p.id ? 'selected' : ''
-        } ${used.has(p.id) ? 'used' : ''} ${p.hidden ? 'hidden-part' : ''} ${p.group ? 'group-row' : ''}" style="--depth:${depth}" data-part="${
+        } ${used.has(p.id) ? 'used' : ''} ${p.hidden ? 'hidden-part' : ''} ${aside(p.id, doc) ? 'aside-part' : ''} ${p.group ? 'group-row' : ''}" style="--depth:${depth}" data-part="${
           p.id
         }" title="${esc(p.name)}${
           used.has(p.id) ? ' (tool of ' + esc(partById(doc, used.get(p.id))?.name ?? 'a part') + ')' : note ? ' (' + esc(note) + ')' : ''
@@ -1837,7 +1949,7 @@ function drawNotes(ctx) {
   if (editor || mover) return;
   const vp = view.vp,
     narrow = vp.w < 520,
-    rows = notesNow().filter(({ note }) => note.status === 'open' || notesResolved || note.id === selectedNote);
+    rows = notesNow().filter(({ note }) => (note.status === 'open' || notesResolved || note.id === selectedNote) && !aside(note.target.part));
   const items = rows.flatMap(({ note, now }) => {
     const s = view.project(now.world);
     if (!Number.isFinite(s[0]) || !Number.isFinite(s[1])) return [];
@@ -1891,6 +2003,10 @@ function lookAtNote(nid) {
   const row = notesNow().find((r) => r.note.id === nid);
   if (!row) return;
   selectedNote = nid;
+  if (aside(row.note.target.part)) {
+    endAlone();
+    refreshScene();
+  }
   const c = row.note.camera;
   if (c) view.view = { ...view.view, target: [...row.now.world], quat: [...c.quat], dist: c.dist, fov: c.fov ?? view.view.fov, ortho: !!c.ortho };
   else view.view = { ...view.view, target: [...row.now.world] };
@@ -2211,6 +2327,16 @@ function renderWelcome(state = store.state) {
   // the example says what it is, until it is changed or the note is put away
   id('example-note').hidden = !asItCame(state) || exampleAway || working;
 }
+/** How many solids are in the picture, and how much of them there is. */
+function renderMetrics(state = store.state) {
+  const solids = state.build && !editor ? shownScene(state.build.bodies, viewDoc()) : null;
+  id('metrics').textContent = solids
+    ? `${solids.length} ${solids.length === 1 ? 'body' : 'bodies'} · ${fmt(
+        solids.reduce((sum, b) => sum + b.volume, 0),
+        1
+      )} mm³`
+    : '';
+}
 store.subscribe((state) => {
   id('project-name').textContent = state.doc.meta.name;
   id('project-name').title = (state.doc.meta.description ? state.doc.meta.description + '\n\n' : '') + 'Click to rename this project and say what it is';
@@ -2238,6 +2364,8 @@ store.subscribe((state) => {
     // Undo can remove the note and let the next one reuse its id.
     if (noteDraft && !noteById(state.doc, noteDraft.id)) noteDraft = null;
   }
+  if (checkAlone()) refreshScene();
+  else if (alone) renderAlone(); // its name may be another
   renderWelcome(state);
   const failed = state.build?.features.filter((f) => f.status === 'error').length ?? 0;
   id('status-dot').className = 'status-dot' + (state.busy ? ' busy' : state.error || failed ? ' error' : '');
@@ -2258,13 +2386,7 @@ store.subscribe((state) => {
     : editor
     ? editor.instruction
     : 'Ready';
-  const solids = state.build && !editor ? sceneOf(viewDoc(), state.build.bodies, usedParts()) : null;
-  id('metrics').textContent = solids
-    ? `${solids.length} ${solids.length === 1 ? 'body' : 'bodies'} · ${fmt(
-        solids.reduce((sum, b) => sum + b.volume, 0),
-        1
-      )} mm³`
-    : '';
+  renderMetrics(state);
   const error = state.error || state.saveError;
   if (error && error !== shownError) {
     shownError = error;
@@ -3698,6 +3820,19 @@ const actions = {
   'section-YZ': () => setSection({ plane: 'YZ', flip: flipFor('YZ') }),
   'section-flip': () => section && setSection({ ...section, flip: !section.flip }),
   'section-off': () => setSection(null),
+  alone: () => {
+    if (!partById(store.state.doc, selectedPart)) return;
+    if (openSheet) showSheet(null);
+    const keyed = id('browser-actions').contains(document.activeElement);
+    setAlone(selectedPart);
+    if (alone?.part !== selectedPart) return;
+    setTree(false); // on a phone the list lies over the view
+    if (keyed) $('#alonebar button').focus({ preventScroll: true }); // its button is another one now
+  },
+  'alone-off': () => {
+    setAlone(null);
+    view.canvas.focus({ preventScroll: true });
+  },
   joints: () => {
     jointsAll = !jointsAll;
     renderToggles();
@@ -3918,7 +4053,9 @@ const actions = {
   'export-menu': (onlySelected = false) => {
     showModal(
       'Export solids',
-      '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p>Hidden parts are left out.</p>',
+      '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p>Hidden parts are left out.' +
+        (alone ? ` That only ${esc(partById(store.state.doc, alone.part)?.name ?? 'one part')} is shown now leaves nothing out.` : '') +
+        '</p>',
       cancelButton +
         '<button data-modal="stl" title="A binary STL mesh; with several parts, one for each in a .zip">STL</button><button data-modal="step" title="Exact solids as STEP, named and coloured">STEP</button><button class="primary" data-modal="3mf" title="For slicers: every part an object of its own, with its name and colours">3MF</button>',
       (a) => {
@@ -4069,7 +4206,7 @@ const actions = {
         ]
           .map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`)
           .join('') +
-        '</table><p>Number fields accept arithmetic, decimals with a dot or comma, and a trailing mm. A dimension or a size of a feature also takes a formula of the project&#39;s named numbers (NUMBERS, above the parts), and then follows them. Blue geometry can move; green geometry is constrained. Dimensions in parentheses are measurements. Double-click history entries to edit them.</p><p>A project is made of parts. Each part has its own history and its own place: select one in the list or in the view, and Move places it (arrows to move it, rings to turn it), Copy and Linked copy repeat it, Combine joins another part to it or cuts one out of it. Box, Cylinder and Sphere start a part without a sketch. A Group is a container: it has a place but no shape, and moves, turns, hides and colours the parts in it; drag parts onto it in the list.</p><p>Rest the mouse on a face or an edge to see how big it is; click one and Shift-click another for the distance or the angle between them. Dimensions (D) shows the numbers that drive the selected part where they are: click one, type, Enter.</p>',
+        '</table><p>Number fields accept arithmetic, decimals with a dot or comma, and a trailing mm. A dimension or a size of a feature also takes a formula of the project&#39;s named numbers (NUMBERS, above the parts), and then follows them. Blue geometry can move; green geometry is constrained. Dimensions in parentheses are measurements. Double-click history entries to edit them.</p><p>A project is made of parts. Each part has its own history and its own place: select one in the list or in the view, and Move places it (arrows to move it, rings to turn it), Copy and Linked copy repeat it, Combine joins another part to it or cuts one out of it. Show alone leaves only that part in the view; Back to model brings back what was shown. Box, Cylinder and Sphere start a part without a sketch. A Group is a container: it has a place but no shape, and moves, turns, hides and colours the parts in it; drag parts onto it in the list.</p><p>Rest the mouse on a face or an edge to see how big it is; click one and Shift-click another for the distance or the angle between them. Dimensions (D) shows the numbers that drive the selected part where they are: click one, type, Enter.</p>',
       '<button class="primary" data-modal="close" title="Close help">Got it</button>',
       closeModal,
       true
@@ -4110,7 +4247,7 @@ document.addEventListener('click', (e) => {
   }
   if (d.partEye) {
     if (busy) toast('Finish or cancel the current edit first.');
-    else
+    else {
       store.commit(
         updatePart(store.state.doc, d.partEye, (p) => {
           const { hidden, ...rest } = p;
@@ -4118,6 +4255,10 @@ document.addEventListener('click', (e) => {
         }),
         'Part visibility'
       );
+      // while a part is alone the eyes say what comes back, and nothing is seen to happen
+      const p = partById(store.state.doc, d.partEye);
+      if (p && (aside(p.id) || seenAnyway(store.state.doc).has(p.id))) toast(`${p.name} will be ${p.hidden ? 'hidden' : 'shown'} when you go back to the model.`);
+    }
     return;
   }
   if (d.drawing) {
@@ -4160,7 +4301,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -4184,6 +4325,7 @@ document.addEventListener('click', (e) => {
         'rename-part',
         'delete-part',
         'export-part',
+        'alone',
         'colour',
         'new-group',
         'ungroup',
@@ -5354,8 +5496,10 @@ const api = createCommands({
       renderBrowser();
       return;
     }
+    const on = featureById(store.state.doc, fid)?.part ?? pid;
+    if (on && aside(on)) endAlone(); // what was changed is to be seen
     selectedFeature = fid;
-    selectedPart = featureById(store.state.doc, fid)?.part ?? pid ?? (partById(store.state.doc, selectedPart) ? selectedPart : null);
+    selectedPart = on ?? (partById(store.state.doc, selectedPart) ? selectedPart : null);
     selection = [];
     view.select([]);
     refreshScene();

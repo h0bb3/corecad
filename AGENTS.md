@@ -32,6 +32,14 @@ This describes the existing routine. It grants no permission of its own, and an 
 - Where the tree is a drawer (760 px and narrower) the closed one is `inert`, so Tab passes it from the moment it begins to close. Open and close it only through `setTree()`, which also gives the focus in it to the Parts button. A window that becomes narrow while a number is typed opens the drawer, since losing the focus drops the draft. The width stands both in `style.css` and in `narrow` in `src/app.js`. Tested in `tools/e2e_example.py` and `tools/e2e_numbers.py` (t1056).
 - Exercise the tree in `tools/e2e_more.py` and `tools/e2e_numbers.py` with a fresh browser profile. Both accept the page address with `?test=1`.
 
+## One part alone (t1099)
+
+- **Show alone** is a way of looking, like Section and X-ray: `alone` in `src/app.js`, never in the project, in Undo or in an export. A part's `hidden` is the project's and stays untouched, which is why going back is exact. Do not build it on `hidden`.
+- A part is shown without what stands under it (the engine's rod stands under the piston); a group with everything in it. Hidden or used up as a tool, the part is seen all the same.
+- Ask `outOfSight()` or `aside()`, not `hidden`, whether something drawn over the model (handles, numbers, notes) belongs in the picture, and take the solids from `shownScene()`.
+- `checkAlone` brings the others back when a new part comes, another part is worked on, Combine has to choose among them, or the project is another. Going back by the button also restores the camera, except in the middle of an edit. A cut that would take away the whole part waits in `alone.section`.
+- Test with `python tools/e2e_alone.py`.
+
 ## Measuring with a finger (t1082)
 
 - The note's button (`measureNote` in `src/app.js`) is a finger's Shift+click for the second thing, not a mode. It holds for one tap and for the selection it was made for. `checkMeasureNote` removes it, with its note, when that selection is replaced or gone, so a new way to change `selection` needs no call of its own, as long as it assigns a new array.

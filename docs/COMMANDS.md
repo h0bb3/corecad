@@ -873,6 +873,12 @@ the page (Section and X-ray in the view bar) and for an agent:
   `camera.view` is the name of a standard view when the camera stands in one
   (else null); `towards` is the way it looks, in space. When the person says
   "here" with the model cut open, what they point at is likely inside.
+- The person can also look at one part alone (**Show alone** on a selected
+  part). Then `looking` has `"alone": { "part": "o7", "name": "Piston" }`, and
+  `screenshot` shows only that part and says so. It hides nothing in the
+  project and leaves nothing out of `export`. There is no command for it: the
+  person goes back with **Back to model**, and a change to another part
+  brings the others back by itself.
 
 ## Drawings for the workshop
 

@@ -837,7 +837,7 @@ main {
 }
 .context-note {
   position: absolute;
-  top: 63px;
+  top: calc(63px + var(--alone, 0px));
   left: 21px;
   font-size: 11px;
   color: light-dark(#6b8580, #839e98);
@@ -1395,7 +1395,9 @@ main {
 .part-row.used .tree-name,
 .part-row.used .feature-symbol,
 .part-row.hidden-part .tree-name,
-.part-row.hidden-part .feature-symbol {
+.part-row.hidden-part .feature-symbol,
+.part-row.aside-part .tree-name,
+.part-row.aside-part .feature-symbol {
   opacity: 0.5;
 }
 .part-note {
@@ -1595,10 +1597,10 @@ main {
 .bridge-recent li.refused {
   color: light-dark(#a8572c, #e58e64);
 }
-/* Looking inside: where the cut is, under the view bar. */
+/* Looking inside: where the cut is, under the view bar; and over it which part is shown alone (--alone: its room). */
 .sectionbar {
   position: absolute;
-  top: 56px;
+  top: calc(56px + var(--alone, 0px));
   left: 18px;
   max-width: calc(100% - 36px);
   display: flex;
@@ -1656,7 +1658,31 @@ main {
   padding: 3px 5px;
 }
 #viewport.sectioning .context-note {
-  top: 100px;
+  top: calc(100px + var(--alone));
+}
+#viewport {
+  --alone: 0px;
+}
+#viewport.one-alone {
+  --alone: 38px;
+}
+.alonebar {
+  top: 56px;
+  flex-wrap: nowrap;
+}
+.alonebar .bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+.alonebar b {
+  font-weight: 600;
+  color: light-dark(#264d4a, #aed8d4);
+}
+.sectionbar.alonebar button {
+  white-space: nowrap;
+  background: light-dark(#dfefea, #1f322c);
+  color: light-dark(#0e7b68, #68c3ae);
 }
 @media (max-width: 760px) {
   .sectionbar {
@@ -1683,7 +1709,13 @@ main {
     margin-right: auto;
   }
   #viewport.sectioning .context-note {
-    top: 140px;
+    top: calc(140px + var(--alone));
+  }
+  .alonebar {
+    right: auto;
+  }
+  #viewport.one-alone {
+    --alone: 46px;
   }
 }
 .dim-input {

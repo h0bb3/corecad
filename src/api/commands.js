@@ -98,7 +98,7 @@ export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measu
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
-  tool('get_selection', 'While away returns no live selection. What the person has clicked in the page and what their mouse last rested on: faces and edges with where they are in space, the part each is on, the point that was clicked ("point" in space, "at" in the face\'s own coordinates) and which features made a face. Call it when they say "this", "here" or "that" about the model. The word "this" can then be given wherever a command takes a face, edges, a part or a feature id. It also says how they are looking at the model ("looking"): which way the camera faces, whether the model is cut open and where (set_section), and whether it is drawn see-through (set_xray). What they point at may be inside the model.'),
+  tool('get_selection', 'While away returns no live selection. What the person has clicked in the page and what their mouse last rested on: faces and edges with where they are in space, the part each is on, the point that was clicked ("point" in space, "at" in the face\'s own coordinates) and which features made a face. Call it when they say "this", "here" or "that" about the model. The word "this" can then be given wherever a command takes a face, edges, a part or a feature id. It also says how they are looking at the model ("looking"): which way the camera faces, whether the model is cut open and where (set_section), and whether it is drawn see-through (set_xray); "alone" is there when they have only one part in the view. What they point at may be inside the model.'),
   tool(
     'measure',
     'How big a face or an edge is, and how far apart or at what angle two of them are, where the parts stand. Nothing given: what the person has selected (one thing: its size; two: also what lies between them). "from" alone: its size. "from" and "to": between them. Round things are measured from their axis: two holes give the distance between their centres, a hole and a flat side the distance from the hole\'s centre to that side; two parallel faces give the thickness.',
@@ -602,7 +602,7 @@ export const TOOLS = [
  *   it is shown (for a linked copy, where the copy shows it); `pointed` also has `ms` (how long ago) and `over`.
  *   Also `dimension`: the number on the model they clicked, { feature, key, value, text, what, unit, change }.
  * @param {(on: boolean) => boolean} app.showDimensions   draws the driving numbers on the model or not; answers what it was
- * @param {() => { camera: object, section: object | null, xray: boolean }} app.looking   how the person is looking at the model
+ * @param {() => { camera: object, section: object | null, xray: boolean, alone?: { part: string, name: string } }} app.looking   how the person is looking at the model
  * @param {(section: { plane: string, at?: number, flip?: boolean } | null) => object | null} app.setSection   cuts the model open (view/section.js)
  * @param {(on: boolean) => boolean} app.setXray   draws the solids see-through
  * @param {(blob: Blob, name: string) => void} app.download
@@ -2679,7 +2679,8 @@ export function createCommands(app) {
         g.imageSmoothingQuality = 'high';
         g.drawImage(shot, 0, 0, out.width, out.height);
       }
-      return { png: out.toDataURL('image/png'), width: out.width, height: out.height };
+      const { alone } = app.looking(); // the picture shows what the person sees
+      return { png: out.toDataURL('image/png'), width: out.width, height: out.height, ...(alone ? { alone, note: `The person is looking at ${alone.name} alone, so the picture has no other part. "Back to model" in the page brings the others back.` } : {}) };
     },
     async set_view(a) {
       if (a.view !== undefined && !STANDARD[a.view]) throw Error(`Unknown view "${a.view}". Views: ${VIEWS.join(', ')}.`);
