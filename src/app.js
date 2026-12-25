@@ -606,7 +606,7 @@ function selectionNote() {
     const p = sel[0],
       size = sizeOf(p.body, p.kind, p.index).text;
     // A finger has no Shift: the button in the note (showSelectionNote) is its way to the second thing.
-    if (byFinger) return `${p.kind === 'edge' ? 'Edge · ' : p.body.mesh.faces[p.index].plane ? 'Flat face · ' : ''}${size}` + (measureNote?.on ? ' · Tap another face or edge.' : '');
+    if (measureNote) return `${p.kind === 'edge' ? 'Edge · ' : p.body.mesh.faces[p.index].plane ? 'Flat face · ' : ''}${size}` + (measureNote.on ? ' · Tap another face or edge.' : '');
     return p.kind === 'edge'
       ? `Edge · ${size} · Shift-click more edges, then Fillet or Chamfer; a second one gives the distance between them.`
       : p.body.mesh.faces[p.index].plane
@@ -625,12 +625,12 @@ document.addEventListener('pointerdown', (e) => (byFinger = e.pointerType === 't
 /** The button in the note on what one tap chose: { selection, button, on }. `on`: the next tap adds to it. */
 let measureNote = null;
 /** Writes the note on the selection; after a tap on one thing, with the button that lets the next tap choose the
- *  second. on: it was pressed. */
-function showSelectionNote(on = false) {
+ *  second. on: that was asked for; button: there is one (it stays when the mouse presses it). */
+function showSelectionNote(on = false, withButton = byFinger) {
   const note = id('context-note'),
     focused = !!measureNote && document.activeElement === measureNote.button;
   measureNote = null;
-  if (byFinger && selection.filter(stillThere).length === 1) {
+  if (withButton && selection.filter(stillThere).length === 1) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.action = 'measure-to';
@@ -1365,7 +1365,7 @@ function modelClick(p, e) {
   if (modal) return;
   checkMeasureNote();
   // "Measure to another" was pressed: this chooses the second thing, whatever is drawn over it.
-  const second = !!measureNote?.on && !seatCam;
+  const second = !!measureNote?.on && !seatCam && !e.shiftKey;
   const bubble = second || draft || replaneId || seatCam ? null : noteAt(p);
   if (bubble) {
     noting = false;
@@ -1431,6 +1431,7 @@ function modelClick(p, e) {
     return;
   }
   if (!hit) {
+    if (selection.length) id('context-note').textContent = ''; // what it says is of what was chosen
     selection = [];
     pointed = null;
     view.select([]);
@@ -3682,7 +3683,7 @@ const actions = {
   },
   'measure-to': () => {
     checkMeasureNote();
-    if (measureNote) showSelectionNote(!measureNote.on);
+    if (measureNote) showSelectionNote(!measureNote.on, true);
   },
   section: () => {
     if (section) setSection(null);
@@ -4399,6 +4400,7 @@ document.addEventListener('keydown', (e) => {
         renderTools();
         id('context-note').textContent = '';
       }
+      if (selection.length) id('context-note').textContent = '';
       selection = [];
       pointed = null;
       selectedDim = null;

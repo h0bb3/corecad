@@ -848,9 +848,11 @@ main {
 /* after a tap: the way to the second thing, for a finger, which has no Shift */
 .context-note button {
   display: block;
+  max-width: 100%;
   margin-top: 4px;
   min-height: 40px;
-  padding: 0 14px;
+  padding: 4px 14px;
+  white-space: normal;
   border: 1px solid light-dark(#d0ded9, #2e403a);
   border-radius: 8px;
   background: light-dark(#fcfefd, #192020);

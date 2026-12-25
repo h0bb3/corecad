@@ -157,6 +157,23 @@ def run(p):
     assert note() == by_mouse and chosen() == 2, (note(), by_mouse)
     assert '8 mm' in [n['text'] for n in p.js('corecad.numbers')], 'the thickness stands on the model too'
     p.screenshot(ROOT / '.scratch' / 'e2e_example_measure_3.png')
+    p.key('Escape')
+    assert not note() and not chosen(), 'the distance goes with what it was between'
+    # on a phone an open panel leaves the button room; and a mouse can press what a finger brought up
+    tap(top)
+    p.tap('[data-action="sketch"]')
+    p.wait('!document.querySelector("#panel").hidden', timeout=5)
+    x, y, w, h = p.rect(button)
+    assert x + w <= p.rect('#panel')[0], 'the panel lies over the button'
+    p.screenshot(ROOT / '.scratch' / 'e2e_example_measure_4.png')
+    p.key('Escape')
+    tap(top)
+    p.call('Emulation.setTouchEmulationEnabled', enabled=False)
+    p.click(button)
+    assert text(button) == 'Cancel' and 'Tap another' in note(), note()
+    p.click(*bottom)
+    assert note() == by_mouse and chosen() == 2, note()
+    p.call('Emulation.setTouchEmulationEnabled', enabled=True, maxTouchPoints=5)
     # a tap by itself chooses one thing, as before; Cancel takes the question back; the button goes with its edge
     tap(bottom)
     assert chosen() == 1 and text(button) == 'Measure to another'
