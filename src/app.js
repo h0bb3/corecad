@@ -166,6 +166,8 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   aloneChanged = false; // another part is alone, or none, since the picture was last made
 const REST_MS = 300; // how long the mouse must stay on something for it to be what the person points at
 const collapsed = new Set(); // the parts whose history is folded away in the browser
+/** The parts with something to fold away: a history, or what is in a group. */
+const foldable = (doc) => doc.parts.filter((p) => featuresOf(doc, p.id).length || (p.group && childrenOf(doc, p.id).length));
 const PRIMITIVES = ['box', 'cylinder', 'sphere'];
 /** The features that have a dialog in the page. The others (revolve) are made by command and changed by their numbers. */
 const DIALOGS = ['extrude', 'hole', 'fillet', 'chamfer', 'box', 'cylinder', 'sphere', 'combine'];
@@ -1911,7 +1913,10 @@ function renderBrowser() {
       );
     })
     .join('');
-  const previousInput = id('number-input');
+  const previousInput = id('number-input'),
+    folds = foldable(doc),
+    unfold = folds.every((p) => collapsed.has(p.id)), // while any is open, the button folds the rest too
+    foldAll = unfold ? 'Open all parts' : 'Fold away all parts';
   box.innerHTML = `<div class="tree-section"><div class="group-title">ORIGIN <button class="eye" data-action="planes" title="Show or hide the three origin planes">◇</button></div>${[
     'XY',
     'XZ',
@@ -1923,7 +1928,11 @@ function renderBrowser() {
     )
     .join('')}</div>${numbersSection(doc)}${notesSection(doc)}<div class="group-title">PARTS <b>${
     doc.parts.length
-  }</b><button class="eye" data-action="new-part" title="Start a new, empty part: the next sketch goes into it">+</button></div><div class="tree-section">${
+  }</b><span class="title-buttons">${
+    folds.length > 1
+      ? `<button class="eye" data-twist-all title="${foldAll}" aria-label="${foldAll}">${icon(unfold ? 'unfold-all' : 'fold-all')}</button>`
+      : ''
+  }<button class="eye" data-action="new-part" title="Start a new, empty part: the next sketch goes into it">+</button></span></div><div class="tree-section">${
     partRows ||
     '<div class="empty-tree">Each part keeps its own<br>editable history.<br>Start with a sketch or a box.</div>'
   }</div>${
@@ -2214,7 +2223,7 @@ let numberEdit = null;
 // Keep the row under the pointer until the click. Blurring first would close the list of uses
 // and move the next number away between the press and the release.
 id('browser-content').addEventListener('mousedown', (e) => {
-  if (numberEdit && e.target.closest('button[data-number], #number-uses')) e.preventDefault();
+  if (numberEdit && e.target.closest('button[data-number], #number-uses, [data-twist-all]')) e.preventDefault();
 });
 /** The project's named numbers, each with its value and the formula it is worked out from; one may be typed over. */
 function numbersSection(doc) {
@@ -4245,7 +4254,7 @@ const actions = {
 let showPlanes = true;
 document.addEventListener('click', (e) => {
   const target = e.target.closest(
-    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-turn],[data-part],[data-drawing],[data-number],[data-note]'
+    '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-twist-all],[data-turn],[data-part],[data-drawing],[data-number],[data-note]'
   );
   if (!target || target.disabled) return;
   const d = target.dataset;
@@ -4315,6 +4324,15 @@ document.addEventListener('click', (e) => {
   if (d.twist) {
     if (!collapsed.delete(d.twist)) collapsed.add(d.twist);
     renderBrowser();
+    return;
+  }
+  if (d.twistAll !== undefined) {
+    const folds = foldable(store.state.doc),
+      focused = document.activeElement === target;
+    if (folds.every((p) => collapsed.has(p.id))) collapsed.clear();
+    else for (const p of folds) collapsed.add(p.id);
+    renderBrowser();
+    if (focused) $('[data-twist-all]')?.focus({ preventScroll: true });
     return;
   }
   if (d.part) {

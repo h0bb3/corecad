@@ -1464,6 +1464,35 @@ main {
   font-size: 13px;
   margin-right: -7px;
 }
+.title-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.title-buttons svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  /* Larger to tap; the margins give the room back, so the heading keeps its height. */
+  .title-buttons {
+    gap: 14px;
+  }
+  .title-buttons .eye {
+    min-width: 34px;
+    min-height: 34px;
+    margin: -8px -14px -8px 0;
+  }
+  .title-buttons svg {
+    width: 15px;
+    height: 15px;
+    margin: auto;
+  }
+}
 .turns {
   display: flex;
   gap: 6px;

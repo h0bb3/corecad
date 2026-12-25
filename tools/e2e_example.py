@@ -137,6 +137,55 @@ def run(p):
     p.call('Emulation.clearDeviceMetricsOverride')
     step('the heading of the tree keeps its height; the top bar fits at 761–1000 px and the cut bar clears the example note')
 
+    # ---- one button folds every part away, so that the whole list is seen at once, and opens them again (t1119)
+    fold_all = '[data-twist-all]'
+    tree = lambda: p.js('''(() => {
+      const box = document.querySelector('#browser-content'), b = document.querySelector('[data-twist-all]');
+      return { parts: document.querySelectorAll('.part-row').length, steps: box.querySelectorAll('[data-feature]').length,
+        open: document.querySelectorAll('[data-twist][aria-expanded="true"]').length, fits: box.scrollHeight <= box.clientHeight,
+        says: b.title === b.ariaLabel ? b.title : null, focused: document.activeElement === b };
+    })()''')
+    kept = p.js('JSON.stringify(corecad.doc)')
+    for width, height, mobile in ((1440, 900, False), (390, 844, True)):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
+        p.call('Emulation.setTouchEmulationEnabled', enabled=mobile)
+        p.wait(f'innerWidth === {width}')
+        if mobile:
+            p.tap('#tree-toggle')
+            p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
+            time.sleep(.3)
+            x, y, w, h = p.rect(fold_all)
+            assert w >= 32 and h >= 32 and x + w <= p.rect('.group-title [data-action="new-part"]')[0], 'large enough for a finger, and clear of +'
+        press = p.tap if mobile else p.click
+        now = tree()
+        assert (now['parts'], now['steps'], now['open'], now['fits'], now['says']) == (8, 48, 8, False, 'Fold away all parts'), now
+        press(fold_all)
+        now = tree()
+        assert (now['parts'], now['steps'], now['open'], now['fits'], now['says']) == (8, 0, 0, True, 'Open all parts'), now
+        p.screenshot(ROOT / '.scratch' / f'e2e_example_folded_{width}.png')
+        p.click('[data-twist]')     # one opened by itself: the button folds the rest of them too
+        assert tree()['open'] == 1 and tree()['says'] == 'Fold away all parts', tree()
+        press(fold_all)
+        assert tree()['open'] == 0, tree()
+        press(fold_all)
+        assert tree()['open'] == 8 and tree()['steps'] == 48, tree()
+        if mobile:
+            p.tap('#tree-toggle')
+            p.wait('!document.body.classList.contains("tree-open")')
+        else:                       # by the keys: the button keeps the focus
+            p.js(f'document.querySelector("{fold_all}").focus()')
+            p.key('Enter')
+            assert tree()['open'] == 0 and tree()['focused'], tree()
+            p.key('Enter')
+            assert tree()['open'] == 8 and tree()['focused'], tree()
+            p.js('document.activeElement.blur()')
+    p.call('Emulation.setTouchEmulationEnabled', enabled=False)
+    p.call('Emulation.clearDeviceMetricsOverride')
+    p.wait('innerWidth === 1400')
+    assert p.js('JSON.stringify(corecad.doc)') == kept and not call('get_state').get('can_undo'), 'a way of looking, not a change'
+    assert p.js(f'localStorage.getItem("{KEY}")') is None
+    step('one button folds all eight parts away so that the list needs no scrolling, and opens them again, at 1440 and 390 px')
+
     # ---- between two edges: Shift+click with the mouse, a button in the note with a finger (t1082)
     note = lambda: text('#context-note')
     chosen = lambda: len(call('get_selection')['selected'])

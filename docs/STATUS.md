@@ -2562,3 +2562,16 @@ Verification: `tools/e2e_alone.py`, by mouse at 1400 × 900 and by finger at
 
 Verification: `tools/e2e_example.py` at 761, 768, 844 and 1000 px width and at
 320 × 844, 390 × 844, 700 × 844, 568 × 320 and 844 × 390.
+
+## All parts folded away with one click (2026-12-25)
+
+The engine's list is 48 steps under 8 parts, three times the height of the
+panel, and each part had to be folded away by itself. The **PARTS** heading now
+has a button beside **+** that folds every part and group away, so the eight
+parts are seen without scrolling, and opens them all again when nothing is
+open. It is a way of looking: the project and Undo do not know of it. Failed
+steps that go out of sight are counted on the rows as before.
+
+Verification: `tools/e2e_example.py` at 1440 × 900 and by finger at 390 × 844,
+`tools/e2e_more.py` with failed steps in a group, `tools/e2e_numbers.py` with a
+number half typed.

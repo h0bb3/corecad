@@ -172,6 +172,11 @@ def run(p, url='index.html?test=1'):
     aligned_names()
     assert p.js('document.activeElement.selectionStart === 3 && document.activeElement.selectionEnd === 3')
     assert long_name in p.js('document.getElementById("number-uses").textContent')
+    # Folding the parts away in the middle of typing leaves what is typed, and the click lands (t1119).
+    for left_open in (0, 2):
+        p.click('[data-twist-all]')
+        assert p.js('document.querySelectorAll(\'[data-twist][aria-expanded="true"]\').length') == left_open
+        editing('clearance', '0.25', numbers()['clearance']['used_by'])
     # The next row must stay under the pointer until the button is released.
     p.move(*p.centre('[data-number="wall"]'))
     p.down()

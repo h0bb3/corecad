@@ -158,6 +158,18 @@ def run(p, url='index.html?test=1'):
     p.click(fold_group)
     hidden(group, '2 hidden errors')
     status('2 features need attention', True)
+    # All folded at once: the errors are still counted once, at the outermost folded group.
+    before = call('get_document')
+    p.click('[data-twist-all]')
+    assert p.js('document.querySelectorAll(\'[data-twist][aria-expanded="true"]\').length') == 0
+    hidden(group, '2 hidden errors')
+    status('2 features need attention', True)
+    p.click('[data-twist-all]')
+    hidden()
+    assert p.js('document.querySelectorAll("[data-feature].error").length') == 2
+    assert call('get_document') == before
+    p.click(fold_group)
+    hidden(group, '2 hidden errors')
     p.key('z', modifiers=2); wait()
     hidden()
     p.click(fold_group)
