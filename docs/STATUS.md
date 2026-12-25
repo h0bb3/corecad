@@ -2570,7 +2570,9 @@ panel, and each part had to be folded away by itself. The **PARTS** heading now
 has a button beside **+** that folds every part and group away, so the eight
 parts are seen without scrolling, and opens them all again when nothing is
 open. It is a way of looking: the project and Undo do not know of it. Failed
-steps that go out of sight are counted on the rows as before.
+steps that go out of sight are counted on the rows as before. With a part selected,
+its actions take room under the list, which then scrolls just enough to show
+the last part. Another project starts with its parts open.
 
 Verification: `tools/e2e_example.py` at 1440 × 900 and by finger at 390 × 844,
 `tools/e2e_more.py` with failed steps in a group, `tools/e2e_numbers.py` with a

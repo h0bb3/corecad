@@ -154,7 +154,7 @@ function setPref(name, on) {
 /** The bubbles of resolved notes are shown in the view too (Notes, ✓ in the list). */
 let notesResolved = pref('notesResolved', false),
   noteDraft = null, // what was typed in an open note when Show was pressed: { id, text, reply }
-  notesProject = 0; // store.state.opened when the notes were last looked at: another means another project
+  notesProject = 0; // store.state.opened when the notes and the folded parts were last looked at: another means another project
 let measureOn = pref('measure', true), // sizes where the mouse rests or clicks
   dimsOn = false; // every driving number of the selected part
 // Looking inside. Neither is part of the model, and neither is kept: a tab that is opened shows the model whole.
@@ -2388,6 +2388,7 @@ store.subscribe((state) => {
     // another project: no note of the last one is chosen, being placed or open
     notesProject = state.opened ?? 0;
     selectedNote = null;
+    collapsed.clear(); // its parts may have the ids of those folded away in the last one
     noteDraft = null;
     if (noting) {
       noting = false;
@@ -4328,10 +4329,19 @@ document.addEventListener('click', (e) => {
   }
   if (d.twistAll !== undefined) {
     const folds = foldable(store.state.doc),
-      focused = document.activeElement === target;
-    if (folds.every((p) => collapsed.has(p.id))) collapsed.clear();
-    else for (const p of folds) collapsed.add(p.id);
+      focused = document.activeElement === target,
+      fold = folds.some((p) => !collapsed.has(p.id));
+    if (fold) for (const p of folds) collapsed.add(p.id);
+    else collapsed.clear();
     renderBrowser();
+    if (fold && !numberEdit) {
+      // The actions of a selected part take room under the list: scroll no more than shows the last part.
+      const box = id('browser-content'),
+        title = $('[data-twist-all]').closest('.group-title'),
+        edge = box.getBoundingClientRect(),
+        over = title.nextElementSibling.getBoundingClientRect().bottom - edge.bottom;
+      if (over > 0) box.scrollTop += Math.min(Math.ceil(over), title.getBoundingClientRect().top - edge.top);
+    }
     if (focused) $('[data-twist-all]')?.focus({ preventScroll: true });
     return;
   }

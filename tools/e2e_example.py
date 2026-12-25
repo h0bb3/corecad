@@ -179,6 +179,28 @@ def run(p):
             p.key('Enter')
             assert tree()['open'] == 8 and tree()['focused'], tree()
             p.js('document.activeElement.blur()')
+    # the actions of a selected part take room under the list: heading and parts are all seen even so
+    p.tap('#tree-toggle')
+    p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
+    time.sleep(.3)
+    p.tap('.part-row .tree-name')
+    p.wait('!!document.querySelector("#browser-actions button")')
+    for width, height, mobile in ((390, 844, True), (1440, 900, False)):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
+        p.call('Emulation.setTouchEmulationEnabled', enabled=mobile)
+        p.wait(f'innerWidth === {width}')
+        time.sleep(.3)
+        press = p.tap if mobile else p.click
+        press(fold_all)
+        seen = p.js('''(() => {
+          const box = document.querySelector('#browser-content').getBoundingClientRect(), all = [...document.querySelectorAll('.part-row')];
+          return [document.querySelector('[data-twist-all]').getBoundingClientRect().top >= box.top, all.at(-1).getBoundingClientRect().bottom <= box.bottom];
+        })()''')
+        assert seen == [True, True] and tree()['open'] == 0, (width, seen)
+        p.screenshot(ROOT / '.scratch' / f'e2e_example_folded_selected_{width}.png')
+        press(fold_all)
+        assert tree()['open'] == 8, tree()
+    p.js('document.body.classList.contains("tree-open") && document.querySelector("#tree-toggle").click()')
     p.call('Emulation.setTouchEmulationEnabled', enabled=False)
     p.call('Emulation.clearDeviceMetricsOverride')
     p.wait('innerWidth === 1400')
@@ -337,6 +359,9 @@ def run(p):
     step('its note is put away by its ×; the next visit has the example again')
 
     # ---- New leaves it without asking: the empty project, whole, with the start screen
+    p.click(fold_all)
+    assert tree()['open'] == 0
+    doc_first = p.js('corecad.doc.parts[0].id')
     p.click('[data-action="new"]')
     settle(0.3)
     assert p.js('!document.querySelector("#modal-root .modal")'), 'New asks nothing: there is nothing of the person\'s in the example'
@@ -344,6 +369,15 @@ def run(p):
     assert doc['meta']['name'] == 'Untitled' and not doc['parts'] and not doc['features'], doc['meta']
     assert shown('#welcome') and not shown('#example-note')
     assert p.js('corecad.looking.section') is None, 'the project after the example is not cut'
+    p.click('[data-action="box"]')          # its part has the id of the engine's first
+    p.wait('!!corecad.draft && !corecad.busy && !document.querySelector("#apply-feature").disabled', timeout=60)
+    p.click('#apply-feature')
+    settle(0.3)
+    assert p.js('corecad.doc.parts[0].id') == doc_first, 'the same id'
+    p.wait('!!document.querySelector("[data-twist]")')
+    assert p.js('document.querySelector("[data-twist]").ariaExpanded') == 'true', 'what was folded in the last project is not folded in this one'
+    call('undo')
+    settle(0.3)
     assert p.js(f'localStorage.getItem("{KEY}")'), 'the empty project is the person\'s own, and kept'
     visit()
     settle()
