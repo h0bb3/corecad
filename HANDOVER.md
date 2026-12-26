@@ -126,8 +126,9 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
   what one eye would see to the page's canvas. Its pictures are in
   `.scratch/e2e_headset*.png`; the page's own overlay lies over them.
 - **Named numbers** (2026-11-29, `set_number`, formulas wherever a size is
-  given; STATUS.md "Named numbers"): done and tested. Not done: placements
-  and joints from them, functions, making one in the page by hand.
+  given; STATUS.md "Named numbers"): done and tested, including creating
+  and renaming them by hand in the sidebar (`NUMBERS` `+` and inline
+  rename, 2026-12-26). Not done: placements and joints from them, functions.
 - **Not tried by hand**: import of a STEP file from another CAD program;
   revolve with a rise (threads) printed; in the headset: numbers on the
   model, see-through and fine placement (grip + trigger) are not known to

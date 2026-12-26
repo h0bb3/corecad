@@ -74,6 +74,213 @@ def run(p, url='index.html?test=1'):
         socket = tail + 2 * clearance
         return (socket + 2 * wall) * 20 * (depth + wall) - socket * (8 + 2 * clearance) * depth - 4 * r * r * (1 - math.pi / 4) * (depth + wall)
 
+    # ---- by hand from an empty project: create, reference, rename, invalid names, undo/redo, desktop/mobile/landscape (t1278)
+    call('new_document', name='Hand params')
+    p.wait('!!document.querySelector(\'#browser-content [data-action="new-number"]\')')
+    assert p.js('''(() => {
+        const b = document.querySelector('.browser'),
+              h = document.querySelector('#browser-content [data-action="new-number"]').closest('.group-title');
+        return [h.classList.contains('numbers-empty'), h.querySelector('b').textContent.trim(), b.scrollWidth <= b.clientWidth];
+    })()''') == [True, '0', True]
+    p.screenshot(shots / 'numbers_empty_desktop.png')
+
+    # Open create form, verify Esc cancels cleanly without adding an undo step
+    p.click('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.key('Escape')
+    p.wait('!document.querySelector(".number-form")')
+    assert p.js('document.activeElement.matches(\'#browser-content [data-action="new-number"]\')')
+    assert not call('get_state')['can_undo']
+
+    # Create first parameter by hand: validate bad names and empty value, then create wall = 2.4
+    p.click('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.key('Enter')
+    p.wait('document.getElementById("toast").textContent.includes("Type a name")')
+    assert p.js('document.activeElement.id === "number-name-input"')
+    p.type('2nd')
+    p.key('Enter')
+    p.wait('document.getElementById("toast").textContent.includes("cannot be a name")')
+    assert p.js('document.activeElement.id === "number-name-input"')
+    p.key('a', modifiers=2)
+    p.type('mm')
+    p.key('Enter')
+    p.wait('document.getElementById("toast").textContent.includes("read as a unit")')
+    assert p.js('document.activeElement.id === "number-name-input"')
+    p.key('a', modifiers=2)
+    p.type('wall')
+    p.key('Enter')
+    p.wait('document.getElementById("toast").textContent.includes("Type a number")')
+    assert p.js('document.activeElement.id === "number-input"')
+    p.type('2.4')
+    p.key('Tab')
+    p.wait('document.activeElement.id === "number-desc-input"')
+    p.type('Shell wall thickness')
+    p.screenshot(shots / 'numbers_create_desktop.png')
+    p.click('[data-action="save-number"]')
+    p.wait('!document.querySelector(".number-form") && !!document.querySelector(\'[data-number="wall"]\')')
+    assert p.js('document.activeElement.dataset.number') == 'wall'
+    assert numbers()['wall'] == {'name': 'wall', 'value': 2.4, 'description': 'Shell wall thickness', 'used_by': []}
+    assert 'Shell wall thickness' in p.js('document.querySelector(\'[data-number="wall"]\').title')
+
+    # Create second parameter referencing wall, test duplicate/case-clash rejection and Undo/Redo
+    p.click('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.type('Wall')
+    p.key('Tab')
+    p.type('5')
+    p.key('Enter')
+    p.wait('document.getElementById("toast").textContent.includes("differs only in capitals")')
+    assert p.js('document.activeElement.id === "number-name-input"')
+    p.key('a', modifiers=2)
+    p.type('span')
+    p.click('#number-input')
+    p.key('a', modifiers=2)
+    p.type('wall * 10')
+    p.key('Enter')
+    p.wait('!document.querySelector(".number-form") && !!document.querySelector(\'[data-number="span"]\')')
+    assert p.js('document.activeElement.dataset.number') == 'span'
+    assert numbers()['span']['value'] == 24 and numbers()['span']['formula'] == 'wall * 10'
+    assert call('undo')['undone'] == 'New number span'
+    assert 'span' not in numbers()
+    call('redo')
+    assert 'span' in numbers()
+
+    # Reference wall and span in a real sketch dimension and extrusion, then rename wall in the sidebar
+    demo_part = call('add_part')['part']['id']
+    demo_sk = call('add_sketch', plane='XY', part=demo_part)['id']
+    call('add_to_sketch', sketch=demo_sk, shapes=[{'type': 'rectangle', 'center': [0, 0], 'width': 24, 'height': 10}])
+    demo_w = dim(demo_sk, 'horizontal distance', 24)['id']
+    call('set_dimension', sketch=demo_sk, dimension=demo_w, value='span')
+    demo_ex = call('extrude', sketch=demo_sk, distance='wall')['id']
+    near(volume(demo_part), 24 * 10 * 2.4, what='part built from hand-created numbers')
+
+    # Rename wall -> thickness and update value -> 3 in one undoable step; verify all formulas follow
+    p.click('[data-number="wall"]')
+    editing('wall', '2.4', numbers()['wall']['used_by'])
+    p.click('[data-action="rename-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.screenshot(shots / 'numbers_rename_desktop.png')
+    # Invalid rename keeps form open and focused on name
+    p.type('9bad')
+    p.key('Enter')
+    p.wait('document.getElementById("toast").textContent.includes("cannot be a name")')
+    assert p.js('document.activeElement.id === "number-name-input"')
+    p.key('a', modifiers=2)
+    p.type('SPAN')
+    p.key('Enter')
+    p.wait('document.getElementById("toast").textContent.includes("differs only in capitals")')
+    assert p.js('document.activeElement.id === "number-name-input"')
+    # Valid rename + new value
+    p.key('a', modifiers=2)
+    p.type('thickness')
+    p.key('Tab')
+    p.wait('document.activeElement.id === "number-input"')
+    p.key('a', modifiers=2)
+    p.type('3')
+    p.key('Enter')
+    p.wait('!corecad.busy && !document.querySelector(".number-form") && !!document.querySelector(\'[data-number="thickness"]\')', timeout=60)
+    assert p.js('document.activeElement.dataset.number') == 'thickness'
+    assert 'wall' not in numbers() and numbers()['thickness']['value'] == 3
+    assert numbers()['span']['formula'] == 'thickness * 10' and numbers()['span']['value'] == 30
+    assert next(f for f in call('get_state')['features'] if f['id'] == demo_ex)['formulas'] == {'distance': 'thickness'}
+    near(volume(demo_part), 30 * 10 * 3, what='formulas and solid follow rename + value edit')
+    call('undo')
+    assert 'wall' in numbers() and 'thickness' not in numbers() and numbers()['span']['formula'] == 'wall * 10'
+    near(volume(demo_part), 24 * 10 * 2.4, what='single undo reverts rename + value edit')
+    call('redo')
+    assert 'thickness' in numbers() and numbers()['span']['formula'] == 'thickness * 10'
+
+    # Rename-only keeps dedicated Undo label, and narrowing window while typing in name field opens the drawer
+    p.click('[data-number="thickness"]')
+    p.click('[data-action="rename-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.type('wall_t')
+    p.call('Emulation.setDeviceMetricsOverride', width=700, height=900, deviceScaleFactor=1, mobile=False)
+    p.wait('innerWidth === 700 && document.body.classList.contains("tree-open")')
+    time.sleep(.2)
+    assert p.js('document.activeElement.id === "number-name-input" && document.activeElement.value === "wall_t"')
+    p.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    p.wait('innerWidth === 1440')
+    p.key('Enter')
+    p.wait('!corecad.busy && !document.querySelector(".number-form") && !!document.querySelector(\'[data-number="wall_t"]\')', timeout=60)
+    p.js('document.body.classList.contains("tree-open") && document.querySelector("#tree-toggle").click()')
+    assert call('undo')['undone'] == 'Rename thickness to wall_t'
+    call('redo')
+
+    # Mousedown protection while create form is open: clicking an existing row switches directly to it
+    p.click('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.move(*p.centre('[data-number="span"]'))
+    p.down()
+    p.js('new Promise(resolve => setTimeout(resolve, 0))')
+    p.up()
+    editing('span', 'wall_t * 10', numbers()['span']['used_by'])
+    p.key('Escape')
+    closed('span')
+
+    # Short landscape screen (844x390): create and rename stay scrollable above statusbar with no horizontal overflow
+    p.call('Emulation.setDeviceMetricsOverride', width=844, height=390, deviceScaleFactor=1, mobile=True)
+    p.wait('innerWidth === 844 && innerHeight === 390')
+    time.sleep(.2)
+    p.js('document.querySelector(\'#browser-content [data-action="new-number"]\').scrollIntoView({ block: "center" })')
+    p.click('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    assert p.js('''(() => {
+        const b = document.querySelector('.browser'),
+              s = document.querySelector('.statusbar');
+        return [b.scrollWidth <= b.clientWidth, document.documentElement.scrollWidth <= innerWidth,
+                b.getBoundingClientRect().bottom <= s.getBoundingClientRect().top + 1];
+    })()''') == [True, True, True]
+    p.type('clearance')
+    p.key('Tab')
+    p.type('0.2')
+    p.key('Enter')
+    p.wait('!document.querySelector(".number-form") && !!document.querySelector(\'[data-number="clearance"]\')')
+    p.js('document.querySelector(\'[data-number="clearance"]\').scrollIntoView({ block: "center" })')
+    p.click('[data-number="clearance"]')
+    p.js('document.querySelector(\'[data-action="rename-number"]\').scrollIntoView({ block: "center" })')
+    p.click('[data-action="rename-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.screenshot(shots / 'numbers_rename_landscape.png')
+    p.type('gap')
+    p.key('Enter')
+    p.wait('!document.querySelector(".number-form") && !!document.querySelector(\'[data-number="gap"]\')')
+    assert 'gap' in numbers() and 'clearance' not in numbers()
+
+    # Phone portrait drawer (390x844, dark theme, touch): create & rename without overflow
+    p.click('#theme-button')
+    p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=1, mobile=True)
+    p.call('Emulation.setTouchEmulationEnabled', enabled=True)
+    p.wait('innerWidth === 390 && innerHeight === 844')
+    p.tap('#tree-toggle')
+    p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
+    time.sleep(.25)
+    p.tap('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    assert p.js('(() => { const b = document.querySelector(".browser"); return b.scrollWidth <= b.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()')
+    p.screenshot(shots / 'numbers_create_phone_dark.png')
+    p.type('margin')
+    p.tap('#number-input')
+    p.type('gap * 2')
+    p.tap('[data-action="save-number"]')
+    p.wait('!document.querySelector(".number-form") && !!document.querySelector(\'[data-number="margin"]\')')
+    assert numbers()['margin']['value'] == 0.4 and numbers()['margin']['formula'] == 'gap * 2'
+    p.tap('[data-number="gap"]')
+    p.wait('!!document.querySelector(\'[data-action="rename-number"]\')')
+    p.tap('[data-action="rename-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.type('play')
+    p.tap('[data-action="save-number"]')
+    p.wait('!document.querySelector(".number-form") && !!document.querySelector(\'[data-number="play"]\')')
+    assert numbers()['margin']['formula'] == 'play * 2'
+    p.tap('#tree-toggle')
+    p.wait('!document.body.classList.contains("tree-open")')
+    p.call('Emulation.setTouchEmulationEnabled', enabled=False)
+    p.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    p.click('#theme-button')
+    step('by hand from an empty project: create and rename named numbers (with formulas, invalid names, Undo/Redo) at 1440×900, 844×390 and 390×844')
+
     # ---- the numbers, and two parts made from them
     call('new_document', name='Tablet holder')                      # from nothing, whatever the page held
     call('edit_document', name='Tablet holder', description='A holder for a tablet: its socket takes the tail with a clearance all round.')

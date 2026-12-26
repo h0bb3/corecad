@@ -2521,7 +2521,11 @@ main {
 .drawing-row .part-note {
   margin-left: auto;
 }
-/* A named number: its name, the formula it is worked out from, its value; typed over in place. */
+/* A named number: its name, the formula it is worked out from, its value; typed over or renamed in place. */
+.group-title.numbers-empty {
+  padding: 10px 18px;
+  border-bottom: 1px solid light-dark(#e4ebeb, #253131);
+}
 .number-row .feature-symbol {
   flex-shrink: 0;
   font-weight: 600;
@@ -2529,6 +2533,38 @@ main {
 .number-row .tree-name {
   flex: 1 0 auto;
   max-width: 45%;
+}
+.number-row .number-rename-btn {
+  padding: 2px 2px 2px 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  white-space: normal;
+  min-width: 0;
+}
+.number-row .number-rename-btn:hover {
+  background: transparent;
+  color: var(--accent);
+}
+.number-rename-btn .rename-icon {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-left: 4px;
+  vertical-align: -1px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.55;
+}
+.number-rename-btn:hover .rename-icon,
+.number-rename-btn:focus-visible .rename-icon {
+  opacity: 1;
 }
 .number-row .part-note {
   margin-left: auto;
@@ -2554,6 +2590,56 @@ main {
 }
 .number-editor {
   background: light-dark(#e7f2ee, #1f2d28);
+}
+.number-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 16px 10px 20px;
+}
+.number-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: light-dark(#5c736d, #93aaa3);
+}
+.number-field small {
+  font-weight: 400;
+  letter-spacing: 0;
+  color: light-dark(#819691, #728882);
+}
+.number-form .number-input {
+  width: 100%;
+  margin-left: 0;
+  font: 12px 'SFMono-Regular', Consolas, monospace;
+  padding: 5px 7px;
+  color: var(--ink, light-dark(#27403f, #bbd8d7));
+}
+.number-form #number-desc-input {
+  font-family: inherit;
+}
+.number-form-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+.number-form-actions button {
+  flex: 1;
+  font-size: 11px;
+  padding: 5px 8px;
+  border: 1px solid light-dark(#c9d8d4, #2f413d);
+}
+.number-form-actions button.primary {
+  border-color: var(--accent);
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  .number-row .number-rename-btn {
+    min-height: 30px;
+    padding: 6px 4px 6px 0;
+  }
 }
 .number-editor .tree-name,
 #number-uses {
@@ -2933,6 +3019,16 @@ main {
   .browser-heading {
     height: 36px;
     padding: 0 14px;
+  }
+  .group-title.numbers-empty {
+    padding: 7px 18px;
+  }
+  .number-form-row {
+    gap: 4px;
+    padding: 7px 14px 7px 18px;
+  }
+  .number-form .number-input {
+    padding: 3px 6px;
   }
   #browser-actions {
     padding: 8px 12px;

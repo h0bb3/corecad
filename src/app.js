@@ -68,7 +68,7 @@ import { canCheckInterference, formatInterferenceVolume, pairLabel, padFocusBox 
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
-import { numberRows, numberByName, amountOf } from './doc/numbers.js';
+import { numberRows, numberByName, amountOf, nameProblem } from './doc/numbers.js';
 import { keepConflict, conflicts, restore, projectBlob, readProject, filename, download } from './persist.js';
 import { escapeHTML as esc, icon, tool, field, selectField, check, head } from './ui.js';
 import { createCommands, READS } from './api/commands.js';
@@ -2641,7 +2641,7 @@ function renderBrowser() {
           [...collapsed],
           alone?.part,
           openSheet,
-          numberEdit?.name,
+          numberEdit ? [!!numberEdit.creating, !!numberEdit.renaming, numberEdit.name] : null,
           selectedNote,
           notesResolved,
         ]
@@ -2666,6 +2666,7 @@ function renderBrowser() {
   }
   browserSignature = signature;
   if (editor) {
+    if (numberEdit && !numberEdit.busy) numberEdit = null;
     const s = editor.feature,
       a = editor.analysis;
     box.innerHTML = `<div class="dof ${a.dof === 0 ? 'fully' : ''}"><strong>${
@@ -2823,7 +2824,17 @@ function renderBrowser() {
       );
     })
     .join('');
-  const previousInput = id('number-input'),
+  const activeEl = document.activeElement,
+    previousInput = activeEl?.closest?.('.number-editor')
+      ? {
+          id: activeEl.id || null,
+          mode: activeEl.closest('.number-form') ? 'form' : 'inline',
+          editing: activeEl.closest('[data-number]')?.dataset.number ?? (activeEl.closest('[data-number-new]') ? '' : null),
+          start: typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null,
+          end: typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null,
+          dir: activeEl.selectionDirection ?? null,
+        }
+      : null,
     folds = foldable(doc),
     unfold = folds.every((p) => collapsed.has(p.id)), // while any is open, the button folds the rest too
     foldAll = unfold ? 'Open all parts' : 'Fold away all parts',
@@ -3139,18 +3150,35 @@ function notesSection(doc) {
   }</div>`;
 }
 // ------------------------------------------------------------------ named numbers in the list
-/** The named number being typed over in the list, and what has been typed: { name, text, busy }. */
+/** The named number being created or edited in the list:
+ *  { creating?, name, newName, text, description, renaming?, busy }. */
 let numberEdit = null;
-// Keep the row under the pointer until the click. Blurring first would close the list of uses
-// and move the next number away between the press and the release.
+// Keep the row under the pointer until the click. Blurring first would close the editor or list of
+// uses and move the next row or heading button away between the press and the release.
 id('browser-content').addEventListener('mousedown', (e) => {
-  if (numberEdit && e.target.closest('button[data-number], #number-uses, [data-twist-all], [data-action="show-all"]')) e.preventDefault();
+  if (
+    numberEdit &&
+    e.target.closest(
+      'button[data-number], #number-uses, [data-twist-all], [data-action="show-all"], [data-action="new-number"], [data-action="new-part"], [data-action="rename-number"], [data-action="save-number"], [data-action="cancel-number"]'
+    )
+  )
+    e.preventDefault();
 });
-/** The project's named numbers, each with its value and the formula it is worked out from; one may be typed over. */
+const numberFormHTML = (submitLabel, usesHTML = '') =>
+  `<div class="number-form-row"><label class="number-field"><span>Name</span><input id="number-name-input" class="number-input" autocomplete="off" spellcheck="false" placeholder="e.g. wall"${
+    usesHTML ? ' aria-describedby="number-uses"' : ''
+  } title="Letters, digits and _, beginning with a letter or _ · Enter applies, Esc cancels"></label><label class="number-field"><span>Value or formula</span><input id="number-input" class="number-input" autocomplete="off" spellcheck="false" placeholder="e.g. 2.4 or wall * 2"${
+    usesHTML ? ' aria-describedby="number-uses"' : ''
+  } title="A number, or a formula of the other named numbers (+ - * / and brackets) · Enter applies, Esc cancels"></label><label class="number-field"><span>Description <small>(optional)</small></span><input id="number-desc-input" class="number-input" autocomplete="off" placeholder="What this controls" title="Optional note about what this number controls"></label><div class="number-form-actions"><button type="button" class="primary" data-action="save-number">${submitLabel}</button><button type="button" data-action="cancel-number">Cancel</button></div></div>${usesHTML}`;
+/** The project's named numbers, each with its value and the formula it is worked out from; numbers may be added, typed over or renamed. */
 function numbersSection(doc) {
-  const rows = numberRows(doc);
-  if (!rows.length) return '';
-  return `<div class="group-title">NUMBERS <b>${rows.length}</b></div><div class="tree-section">${rows
+  const rows = numberRows(doc),
+    creating = !!numberEdit?.creating,
+    empty = !rows.length && !creating,
+    head = `<div class="group-title${empty ? ' numbers-empty' : ''}">NUMBERS <b>${rows.length}</b><span class="title-buttons"><button class="eye" data-action="new-number" title="Add a named number for dimensions and formulas" aria-label="Add a named number">+</button></span></div>`;
+  if (empty) return head;
+  const createRow = creating ? `<div class="number-editor number-form" data-number-new>${numberFormHTML('Add')}</div>` : '';
+  return `${head}<div class="tree-section">${createRow}${rows
     .map((n) => {
       const value = n.value === null ? '?' : fmt(n.value, 4),
         title =
@@ -3160,11 +3188,22 @@ function numbersSection(doc) {
           (n.description ? '\n\n' + n.description : ''),
         row = `class="tree-row number-row" data-number="${esc(n.name)}" title="${esc(title)}"`,
         name = `<span class="feature-symbol" aria-hidden="true">#</span><span class="tree-name">${esc(n.name)}</span>`;
-      if (numberEdit?.name === n.name) {
-        const uses = n.used_by.length
-          ? `<strong>Used by</strong><ul>${n.used_by.map((use) => `<li>${esc(use)}</li>`).join('')}</ul>`
-          : 'Not used yet.';
-        return `<div class="number-editor"><label ${row}>${name}<input id="number-input" class="number-input" aria-describedby="number-uses" autocomplete="off" spellcheck="false" title="A number, or a formula of the other named numbers (+ - * / and brackets) · Enter applies it, Esc leaves it"></label><div id="number-uses">${uses}</div></div>`;
+      if (numberEdit && !creating && numberEdit.name === n.name) {
+        const uses = `<div id="number-uses">${
+          n.used_by.length
+            ? `<strong>Used by</strong><ul>${n.used_by.map((use) => `<li>${esc(use)}</li>`).join('')}</ul>`
+            : 'Not used yet.'
+        }</div>`;
+        if (numberEdit.renaming)
+          return `<div class="number-editor number-form" data-number="${esc(n.name)}">${numberFormHTML('Apply', uses)}</div>`;
+        const renameBtn = `<span class="feature-symbol" aria-hidden="true">#</span><button type="button" class="tree-name number-rename-btn" data-action="rename-number" title="Rename ${esc(
+          n.name
+        )}" aria-label="Rename ${esc(n.name)}">${esc(
+          n.name
+        )}<svg class="rename-icon" aria-hidden="true" viewBox="0 0 12 12"><path d="M8.5 1.8l1.7 1.7L4 9.7 1.8 10.2l.5-2.2z"/></svg></button>`;
+        return `<div class="number-editor"><div ${row}>${renameBtn}<input id="number-input" class="number-input" aria-label="Value or formula for ${esc(
+          n.name
+        )}" aria-describedby="number-uses" autocomplete="off" spellcheck="false" title="A number, or a formula of the other named numbers (+ - * / and brackets) · Enter applies it, Esc leaves it"></div>${uses}</div>`;
       }
       return `<button ${row}>${name}${
         n.formula ? `<span class="part-note">= ${esc(n.formula)}</span>` : ''
@@ -3173,62 +3212,175 @@ function numbersSection(doc) {
     .join('')}</div>`;
 }
 function wireNumberInput(previous) {
-  const input = id('number-input');
-  if (!input) {
-    numberEdit = null;
+  const ed = $('#browser-content .number-editor');
+  if (!ed) {
+    if (!numberEdit?.busy) numberEdit = null;
     return;
   }
-  input.value = numberEdit.text;
-  input.addEventListener('input', () => numberEdit && (numberEdit.text = input.value));
-  input.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key === 'Enter') {
-      e.preventDefault(); // do not also activate the button that gets focus back
-      if (!numberEdit.busy) applyNumberEdit();
-    } else if (e.key === 'Escape') closeNumberEdit();
+  const nameInput = id('number-name-input'),
+    valInput = id('number-input'),
+    descInput = id('number-desc-input'),
+    cancelTarget = () => (numberEdit?.creating ? { action: 'new-number' } : numberEdit?.name ?? null);
+  const wireField = (el, prop) => {
+    if (!el) return;
+    el.value = numberEdit[prop] ?? '';
+    el.addEventListener('input', () => numberEdit && (numberEdit[prop] = el.value));
+    el.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault(); // do not also activate the button that gets focus back
+        if (!numberEdit.busy) applyNumberEdit();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeNumberEdit(cancelTarget());
+      }
+    });
+  };
+  wireField(nameInput, 'newName');
+  wireField(valInput, 'text');
+  wireField(descInput, 'description');
+  ed.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      e.preventDefault();
+      closeNumberEdit(cancelTarget());
+    }
   });
-  input.addEventListener('blur', () => {
+  ed.addEventListener('focusout', () => {
     setTimeout(() => {
-      if (input.isConnected && numberEdit && !numberEdit.busy && document.activeElement !== input) closeNumberEdit();
+      if (ed.isConnected && numberEdit && !numberEdit.busy && !ed.contains(document.activeElement)) closeNumberEdit();
     });
   });
-  input.focus();
-  // A build can redraw the list in the middle of typing. Select everything only on first opening.
-  if (previous?.closest('[data-number]')?.dataset.number === numberEdit.name)
-    input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
-  else {
-    input.select();
-    input.closest('.number-editor').scrollIntoView({ block: 'nearest' });
+  // A build can redraw the list in the middle of typing. Preserve active field and caret then;
+  // select everything only on first opening or when switching into rename/create mode.
+  const key = numberEdit.creating ? '' : numberEdit.name,
+    mode = numberEdit.creating || numberEdit.renaming ? 'form' : 'inline',
+    restore = previous?.editing === key && previous.mode === mode && previous.id ? id(previous.id) : null;
+  if (restore && ed.contains(restore)) {
+    restore.focus({ preventScroll: true });
+    if (previous.start !== null) restore.setSelectionRange(previous.start, previous.end, previous.dir);
+  } else {
+    const first = numberEdit.creating || numberEdit.renaming ? nameInput : valInput;
+    first?.focus();
+    if (first?.value) first.select();
+    ed.scrollIntoView({ block: 'nearest' });
   }
 }
-function closeNumberEdit() {
-  const focus = document.activeElement.closest('[data-number]')?.dataset.number;
+function closeNumberEdit(focusTarget = null, scroll = false) {
+  let target = typeof focusTarget === 'string' ? { number: focusTarget } : focusTarget;
+  if (!target) {
+    const active = document.activeElement;
+    if (active?.closest('[data-number]')) target = { number: active.closest('[data-number]').dataset.number };
+    else if (active?.closest('[data-number-new]')) target = { action: 'new-number' };
+    else if (active?.closest('#browser-content [data-action]'))
+      target = { action: active.closest('#browser-content [data-action]').dataset.action };
+    else if (active?.closest('#browser-content [data-twist-all]')) target = { sel: '[data-twist-all]' };
+    else if (active?.closest('#browser-content [data-part]'))
+      target = { part: active.closest('#browser-content [data-part]').dataset.part };
+    else if (active?.closest('#browser-content [data-note]'))
+      target = { note: active.closest('#browser-content [data-note]').dataset.note };
+  }
   numberEdit = null;
   renderBrowser();
-  if (focus) $(`[data-number="${focus}"]`)?.focus({ preventScroll: true });
+  const el = target?.number
+    ? $(`[data-number="${CSS.escape(target.number)}"]`)
+    : target?.action
+    ? $(`#browser-content [data-action="${CSS.escape(target.action)}"]`)
+    : target?.sel
+    ? $(`#browser-content ${target.sel}`)
+    : target?.part
+    ? $(`#browser-content [data-part="${CSS.escape(target.part)}"]`)
+    : target?.note
+    ? $(`#browser-content [data-note="${CSS.escape(target.note)}"]`)
+    : null;
+  if (el) {
+    if (scroll) el.scrollIntoView({ block: 'nearest' });
+    el.focus({ preventScroll: !scroll });
+  }
 }
 async function applyNumberEdit() {
-  const { name } = numberEdit,
-    text = (id('number-input')?.value ?? '').trim(),
-    n = numberByName(store.state.doc, name);
-  if (!text) {
-    toast('Type a number, or a formula of the other named numbers.');
+  const edit = numberEdit;
+  if (!edit) return;
+  const text = (id('number-input')?.value ?? '').trim();
+  if (edit.creating) {
+    const newName = (id('number-name-input')?.value ?? '').trim(),
+      desc = (id('number-desc-input')?.value ?? '').trim();
+    if (!newName) {
+      toast('Type a name (letters, digits and _, such as "wall").');
+      id('number-name-input')?.focus();
+      return;
+    }
+    const badName = nameProblem(store.state.doc, newName);
+    if (badName) {
+      toast(badName);
+      id('number-name-input')?.focus();
+      return;
+    }
+    if (!text) {
+      toast('Type a number, or a formula of the other named numbers.');
+      id('number-input')?.focus();
+      return;
+    }
+    const value = parseNumber(text) ?? text,
+      args = { name: newName, value, ...(desc ? { description: desc } : {}) };
+    edit.busy = true;
+    const r = await api.run('set_number', args);
+    if (numberEdit !== edit) return;
+    edit.busy = false;
+    if (r.ok) closeNumberEdit(newName, true);
+    else {
+      toast(r.error);
+      (nameProblem(store.state.doc, newName) ? id('number-name-input') : id('number-input'))?.focus();
+    }
     return;
   }
-  const value = parseNumber(text) ?? text;
-  if (!n || value === n.value) {
+  const { name } = edit,
+    n = numberByName(store.state.doc, name);
+  if (!n) {
     closeNumberEdit();
     return;
   }
+  const newName = edit.renaming ? (id('number-name-input')?.value ?? '').trim() : name,
+    desc = edit.renaming ? (id('number-desc-input')?.value ?? '').trim() : n.description ?? '';
+  if (edit.renaming) {
+    if (!newName) {
+      toast('Type a name (letters, digits and _, such as "wall").');
+      id('number-name-input')?.focus();
+      return;
+    }
+    const badName = newName !== name ? nameProblem(store.state.doc, newName, name) : null;
+    if (badName) {
+      toast(badName);
+      id('number-name-input')?.focus();
+      return;
+    }
+  }
+  if (!text) {
+    toast('Type a number, or a formula of the other named numbers.');
+    id('number-input')?.focus();
+    return;
+  }
+  const value = parseNumber(text) ?? text,
+    renameChanged = edit.renaming && newName !== name,
+    valueChanged = value !== n.value,
+    descChanged = edit.renaming && desc !== (n.description ?? '');
+  if (!renameChanged && !valueChanged && !descChanged) {
+    closeNumberEdit(name);
+    return;
+  }
+  const args = { name };
+  if (renameChanged) args.rename = newName;
+  if (valueChanged) args.value = value;
+  if (descChanged) args.description = desc;
   // Through the command set: tried first, kept only if the model can take it, one undo step.
-  numberEdit.busy = true;
-  const r = await api.run('set_number', { name, value });
-  if (numberEdit?.name !== name) return;
-  numberEdit.busy = false;
-  if (r.ok) closeNumberEdit();
+  edit.busy = true;
+  const r = await api.run('set_number', args);
+  if (numberEdit !== edit) return;
+  edit.busy = false;
+  if (r.ok) closeNumberEdit(renameChanged ? newName : name);
   else {
     toast(r.error);
-    id('number-input')?.focus();
+    (renameChanged && nameProblem(store.state.doc, newName, name) ? id('number-name-input') : id('number-input'))?.focus();
   }
 }
 let shownError = '',
@@ -3321,6 +3473,7 @@ store.subscribe((state) => {
     // another project: no note of the last one is chosen, being placed or open
     notesProject = state.opened ?? 0;
     selectedNote = null;
+    numberEdit = null;
     collapsed.clear(); // its parts may have the ids of those folded away in the last one
     noteDraft = null;
     if (noting) {
@@ -5003,6 +5156,27 @@ const actions = {
     if (focused && !numberEdit)
       ($('[data-twist-all]') ?? $('.group-title [data-action="new-part"]'))?.focus({ preventScroll: true });
   },
+  'new-number': () => {
+    if (numberEdit?.busy) return;
+    if (numberEdit?.creating) {
+      id('number-name-input')?.focus();
+      return;
+    }
+    numberEdit = { creating: true, name: '', newName: '', text: '', description: '', renaming: false, busy: false };
+    renderBrowser();
+  },
+  'rename-number': () => {
+    if (!numberEdit || numberEdit.creating || numberEdit.busy) return;
+    numberEdit.renaming = true;
+    renderBrowser();
+  },
+  'save-number': () => {
+    if (numberEdit && !numberEdit.busy) applyNumberEdit();
+  },
+  'cancel-number': () => {
+    if (!numberEdit || numberEdit.busy) return;
+    closeNumberEdit(numberEdit.creating ? { action: 'new-number' } : numberEdit.name);
+  },
   'new-part': () => {
     const made = makePart(store.state.doc, { parent: container() });
     selectedFeature = null;
@@ -5609,10 +5783,17 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (d.number !== undefined) {
-    if (numberEdit?.name === d.number || numberEdit?.busy) return;
+    if ((!numberEdit?.creating && numberEdit?.name === d.number) || numberEdit?.busy) return;
     const n = numberByName(store.state.doc, d.number);
     if (!n) return;
-    numberEdit = { name: n.name, text: typeof n.value === 'string' ? n.value : fmt(n.value, 6), busy: false };
+    numberEdit = {
+      name: n.name,
+      newName: n.name,
+      text: typeof n.value === 'string' ? n.value : fmt(n.value, 6),
+      description: n.description ?? '',
+      renaming: false,
+      busy: false,
+    };
     renderBrowser();
     return;
   }
@@ -5647,7 +5828,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'interference-off', 'printbed', 'printbed-off'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'interference-off', 'printbed', 'printbed-off'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -5664,6 +5845,7 @@ document.addEventListener('click', (e) => {
         'rename-project',
         'replane',
         'show-all',
+        'new-number',
         'new-part',
         'move-part',
         'copy-part',
@@ -7305,7 +7487,7 @@ function setTree(open) {
 }
 // The window became narrow or wide. A number being typed in the tree stays in sight: a lost focus would drop it.
 narrow.addEventListener('change', () =>
-  setTree(document.body.classList.contains('tree-open') || (narrow.matches && document.activeElement?.id === 'number-input'))
+  setTree(document.body.classList.contains('tree-open') || (narrow.matches && !!document.activeElement?.closest?.('.number-editor')))
 );
 setTree(false);
 // a finger or a click on the model closes the drawer
