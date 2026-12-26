@@ -957,12 +957,16 @@ def run(p):
     call('edit_part', part=grp_m['id'], name='Assembly')
     call('move_part', part=part_a['id'], parent=grp_m['id'])
     call('move_part', part=part_b['id'], parent=grp_m['id'])
+    call('move_part', part=part_h['id'], parent=grp_m['id'])
     settle(.4)
 
     # Status bar shows visible solids in cm³ and default PLA mass (3 cm³ * 1.24 = 3.72 g)
+    # Group with hidden child excludes the hidden child in both sidebar .part-mass and dialog
     p.wait('document.getElementById("metrics")?.textContent.trim() === "2 bodies · 3 cm³ · 3.72 g"', timeout=10)
     pick_part('Block A')
     assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '2 cm³ · 2.48 g (PLA)'
+    pick_part('Hidden Block')
+    assert p.js('document.querySelector("#browser-actions .part-mass") === null'), 'hidden part must omit .part-mass'
     pick_part('Assembly')
     assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '3 cm³ · 3.72 g (PLA)'
 
@@ -1006,38 +1010,48 @@ def run(p):
     assert p.js('document.getElementById("metrics")?.textContent.trim()') == '2 bodies · 3 cm³ · 8.1 g'
     assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '3 cm³ · 8.1 g (Aluminium)'
 
-    # Switch to Custom density, test validation error then valid density (2.5 g/cm³ -> 7.5 g)
+    # Switch to Custom density, test range validation (0.0004 and 5000) and 3-decimal display (1.245)
     p.js('''(() => {
       const s = document.getElementById('prop-material');
       s.value = 'custom';
       s.dispatchEvent(new Event('change', { bubbles: true }));
     })()''')
     assert p.js('!document.getElementById("prop-density-wrap").hidden'), 'custom density field must show for custom material'
+    for bad in ('-2', '0.0004', '5000'):
+        p.js(f'''(() => {{
+          const i = document.getElementById('prop-density');
+          i.value = {json.dumps(bad)};
+          i.dispatchEvent(new Event('input', {{ bubbles: true }}));
+        }})()''')
+        assert p.js('!document.getElementById("prop-density-error").hidden && document.getElementById("prop-density-error").textContent.includes("0.001") && document.getElementById("prop-density-error").textContent.includes("1000")'), bad
     p.js('''(() => {
       const i = document.getElementById('prop-density');
-      i.value = '-2';
-      i.dispatchEvent(new Event('input', { bubbles: true }));
-    })()''')
-    assert p.js('!document.getElementById("prop-density-error").hidden'), 'negative density must show inline validation error'
-    p.js('''(() => {
-      const i = document.getElementById('prop-density');
-      i.value = '2.5';
+      i.value = '1.246';
       i.dispatchEvent(new Event('input', { bubbles: true }));
     })()''')
     assert p.js('document.getElementById("prop-density-error").hidden')
-    assert p.js('document.querySelector("[data-prop=mass]")?.textContent.trim()') == '7.5 g'
-    assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '3 cm³ · 7.5 g (Custom)'
+    assert p.js('document.querySelector("[data-prop=mass-note]")?.textContent.includes("1.246 g/cm³")')
+    assert p.js('document.querySelector("[data-prop=mass]")?.textContent.trim()') == '3.74 g'
+    assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '3 cm³ · 3.74 g (Custom)'
 
-    # Switch to Steel (7.85 g/cm³ -> 23.55 g), click Block B in breakdown to select it in tree, and verify localStorage persistence across reload
+    # Unrelated store update (description edit) keeps focused part button node & focus intact
+    p.js(f'window.__btnBefore = document.querySelector("[data-modal=pick-{part_b["id"]}]"); window.__btnBefore.focus();')
+    call('edit_part', part=part_a['id'], description='Only metadata changed')
+    settle(.15)
+    assert p.js('document.activeElement === window.__btnBefore && document.querySelector("[data-modal=pick-' + part_b['id'] + ']") === window.__btnBefore'), 'unrelated store update must not replace DOM or drop focus'
+
+    # Switch to Steel (7.85 g/cm³ -> 23.55 g), click Block B in breakdown to select it in tree & update #context-note
     p.js('''(() => {
       const s = document.getElementById('prop-material');
       s.value = 'steel';
       s.dispatchEvent(new Event('change', { bubbles: true }));
     })()''')
     assert p.js('document.querySelector("[data-prop=mass]")?.textContent.trim()') == '23.55 g'
+    p.js('document.getElementById("context-note").textContent = "stale note"')
     p.click(f'[data-modal="pick-{part_b["id"]}"]')
     p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
     assert p.js('document.querySelector(".part-row.selected .tree-name")?.textContent.trim()') == 'Block B'
+    assert p.js('document.getElementById("context-note")?.textContent.includes("Part selected")'), 'picking part in dialog must update #context-note'
     assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '1 cm³ · 7.85 g (Steel)'
 
     # Reload persists chosen material in localStorage

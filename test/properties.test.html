@@ -14,12 +14,14 @@ import {
   sumVolume,
   sumArea,
   massOf,
+  partVisibleBodies,
   sceneProperties,
   formatVolumeCm3,
   formatVolumeMm3,
   formatAreaCm2,
   formatAreaMm2,
   formatMass,
+  formatDensity,
   formatBox,
 } from '../src/doc/properties.js';
 
@@ -47,11 +49,18 @@ test('Material presets, custom density parsing and persistence round-trip', () =
   eq(resolveMaterial(custom), { id: 'custom', name: 'Custom', density: 1.38, custom: true });
 
   near(parseDensity('1.38'), 1.38, 1e-12);
+  near(parseDensity('1.245'), 1.245, 1e-12);
   near(parseDensity('1,42 g/cm³'), 1.42, 1e-12);
   near(parseDensity('2.7 / 2'), 1.35, 1e-12);
+  near(parseDensity('0.001'), 0.001, 1e-12);
+  eq(parseDensity('0.0004'), null);
   eq(parseDensity('0'), null);
   eq(parseDensity('-1.2'), null);
+  eq(parseDensity('5000'), null);
   eq(parseDensity('abc'), null);
+  eq(formatDensity(1.245), '1.245');
+  eq(formatDensity(0.001), '0.001');
+  eq(formatDensity(2.7), '2.7');
 });
 
 test('Unit formatting for volume, surface area, mass and bounding box', () => {
@@ -73,6 +82,7 @@ test('Unit formatting for volume, surface area, mass and bounding box', () => {
   eq(formatMass(0), '0 g');
   eq(formatMass(1.24), '1.24 g');
   eq(formatMass(195.74), '195.7 g');
+  eq(formatMass(999.96), '1 kg');
   eq(formatMass(1000), '1 kg');
   eq(formatMass(1240), '1.24 kg');
   eq(formatMass(125400), '125.4 kg');
@@ -155,6 +165,30 @@ test('Exact volume, surface area, mass per material, groups and per-part breakdo
   near(bodyArea(solids[0]) + bodyArea(solids[1]), sumArea(solids), 1e-9);
   near(sumVolume(solids), 3000, 1e-6);
   near(massOf(3000, 2.7), 8.1, 1e-9);
+
+  // Parent with visible child and hidden child: visible subtree excludes hidden child and matches model total
+  let d2 = createDocument('Hierarchy'),
+    parentP,
+    childP,
+    hiddenChildP;
+  [d2, parentP] = part(d2, { name: 'Parent' });
+  [d2] = feat(d2, 'box', parentP, { size: [10, 10, 10], origin: 'corner' }); // 1 cm³
+  [d2, childP] = part(d2, { name: 'Child', parent: parentP, pos: [20, 0, 0] });
+  [d2] = feat(d2, 'box', childP, { size: [20, 10, 10], origin: 'corner' }); // 2 cm³
+  [d2, hiddenChildP] = part(d2, { name: 'HiddenChild', parent: parentP, hidden: true, pos: [50, 0, 0] });
+  [d2] = feat(d2, 'box', hiddenChildP, { size: [30, 10, 10], origin: 'corner' }); // 3 cm³ (hidden)
+  const r2 = await k.rebuild(d2);
+  const solids2 = sceneOf(d2, r2.bodies, new Map(Object.entries(r2.used)));
+  const visParent = partVisibleBodies(d2, solids2, parentP);
+  eq(visParent.own.length, 1);
+  eq(visParent.children.length, 1);
+  near(sumVolume(visParent.all), 3000, 1e-6, 'visible subtree excludes hidden child');
+  eq(partVisibleBodies(d2, solids2, hiddenChildP).all.length, 0);
+  const sum2 = sceneProperties(d2, solids2, { id: 'pla', custom: 1.24 });
+  near(sum2.volumeCm3, 3, 1e-9);
+  eq(sum2.rows.map((x) => [x.name, x.hasChildren]), [['Parent', true], ['Child', false]]);
+  near(sum2.rows[0].volumeCm3, 1, 1e-9);
+  near(sum2.rows[1].volumeCm3, 2, 1e-9);
 });
 
 run();

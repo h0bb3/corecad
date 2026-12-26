@@ -3393,7 +3393,7 @@ button.fx-armed {
   font-weight: 600;
   letter-spacing: 0.4px;
   text-transform: uppercase;
-  color: light-dark(#668077, #7d988f);
+  color: light-dark(#4d665d, #89a59b);
 }
 .props-value {
   font-family: 'SFMono-Regular', Consolas, monospace;
@@ -3411,7 +3411,7 @@ button.fx-armed {
   font-size: 10px;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
-  color: light-dark(#607b72, #829e95);
+  color: light-dark(#4c665d, #8aa69d);
   overflow-wrap: anywhere;
 }
 .props-subhead {
@@ -3422,7 +3422,7 @@ button.fx-armed {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.5px;
-  color: light-dark(#668077, #7d988f);
+  color: light-dark(#4f685f, #88a49a);
 }
 .props-table-wrap {
   border: 1px solid light-dark(#dbe6e1, #2a3732);
@@ -3439,7 +3439,7 @@ button.fx-armed {
   text-align: left;
   font-size: 10px;
   font-weight: 600;
-  color: light-dark(#627c73, #829d94);
+  color: light-dark(#4b645b, #8aa69c);
   background: light-dark(#f3f8f6, #1e2724);
   border-bottom: 1px solid light-dark(#dbe6e1, #2a3732);
   white-space: nowrap;
@@ -3460,16 +3460,18 @@ button.fx-armed {
 }
 .modal .props-table .props-num {
   text-align: right;
+  white-space: nowrap;
+}
+.modal .props-table td.props-num {
   font-family: 'SFMono-Regular', Consolas, monospace;
   font-variant-numeric: tabular-nums;
   color: light-dark(#324f4e, #b7d3d2);
-  white-space: nowrap;
 }
 .modal .props-table tr.props-group-row {
   background: light-dark(#f6faf8, #1c2421);
 }
 .modal .props-table tr.props-group-row .props-num {
-  color: light-dark(#647e77, #809b94);
+  color: light-dark(#4c655e, #8ea9a2);
   font-style: italic;
 }
 .modal .props-table tr.props-selected {
@@ -3516,7 +3518,7 @@ button.fx-armed {
   padding: 1px 4px;
   border-radius: 3px;
   background: light-dark(#e5eeea, #263530);
-  color: light-dark(#58736a, #89a59c);
+  color: light-dark(#476259, #8faaa1);
 }
 @media (max-width: 520px) {
   .props-material {

@@ -17,11 +17,14 @@ export const MATERIALS = [
 ];
 
 export const DEFAULT_MATERIAL = { id: 'pla', custom: 1.24 };
+export const MIN_DENSITY = 0.001;
+export const MAX_DENSITY = 1000;
 
 const MATERIAL_BY_ID = new Map(MATERIALS.map((m) => [m.id, m]));
 
-/** Whether a candidate density (in g/cm³) is a valid positive finite number. */
-export const validDensity = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1000;
+/** Whether a candidate density (in g/cm³) is within the supported positive range. */
+export const validDensity = (v) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= MIN_DENSITY && v <= MAX_DENSITY;
 
 /** Parses a typed density string (allowing arithmetic and decimal comma); returns null when invalid. */
 export function parseDensity(text) {
@@ -112,6 +115,18 @@ export function combinedBox(solids) {
   return size.every(Number.isFinite) ? { lo, hi, size } : null;
 }
 
+/** Visible solids belonging to part/group `pid` and its descendants (from `shownScene`). */
+export function partVisibleBodies(doc, solids, pid) {
+  const scope = new Set([pid, ...descendantsOf(doc, pid)]);
+  const own = [],
+    children = [];
+  for (const b of solids ?? []) {
+    if (b.part === pid) own.push(b);
+    else if (scope.has(b.part)) children.push(b);
+  }
+  return { own, children, all: [...own, ...children] };
+}
+
 /**
  * Full mass & geometric summary for the currently visible solids (`shownScene`), plus per-part
  * (and enclosing group) breakdown in project tree order.
@@ -149,6 +164,7 @@ export function sceneProperties(doc, solids, materialPref) {
         name: p.name,
         depth,
         group: true,
+        hasChildren: true,
         color: p.color ?? null,
         bodyCount: groupBodies.length,
         volumeMm3: v,
@@ -161,13 +177,15 @@ export function sceneProperties(doc, solids, materialPref) {
       const partBodies = byPart.get(p.id);
       if (!partBodies?.length) continue;
       partCount++;
-      const v = sumVolume(partBodies),
+      const hasChildren = descendantsOf(doc, p.id).some((did) => byPart.has(did)),
+        v = sumVolume(partBodies),
         a = sumArea(partBodies);
       rows.push({
         id: p.id,
         name: p.name,
         depth,
         group: false,
+        hasChildren,
         color: p.color ?? null,
         bodyCount: partBodies.length,
         volumeMm3: v,
@@ -218,12 +236,14 @@ export function formatAreaMm2(mm2) {
 
 export function formatMass(grams) {
   const g = Math.max(0, grams);
-  if (g >= 1000) {
+  if (g >= 999.95) {
     const kg = g / 1000;
     return `${fmt(kg, kg >= 100 ? 1 : 2)} kg`;
   }
   return `${fmt(g, smartDigits(g))} g`;
 }
+
+export const formatDensity = (v) => fmt(v, 3);
 
 export const formatDimMm = (v) => fmt(v, Math.abs(v) >= 100 ? 1 : 2);
 
