@@ -91,7 +91,10 @@ def run(p):
     stl_whole = base64.b64decode(call('export', format='stl')['base64'])
     png_whole = call('screenshot')['png']
 
-    # ---- Turn Explode on (starts at 50%)
+    # ---- Turn Explode on (starts at 50%) at desktop 1440x900 so framing check matches desktop viewport
+    p.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    p.wait('innerWidth === 1440 && innerHeight === 900')
+    time.sleep(0.15)
     p.click('#explode')
     p.wait('!document.getElementById("explodebar").hidden', timeout=5)
     time.sleep(0.2)
@@ -117,9 +120,6 @@ def run(p):
     assert dist3([piston_50[i] - rod_50[i] for i in range(3)]) < 1e-6, ('Rod moves with Piston', piston_50, rod_50)
 
     # Desktop 1440x900 light + dark screenshots at 50% (with Section off for a crisp full exploded view too)
-    p.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
-    p.wait('innerWidth === 1440 && innerHeight === 900')
-    time.sleep(0.2)
     p.screenshot(ROOT / '.scratch' / 'e2e_explode_desktop_section_50.png')
     p.click('[data-action="section-off"]')
     p.wait('document.getElementById("sectionbar").hidden', timeout=5)
@@ -132,20 +132,59 @@ def run(p):
     time.sleep(0.15)
     step('Explode turns on at 50%, separates top-level parts cleanly, keeps children together, leaves doc/Undo/metrics intact')
 
-    # ---- Slider 100% and 0%
+    # ---- Slider 100% (stays inside 1440x900 viewport without clipping) and 0%
     set_slider(100)
     assert text('#explode-pct') == '100%' and p.js('corecad.looking.explode') == 100
     scene100 = scene_by_part()
     spark_100 = shift_of(base_scene, scene100, o['Spark plug'])
     assert abs(spark_100[2] - spark_50[2] * 2) < 1e-4, ('linear scaling at 100%', spark_50, spark_100)
+    vp_rect = p.rect('#viewport')
+    corners = p.js('''corecad.pickBodies.flatMap((b) => [0,1,2,3,4,5,6,7].map((i) => {
+      const q = [0,1,2].map((k) => b.bbox[(i >> k) & 1][k]), m = b.matrix;
+      return corecad.screen(m ? [0,1,2].map((r) => m[4*r]*q[0] + m[4*r+1]*q[1] + m[4*r+2]*q[2] + m[4*r+3]) : q);
+    }))''')
+    xs, ys = [q[0] for q in corners], [q[1] for q in corners]
+    assert min(xs) >= vp_rect[0] and max(xs) <= vp_rect[0] + vp_rect[2] and min(ys) >= vp_rect[1] and max(ys) <= vp_rect[1] + vp_rect[3], (
+        'all exploded parts stay inside 1440x900 viewport at 100%', vp_rect, (min(xs), max(xs), min(ys), max(ys))
+    )
     p.screenshot(ROOT / '.scratch' / 'e2e_explode_desktop_100.png')
+
+    # Dimensions without selected part reports true assembled overall height (~226.4, not exploded ~529)
+    p.click('#dimensions')
+    p.wait('document.getElementById("dimensions").classList.contains("on")', timeout=5)
+    time.sleep(0.15)
+    nums = [n['text'] for n in p.js('corecad.numbers')]
+    z_dim = next((t for t in nums if t.startswith('Z ')), None)
+    assert z_dim is not None, ('overall Z dimension shown', nums)
+    z_val = float(z_dim.split()[1])
+    assert 200 < z_val < 260, ('overall Z reports true assembled height, not exploded height', z_dim, nums)
+    p.click('#dimensions')
+    p.wait('!document.getElementById("dimensions").classList.contains("on")', timeout=5)
+
+    # Clicking Base at 100% Explode returns true assembled coordinates in get_selection (not shifted Z)
+    base_pt = p.js(f'''(() => {{
+      const b = corecad.pickBodies.find((x) => x.part === {json.dumps(o["Base"])});
+      const c = [(b.bbox[0][0] + b.bbox[1][0]) / 2, (b.bbox[0][1] + b.bbox[1][1]) / 2, b.bbox[1][2]];
+      const m = b.matrix;
+      return corecad.screen([0,1,2].map((r) => m[4*r]*c[0] + m[4*r+1]*c[1] + m[4*r+2]*c[2] + m[4*r+3]));
+    }})()''')
+    p.click(base_pt[0], base_pt[1])
+    time.sleep(0.2)
+    sel_api = call('get_selection')['selected']
+    assert sel_api and sel_api[0]['part'] == o['Base'], sel_api
+    base_z_lo, base_z_hi = base_scene[o['Base']]['bbox'][0][2], base_scene[o['Base']]['bbox'][1][2]
+    assert base_z_lo - 1 <= sel_api[0]['point'][2] <= base_z_hi + 1, (
+        'get_selection reports true assembled point Z, not exploded Z', sel_api[0]['point'], (base_z_lo, base_z_hi)
+    )
+    p.key('Escape')
+    time.sleep(0.1)
 
     set_slider(0)
     assert shown('#explodebar') and text('#explode-pct') == '0%' and p.js('corecad.looking.explode') == 0
     scene0 = scene_by_part()
     for pid in o.values():
         assert dist3(shift_of(base_scene, scene0, pid)) < 1e-6, ('0% returns every part to assembled spot', pid)
-    step('slider 0-100% scales linearly and returns to exact assembled coordinates at 0%')
+    step('slider 0-100% scales linearly, stays framed at 100%, keeps Dimensions & get_selection true, and restores at 0%')
 
     # ---- Clicking & measuring an exploded part in the 3D view + PNG export vs STL export
     set_slider(60)
@@ -285,11 +324,64 @@ def run(p):
     assert not shown('#explode'), '1-part model hides Explode button'
     p2 = add_box(15)
     assert shown('#explode'), '2-part model shows Explode button'
+    # Boxes are 20x20x15 at x=[-25,-5] and x=[5,25], so true gap between inner faces is exactly 10 mm
     p.click('#explode')
     p.wait('!document.getElementById("explodebar").hidden', timeout=5)
     s2 = scene_by_part()
     assert s2[p1]['matrix'][3] < -1 and s2[p2]['matrix'][3] > 1, ('2-part model separates along X', s2[p1]['matrix'], s2[p2]['matrix'])
-    step('Explode resets cleanly on Show alone, sketch and project switch, and hides for < 2 visible parts')
+
+    # Measure between two exploded parts: true distance (10 mm), never inflated by explode
+    def face_screen(pid, local_pt):
+        return p.js(f'''(() => {{
+          const b = corecad.pickBodies.find((x) => x.part === {json.dumps(pid)});
+          const m = b.matrix, q = {json.dumps(local_pt)};
+          return corecad.screen([0,1,2].map((r) => m[4*r]*q[0] + m[4*r+1]*q[1] + m[4*r+2]*q[2] + m[4*r+3]));
+        }})()''')
+
+    call('set_view', view='home')
+    time.sleep(0.15)
+    f1 = face_screen(p1, [-5, 0, 7.5])   # +X inner face of box 1
+    f2 = face_screen(p2, [5, 0, 7.5])    # -X inner face of box 2 (not visible from home? Use top faces or front edges!)
+    # Use top faces of both boxes (centers at [-15,0,15] and [15,0,15], parallel faces 0 mm apart in Z, or +Y/-Y?
+    # Even better: front-top edges along Y at x=-5 and x=5 -> both clearly visible from isometric home, 10 mm apart!)
+    top1 = face_screen(p1, [-15, 0, 15])
+    top2 = face_screen(p2, [15, 0, 15])
+    e1 = face_screen(p1, [-5, 0, 15])
+    e2 = face_screen(p2, [5, 0, 15])
+    p.click(e1[0], e1[1])
+    time.sleep(0.15)
+    p.click(e2[0], e2[1], modifiers=8)
+    time.sleep(0.2)
+    between_note = text('#context-note')
+    assert '10 mm' in between_note, ('distance between two exploded parts reports true 10 mm gap', between_note)
+    between_nums = [n['text'] for n in p.js('corecad.numbers')]
+    assert '10 mm' in between_nums, ('overlay label between exploded parts reports true 10 mm', between_nums)
+
+    # Joint created from selected face/edge while exploded saves true assembled axis coordinates
+    set_slider(100)
+    e2_100 = face_screen(p2, [5, 0, 15])
+    p.click(e2_100[0], e2_100[1])
+    time.sleep(0.15)
+    call('add_joint', part=p2, type='revolute', axis='selected')
+    joint_at = p.js(f'corecad.doc.parts.find(x => x.id === {json.dumps(p2)}).joint.at')
+    assert 4.5 <= joint_at[0] <= 25.5, ('add_joint axis:"selected" saves true assembled coords, not exploded', joint_at)
+    call('undo')
+    settle()
+
+    # Note placed on exploded part saves true assembled world coordinates (and dialog hint shows them)
+    top1_100 = face_screen(p1, [-15, 0, 15])
+    p.click('[data-action="note"]')
+    time.sleep(0.1)
+    p.click(top1_100[0], top1_100[1])
+    p.wait('!!document.getElementById("note-text")', timeout=5)
+    p.js('document.getElementById("note-text").value = "Check top face"')
+    p.click('#modal-root [data-modal="save"]')
+    p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
+    note_world = p.js('corecad.doc.notes[0].target.world')
+    assert -25.5 <= note_world[0] <= -4.5 and 14 <= note_world[2] <= 16, (
+        'saved note target.world uses true assembled coords, not exploded', note_world
+    )
+    step('Explode resets cleanly on Show alone/sketch/project switch, hides for <2 parts, and keeps between-measure/joint/note true')
 
 
 def main():

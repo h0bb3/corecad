@@ -79,10 +79,11 @@ test('Top-level parts separate proportionally along assembly-center vectors, kee
   near(off50.get('o1')[0], 0, 1e-9);
   near(off50.get('o1')[1], 0, 1e-9);
 
-  // applyExplode returns new bodies without mutating originals
+  // applyExplode returns new bodies without mutating originals and preserves baseMatrix
   const origMatrix = [...solids[0].matrix];
   const moved = applyExplode(solids, off50);
   eq(solids[0].matrix, origMatrix, 'original matrix untouched');
+  eq(moved[0].baseMatrix, origMatrix, 'baseMatrix records true assembled placement');
   near(moved[0].matrix[11], off50.get('o1')[2], 1e-9);
   near(moved[2].matrix[11], off50.get('o3')[2], 1e-9);
   near(moved[3].matrix[11], off50.get('o3')[2], 1e-9);

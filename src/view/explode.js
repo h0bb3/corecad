@@ -164,12 +164,13 @@ export function explodeOffsets(doc, solids, percent) {
   return offsets;
 }
 
-/** Shifts a solid list by `offsets` (without mutating the input bodies or matrices). */
+/** Shifts a solid list by `offsets` (without mutating the input bodies or matrices), preserving `baseMatrix`. */
 export function applyExplode(solids, offsets) {
   if (!offsets?.size) return solids;
   return solids.map((b) => {
     const off = offsets.get(b.part);
     if (!off || (off[0] === 0 && off[1] === 0 && off[2] === 0)) return b;
-    return { ...b, matrix: Mat.mul(Mat.shift(off), b.matrix ?? Mat.IDENTITY) };
+    const baseMatrix = b.baseMatrix ?? b.matrix ?? Mat.IDENTITY;
+    return { ...b, baseMatrix, matrix: Mat.mul(Mat.shift(off), baseMatrix) };
   });
 }

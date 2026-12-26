@@ -899,9 +899,9 @@ export function createViewport(host, callbacks = {}) {
         dirty();
       }
     },
-    fit() {
+    fit(customBoxes = null) {
       if (frame) return;
-      const boxes = bodies.map((b) => (b.matrix ? Mat.box(b.matrix, b.bbox) : b.bbox));
+      const boxes = customBoxes ?? bodies.map((b) => (b.matrix ? Mat.box(b.matrix, b.bbox) : b.bbox));
       if (!boxes.length) {
         view = { ...view, target: [20, 15, 0], dist: 160 };
       } else {

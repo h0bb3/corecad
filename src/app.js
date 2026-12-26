@@ -524,6 +524,12 @@ function asPick(hit) {
   const b = pickedBody(hit);
   return { body: b, kind: hit.type, index: hit.face ?? hit.edge, point: b.matrix ? Mat.point(b.matrix, hit.point) : hit.point };
 }
+/** A pick using the body's true assembled matrix (never Explode display shift), for real distances and document writes. */
+function asTruePick(hit) {
+  const b = pickedBody(hit),
+    m = trueMatrix(b);
+  return { body: trueBody(b), kind: hit.type, index: hit.face ?? hit.edge, point: Mat.point(m, hit.point) };
+}
 /** The numbers that drive the model and are to be seen: with Dimensions on, all of the selected part and
  *  its tools (of every part, when none is selected); otherwise those of the feature clicked in the history. */
 function shownDimensions() {
@@ -605,13 +611,15 @@ function drawOverall(ctx, labels) {
   const d = store.state.doc,
     own = partById(d, selectedPart),
     scope = own ? new Set([own.id, ...descendantsOf(d, own.id)]) : null,
+    trueBox = boxOf(shownScene(store.state.build?.bodies ?? [], d).filter((b) => !scope || scope.has(b.part))),
     box = boxOf(sceneFor(store.state.build?.bodies).filter((b) => !scope || scope.has(b.part)));
-  if (!box) return;
+  if (!trueBox || !box) return;
   const [lo, hi] = box,
+    [tLo, tHi] = trueBox,
     S = (p) => view.project(p),
     c = S([0, 1, 2].map((i) => (lo[i] + hi[i]) / 2));
   for (let axis = 0; axis < 3; axis++) {
-    const size = hi[axis] - lo[axis],
+    const size = tHi[axis] - tLo[axis],
       [j, k] = [0, 1, 2].filter((i) => i !== axis);
     if (size < 1e-6) continue;
     // Of the four edges of the box along this axis: the highest on the screen for X and Y, the rightmost
@@ -669,11 +677,17 @@ function drawMeasured(ctx, labels) {
     if (!drawn) labels.push({ text: sizeOf(p.body, p.kind, p.index).text, at, style });
   };
   if (sel.length === 2) {
-    const m = between(sel[0], sel[1]),
+    const selTrue = selection.filter(stillThere).map(asTruePick),
+      m = between(selTrue[0], selTrue[1]),
       real = m.from && m.distance > 1e-7,
-      a = S(real ? m.from : sel[0].point),
-      b = S(real ? m.to : sel[1].point);
-    inkLine(ctx, [a, b], INK.measure, real ? { width: 1.6, ticks: [0, 1] } : { width: 1, dash: [4, 3] });
+      off0 = explodeShift(sel[0].body.part),
+      off1 = explodeShift(sel[1].body.part),
+      pA = real ? (off0 ? VM.add(m.from, off0) : m.from) : sel[0].point,
+      pB = real ? (off1 ? VM.add(m.to, off1) : m.to) : sel[1].point,
+      split = (!!off0 || !!off1) && (!off0 || !off1 || Math.hypot(off0[0] - off1[0], off0[1] - off1[1], off0[2] - off1[2]) > 1e-6),
+      a = S(pA),
+      b = S(pB);
+    inkLine(ctx, [a, b], INK.measure, real && !split ? { width: 1.6, ticks: [0, 1] } : { width: 1, dash: [4, 3] });
     labels.push({ text: m.text, at: between2(a, b), style: INK.measure });
     for (const p of sel) {
       const s = S(p.point);
@@ -693,7 +707,7 @@ function drawMeasured(ctx, labels) {
 }
 /** What the line under the view bar says about the selection: its size, or what lies between two. */
 function selectionNote() {
-  const sel = selection.filter(stillThere).map(asPick);
+  const sel = selection.filter(stillThere).map(asTruePick);
   if (!sel.length) return '';
   if (sel.length === 1) {
     const p = sel[0],
@@ -856,6 +870,10 @@ function setXray(on) {
   renderToggles();
   return xray;
 }
+/** The true assembled world matrix of body `b` (never includes Explode display shift). */
+const trueMatrix = (b) => b.baseMatrix ?? b.matrix ?? Mat.IDENTITY;
+/** A body with its true assembled matrix, for CAD measurements, commands and document writes. */
+const trueBody = (b) => (b.baseMatrix ? { ...b, matrix: b.baseMatrix } : b);
 /** World translation [dx, dy, dz] applied to `pid` in the current exploded view, or null when unshifted. */
 function explodeShift(pid) {
   const off = explode !== null && !editor ? explodeMap.get(pid) : null;
@@ -893,7 +911,11 @@ function setExplode(next, { fit = false } = {}) {
   renderToggles();
   renderExplodeBar();
   refreshScene();
-  if (fit && was === null) view.fit();
+  if (fit && was === null) {
+    // Frame for the full 100% reach so dragging the slider all the way to 100% keeps every part in view.
+    const full = applyExplode(raw, explodeOffsets(d, raw, 100));
+    view.fit(full.map((b) => (b.matrix ? Mat.box(b.matrix, b.bbox) : b.bbox)));
+  }
   return explode;
 }
 /** Compact slider bar under the view bar (or under the cut bar) while Explode is on. */
@@ -1446,7 +1468,7 @@ function chosen() {
         body: b.instance ? b.source : b.id,
         part: b.part,
         instance: !!b.instance,
-        matrix: b.matrix ?? Mat.IDENTITY,
+        matrix: trueMatrix(b),
         point: hit.point,
       };
     },
@@ -1627,9 +1649,9 @@ function sketchFrame(f) {
     frameOfSketch(f, store.state.build?.bodies ?? []).frame
   );
 }
-/** A sketch's frame in space: its own frame, placed with its part. */
+/** A sketch's frame in space: its own frame, placed with its part (and shifted when Explode is on). */
 function placedFrame(f) {
-  const m = placementOf(f.part);
+  const m = explodeMatrix(f.part, placementOf(f.part));
   return Mat.isIdentity(m) ? sketchFrame(f) : Mat.frame(m, sketchFrame(f));
 }
 function profileData() {
@@ -2275,7 +2297,7 @@ function newNoteDialog(hit) {
   if (!b) return;
   const d = store.state.doc,
     part = partById(d, b.part),
-    m = b.matrix ?? Mat.IDENTITY,
+    m = trueMatrix(b),
     kind = hit.type,
     index = hit.face ?? hit.edge,
     world = Mat.point(m, hit.point);
@@ -2297,14 +2319,16 @@ function newNoteDialog(hit) {
         const marks = id('note-marks').value,
           v = view.view;
         try {
-          const target = targetOf({ kind: marks, part: b.part, partName: part?.name ?? b.part, body: { ...b, id: b.instance ? b.source : b.id }, face: hit.face, edge: hit.edge, local: hit.point, matrix: m });
+          const off = explodeShift(b.part),
+            camTarget = off ? VM.sub(v.target, off) : [...v.target],
+            target = targetOf({ kind: marks, part: b.part, partName: part?.name ?? b.part, body: { ...b, id: b.instance ? b.source : b.id }, face: hit.face, edge: hit.edge, local: hit.point, matrix: m });
           const made = addNote(store.state.doc, {
             text,
             author: personAuthor(),
             created: new Date().toISOString(),
             status: 'open',
             target,
-            camera: { target: [...v.target], quat: [...v.quat], dist: v.dist, fov: v.fov, ortho: !!v.ortho },
+            camera: { target: camTarget, quat: [...v.quat], dist: v.dist, fov: v.fov, ortho: !!v.ortho },
             model: shownVersion(),
             replies: [],
           });
