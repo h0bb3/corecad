@@ -352,15 +352,26 @@ def run(p, url='index.html?test=1'):
     p.wait('!document.getElementById("sheet").hidden && !!document.querySelector("#sheet .sheet-paper svg")', timeout=30)
     p.js('window.__lastExport = null')
     p.click('[data-action="export-menu"]')
-    assert drw['name'] in p.js('document.querySelector("#modal-root .panel-body").textContent')
+    body_text = p.js('document.querySelector("#modal-root .panel-body").textContent')
+    assert f'the whole sheet of the open drawing ({drw["name"]})' in body_text, body_text
     p.click('[data-modal="png"]')
     p.wait('window.__lastExport?.format === "png"', timeout=30)
     drw_meta = p.js('window.__lastExport')
     expected_drw_png = f'Fixture - {drw["name"]}.png'
-    assert drw_meta['name'] == expected_drw_png and drw_meta['size'] > 2000, drw_meta
+    assert drw_meta['name'] == expected_drw_png and drw_meta['size'] > 2000 and drw_meta['width'] == 2376, drw_meta
     dw, dh, _ = read_png(wait_file(expected_drw_png))
     assert (dw, dh) == (drw_meta['width'], drw_meta['height']), (dw, dh, drw_meta)
     assert 'Drawing PNG saved' in p.js('document.getElementById("toast").textContent')
+    # Large paper (A2) scales up to screenshot's 4000 px cap for legible title block
+    (dl_dir / expected_drw_png).unlink(missing_ok=True)
+    call('edit_drawing', drawing=drw['id'], sheet='A2')
+    p.js('window.__lastExport = null')
+    p.click('[data-action="export-menu"]')
+    p.click('[data-modal="png"]')
+    p.wait('window.__lastExport?.format === "png"', timeout=30)
+    a2_meta = p.js('window.__lastExport')
+    assert a2_meta['width'] == 4000, a2_meta
+    assert read_png(wait_file(expected_drw_png))[:2] == (a2_meta['width'], a2_meta['height'])
     p.click('[data-action="sheet-close"]')
     p.wait('document.getElementById("sheet").hidden', timeout=10)
     call('delete_drawing', drawing=drw['id'])

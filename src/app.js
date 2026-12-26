@@ -3536,7 +3536,7 @@ async function exportPng() {
       page = drawing ? Math.min(Math.max(1, sheetPage), sheetsOf(drawing)) : null;
     toast('Preparing PNG…');
     const args = drawing
-      ? { drawing: drawing.id, sheet: page, max: 2400 }
+      ? { drawing: drawing.id, sheet: page, max: Math.min(4000, Math.round(Math.max(...(SHEETS[drawing.sheet] ?? SHEETS.A4)) * 8)) }
       : { max: Math.max(view.canvas.width, view.canvas.height, 1) };
     const r = await api.run('screenshot', args);
     if (!r.ok) throw Error(r.error);
@@ -4275,11 +4275,11 @@ const actions = {
       sheetLabel = drawing ? `${drawing.name}${sheetsOf(drawing) > 1 ? `, sheet ${page}` : ''}` : null;
     showModal(
       'Export',
-      '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p><b>PNG</b> saves the ' +
+      '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p><b>PNG</b> saves ' +
         (sheetLabel
-          ? `open drawing (${esc(sheetLabel)})`
-          : `current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''}`) +
-        ' as an image, just as it stands on screen.</p><p>Hidden parts are left out of 3MF, STL and STEP.' +
+          ? `the whole sheet of the open drawing (${esc(sheetLabel)}) as an image.`
+          : `the current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''} as an image, just as it stands on screen.`) +
+        '</p><p>Hidden parts are left out of 3MF, STL and STEP.' +
         (aloneName ? ` That only ${esc(aloneName)} is shown now leaves nothing out of them.` : '') +
         '</p>',
       cancelButton +

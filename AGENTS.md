@@ -53,8 +53,8 @@ This describes the existing routine. It grants no permission of its own, and an 
 
 ## Export PNG (t1190)
 
-- The **Export** dialog (`export-menu`, `wide = true` so all five buttons stay on one row from 390 px up, and `.modal` uses flex column + `max-height: calc(100dvh - 16px)` so short screens such as 844×390 never clip `.panel-actions`) includes **PNG** beside STL, STEP and 3MF, with no new keyboard shortcut.
-- `exportPng()` goes through `api.run('screenshot', ...)` (the same path as `commands.js` `screenshot()`): with an open drawing sheet (`openSheet`) it renders the active sheet at `max: 2400` and downloads `<project> - <drawing>[ - Sheet N].png`; in the 3D view it keeps full native canvas pixels (`max: Math.max(view.canvas.width, view.canvas.height, 1)`) with the current camera, theme, Section, X-ray, Show alone and Dimensions, and downloads `<project>.png`. The `Only the selected part` checkbox applies to 3MF, STL and STEP only (labelled `(3MF, STL, STEP)`), never to PNG. Tested in `tools/e2e_export.py`.
+- The **Export** dialog (`export-menu`, `wide = true` so all five buttons stay on one row from 390 px up, and `.modal` uses flex column + `max-height: calc(100dvh - 16px)` so short screens such as 844×390 never clip `.panel-actions`; `.modal.files` overrides `max-height: 100dvh` under 760 px so Folders still fills phone screens edge-to-edge) includes **PNG** beside STL, STEP and 3MF, with no new keyboard shortcut.
+- `exportPng()` goes through `api.run('screenshot', ...)` (the same path as `commands.js` `screenshot()`): with an open drawing sheet (`openSheet`) it renders the whole active sheet at `min(4000, round(max(paper_mm) * 8))` (~8 px/mm up to `screenshot`'s 4000 px cap) and downloads `<project> - <drawing>[ - Sheet N].png`; in the 3D view it keeps full native canvas pixels (`max: Math.max(view.canvas.width, view.canvas.height, 1)`) with the current camera, theme, Section, X-ray, Show alone and Dimensions, and downloads `<project>.png`. The `Only the selected part` checkbox applies to 3MF, STL and STEP only (labelled `(3MF, STL, STEP)`), never to PNG. Tested in `tools/e2e_export.py`.
 
 ## The page's address (t889)
 

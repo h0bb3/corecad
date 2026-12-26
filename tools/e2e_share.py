@@ -224,6 +224,12 @@ def run(p, port, store_dir):
     assert p.js('document.getElementById("shared-button").textContent.trim()') == 'Folders'
     p.click('#shared-button')
     p.wait('!!document.querySelector("#fx .fx-side [data-fx^=place]")')
+    # On a phone (<= 760 px), Folders (.modal.files) fills the screen edge-to-edge (t1190 review)
+    p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=1, mobile=True)
+    fbox = fx('(() => { const r = document.querySelector("#modal-root .modal.files").getBoundingClientRect(); return { top: r.top, left: r.left, width: r.width, height: r.height }; })()')
+    assert abs(fbox['top']) <= 1 and abs(fbox['left']) <= 1 and abs(fbox['width'] - 390) <= 1 and abs(fbox['height'] - 844) <= 1, fbox
+    p.screenshot(ROOT / '.scratch' / 'e2e-folders-390x844.png')
+    p.call('Emulation.setDeviceMetricsOverride', width=1440, height=960, deviceScaleFactor=1, mobile=False)
     side = fx('document.querySelector("#fx .fx-side").textContent')
     assert 'Library' in side and 'Sign in' in side, side
     assert all(fx('[...document.querySelectorAll("#fx button, #fx input, #fx select")].map((e) => !!e.title)')), 'every control explains itself'
