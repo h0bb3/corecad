@@ -2608,3 +2608,19 @@ introducing document horizontal overflow.
 Verification: `tools/e2e_example.py` at 390 × 844 in light and dark themes
 (pixel checks at both scroll ends, Tab and Shift+Tab clearance through every
 control, clicking scrolled buttons) and at 761–1000 px and 1400 px.
+
+## Left sidebar scrolling on short screens (2026-12-26)
+
+On short landscape screens (such as 844 × 390, where width > 760 px keeps the
+project tree beside the model) and in the drawer at 568 × 320, selecting a part
+crushed `#browser-content` to zero height and spilled `#browser-actions`
+(**Export**, **Delete**, etc.) and `.browser-foot` over `.statusbar` on top of
+"Ready". `.browser` now scrolls vertically within `main` (`min-height: 0;
+overflow-y: auto; overflow-x: hidden`), `#browser-content` keeps a minimum
+height (`min(104px, 40%)`) so the tree stays reachable, and under 440 px height
+`.browser-heading` and `#browser-actions` compact, `.described` caps at 5 lines
+(`7.5em`), and `.browser-foot` hides.
+
+Verification: `tools/e2e_example.py` at 844 × 390 (scroll, clickability and Tab
+navigation to **Delete**, light and dark), 568 × 320 (drawer open) and
+844 × 500, plus the full page and e2e test suites.

@@ -307,6 +307,11 @@ main {
 .browser {
   width: 232px;
   flex: none;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   border-right: 1px solid light-dark(#d4dede, #2f3d3d);
   background: light-dark(#fafcfc, #1a2121);
   display: flex;
@@ -415,6 +420,7 @@ main {
   margin-right: -7px;
 }
 .browser-foot {
+  flex: none;
   margin-top: auto;
   padding: 18px 17px;
   color: light-dark(#9cacab, #5f6e6d);
@@ -433,9 +439,10 @@ main {
 }
 #browser-content {
   overflow: auto;
-  min-height: 0;
+  min-height: min(104px, 40%);
 }
 #browser-actions {
+  flex: none;
   padding: 12px 14px;
   display: flex;
   gap: 4px;
@@ -2363,6 +2370,19 @@ main {
   }
   .statusbar {
     height: 24px;
+  }
+  .browser-heading {
+    height: 36px;
+    padding: 0 14px;
+  }
+  #browser-actions {
+    padding: 8px 12px;
+  }
+  .described {
+    max-height: 7.5em;
+  }
+  .browser-foot {
+    display: none;
   }
   .viewbar {
     top: 6px;

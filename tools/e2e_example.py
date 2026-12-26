@@ -632,6 +632,93 @@ def run(p):
     p.wait('innerWidth === 1400')
     step('scroll shadows on .app-actions and .viewbar show in light and dark at 390 px, vanish at ends, and Tab keeps focus clear')
 
+    # ---- left sidebar scrolls cleanly above the status bar on short screens when a part is selected (t1125)
+    p.js('[...document.querySelectorAll(".part-row")].find(r => r.textContent.includes("Crankshaft")).querySelector(".tree-name").click()')
+    p.wait('!!document.querySelector("#browser-actions [data-action=export-part]")', timeout=5)
+    for width, height, mobile, drawer, min_tree in (
+        (844, 390, True, False, 90),
+        (568, 320, True, True, 70),
+        (844, 500, False, False, 90),
+    ):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
+        p.wait(f'innerWidth === {width} && innerHeight === {height}')
+        if drawer:
+            p.click('#tree-toggle')
+            p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
+            time.sleep(.25)
+        else:
+            time.sleep(.15)
+        p.js('document.querySelector(".browser").scrollTop = 0')
+        top_info = p.js('''(() => {
+          const b = document.querySelector('.browser'),
+                c = document.getElementById('browser-content'),
+                s = document.querySelector('.statusbar'),
+                st = document.getElementById('status');
+          const br = b.getBoundingClientRect(), cr = c.getBoundingClientRect(),
+                sr = s.getBoundingClientRect(), str = st.getBoundingClientRect();
+          const onStatus = document.elementFromPoint(str.left + 8, str.top + str.height / 2);
+          return {
+            browserBottom: Math.round(br.bottom), statusTop: Math.round(sr.top),
+            contentHeight: Math.round(cr.height),
+            scrolls: b.scrollHeight > b.clientHeight,
+            hOverflow: b.scrollWidth - b.clientWidth,
+            docOverflow: document.documentElement.scrollWidth - innerWidth,
+            statusClear: !!(onStatus && s.contains(onStatus)),
+          };
+        })()''')
+        assert top_info['browserBottom'] <= top_info['statusTop'] + 1, (width, height, top_info)
+        assert top_info['contentHeight'] >= min_tree, (width, height, top_info)
+        assert top_info['scrolls'] and top_info['hOverflow'] <= 0 and top_info['docOverflow'] <= 0, (width, height, top_info)
+        assert top_info['statusClear'], (width, height, top_info)
+        p.js('(() => { const b = document.querySelector(".browser"); b.scrollTop = b.scrollHeight; })()')
+        time.sleep(.1)
+        bot_info = p.js('''(() => {
+          const b = document.querySelector('.browser'),
+                s = document.querySelector('.statusbar'),
+                st = document.getElementById('status'),
+                br = b.getBoundingClientRect(),
+                sr = s.getBoundingClientRect(),
+                str = st.getBoundingClientRect();
+          const onStatus = document.elementFromPoint(str.left + 8, str.top + str.height / 2);
+          const check = (sel) => {
+            const e = document.querySelector(sel), r = e.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return { inside: r.top >= br.top - 1 && r.bottom <= br.bottom + 1 && r.bottom <= sr.top + 1, hit: hit === e };
+          };
+          return {
+            statusClear: !!(onStatus && s.contains(onStatus)),
+            exportBtn: check('#browser-actions [data-action="export-part"]'),
+            deleteBtn: check('#browser-actions [data-action="delete-part"]'),
+          };
+        })()''')
+        assert bot_info['statusClear'] and bot_info['exportBtn'] == {'inside': True, 'hit': True} and bot_info['deleteBtn'] == {'inside': True, 'hit': True}, (width, height, bot_info)
+        if width == 844 and height == 390:
+            # Keyboard Tab scrolls Export and Delete into sight inside .browser without hitting .statusbar
+            p.js('document.querySelector(".browser").scrollTop = 0; document.querySelector("#browser-actions button").focus();')
+            reached = False
+            for _ in range(15):
+                p.key('Tab')
+                if p.js('document.activeElement.matches("#browser-actions [data-action=delete-part]")'):
+                    reached = True
+                    break
+            assert reached, 'Tab did not reach Delete in #browser-actions at 844x390'
+            tab_hit = p.js('''(() => {
+              const e = document.activeElement, r = e.getBoundingClientRect(),
+                    b = document.querySelector('.browser').getBoundingClientRect(),
+                    s = document.querySelector('.statusbar').getBoundingClientRect();
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return r.top >= b.top - 1 && r.bottom <= Math.min(b.bottom, s.top) + 1 && hit === e;
+            })()''')
+            assert tab_hit, 'focused Delete button not cleanly inside .browser above .statusbar'
+            p.js('document.activeElement.blur()')
+        if drawer:
+            p.click('#tree-toggle')
+            p.wait('!document.body.classList.contains("tree-open")')
+    p.key('Escape')
+    p.call('Emulation.clearDeviceMetricsOverride')
+    p.wait('innerWidth === 1400')
+    step('left sidebar scrolls cleanly above the status bar with a selected part at 844×390, 568×320 and 844×500')
+
     errors = p.errors()
     assert not errors, errors
     print('ALL EXAMPLE CHECKS PASSED')
