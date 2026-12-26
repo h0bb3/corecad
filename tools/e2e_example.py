@@ -924,6 +924,221 @@ def run(p):
     p.wait('innerWidth === 1400')
     step('selected part and group outer dimensions (X × Y × Z mm) display cleanly, hide when empty, stay exact when rotated, and update with dimensions, named numbers and Show alone')
 
+    # ---- Properties & mass dialog, clickable #metrics, per-part breakdown and .part-mass (t1198)
+    call('new_document', name='MassCheck')
+    settle(.2)
+    # Empty project shows 0 bodies and opens clean empty-state dialog
+    p.wait('document.getElementById("metrics")?.textContent.trim() === "0 bodies · 0 cm³"', timeout=5)
+    p.click('#metrics')
+    p.wait('document.querySelector("#modal-root .modal h2")?.textContent === "Properties & mass"', timeout=5)
+    assert p.js('!!document.querySelector("#modal-root .props-empty")'), 'empty project must show empty state in Properties & mass'
+    p.key('Escape')
+    p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
+
+    # Known geometry: 20×10×10 (2 cm³, 10 cm²) + 10×10×10 (1 cm³, 6 cm²) in a group, plus hidden 50×50×50
+    part_a = call('add_part')['part']
+    call('edit_part', part=part_a['id'], name='Block A')
+    sk_a = call('add_sketch', plane='XY', part=part_a['id'])
+    call('add_to_sketch', sketch=sk_a['id'], shapes=[{'type': 'rectangle', 'corner': [0, 0], 'width': 20, 'height': 10}])
+    call('extrude', sketch=sk_a['id'], distance=10)
+    part_b = call('add_part')['part']
+    call('edit_part', part=part_b['id'], name='Block B')
+    sk_b = call('add_sketch', plane='XY', part=part_b['id'])
+    call('add_to_sketch', sketch=sk_b['id'], shapes=[{'type': 'rectangle', 'corner': [0, 0], 'width': 10, 'height': 10}])
+    call('extrude', sketch=sk_b['id'], distance=10)
+    call('move_part', part=part_b['id'], position=[30, 0, 0])
+    part_h = call('add_part')['part']
+    call('edit_part', part=part_h['id'], name='Hidden Block')
+    sk_h = call('add_sketch', plane='XY', part=part_h['id'])
+    call('add_to_sketch', sketch=sk_h['id'], shapes=[{'type': 'rectangle', 'corner': [0, 0], 'width': 50, 'height': 50}])
+    call('extrude', sketch=sk_h['id'], distance=50)
+    call('edit_part', part=part_h['id'], hidden=True)
+    grp_m = call('add_group')['part']
+    call('edit_part', part=grp_m['id'], name='Assembly')
+    call('move_part', part=part_a['id'], parent=grp_m['id'])
+    call('move_part', part=part_b['id'], parent=grp_m['id'])
+    settle(.4)
+
+    # Status bar shows visible solids in cm³ and default PLA mass (3 cm³ * 1.24 = 3.72 g)
+    p.wait('document.getElementById("metrics")?.textContent.trim() === "2 bodies · 3 cm³ · 3.72 g"', timeout=10)
+    pick_part('Block A')
+    assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '2 cm³ · 2.48 g (PLA)'
+    pick_part('Assembly')
+    assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '3 cm³ · 3.72 g (PLA)'
+
+    # Open Properties & mass via #metrics button
+    p.click('#metrics')
+    p.wait('document.querySelector("#modal-root .modal h2")?.textContent === "Properties & mass"', timeout=5)
+    props_pla = p.js('''(() => ({
+      volCm3: document.querySelector('[data-prop="volume-cm3"]')?.textContent.trim(),
+      volMm3: document.querySelector('[data-prop="volume-mm3"]')?.textContent.trim(),
+      areaCm2: document.querySelector('[data-prop="area-cm2"]')?.textContent.trim(),
+      mass: document.querySelector('[data-prop="mass"]')?.textContent.trim(),
+      bbox: document.querySelector('[data-prop="bbox"]')?.textContent.trim(),
+      densityHidden: document.getElementById('prop-density-wrap')?.hidden,
+      rows: [...document.querySelectorAll('.props-table tbody tr')].map(tr => ({
+        part: tr.querySelector('.props-part-name')?.textContent.trim(),
+        group: tr.classList.contains('props-group-row'),
+        cells: [...tr.querySelectorAll('.props-num')].map(td => td.textContent.trim()),
+      })),
+    }))()''')
+    assert props_pla == {
+        'volCm3': '3 cm³',
+        'volMm3': '3000 mm³',
+        'areaCm2': '16 cm²',
+        'mass': '3.72 g',
+        'bbox': '40 × 10 × 10 mm',
+        'densityHidden': True,
+        'rows': [
+            {'part': 'Assembly', 'group': True, 'cells': ['3 cm³', '16 cm²', '3.72 g']},
+            {'part': 'Block A', 'group': False, 'cells': ['2 cm³', '10 cm²', '2.48 g']},
+            {'part': 'Block B', 'group': False, 'cells': ['1 cm³', '6 cm²', '1.24 g']},
+        ],
+    }, props_pla
+
+    # Switch material to Aluminium (2.70) and Brass (8.50); mass updates in dialog, statusbar and sidebar
+    p.js('''(() => {
+      const s = document.getElementById('prop-material');
+      s.value = 'aluminium';
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    })()''')
+    assert p.js('document.querySelector("[data-prop=mass]")?.textContent.trim()') == '8.1 g'
+    assert p.js('document.getElementById("metrics")?.textContent.trim()') == '2 bodies · 3 cm³ · 8.1 g'
+    assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '3 cm³ · 8.1 g (Aluminium)'
+
+    # Switch to Custom density, test validation error then valid density (2.5 g/cm³ -> 7.5 g)
+    p.js('''(() => {
+      const s = document.getElementById('prop-material');
+      s.value = 'custom';
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    })()''')
+    assert p.js('!document.getElementById("prop-density-wrap").hidden'), 'custom density field must show for custom material'
+    p.js('''(() => {
+      const i = document.getElementById('prop-density');
+      i.value = '-2';
+      i.dispatchEvent(new Event('input', { bubbles: true }));
+    })()''')
+    assert p.js('!document.getElementById("prop-density-error").hidden'), 'negative density must show inline validation error'
+    p.js('''(() => {
+      const i = document.getElementById('prop-density');
+      i.value = '2.5';
+      i.dispatchEvent(new Event('input', { bubbles: true }));
+    })()''')
+    assert p.js('document.getElementById("prop-density-error").hidden')
+    assert p.js('document.querySelector("[data-prop=mass]")?.textContent.trim()') == '7.5 g'
+    assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '3 cm³ · 7.5 g (Custom)'
+
+    # Switch to Steel (7.85 g/cm³ -> 23.55 g), click Block B in breakdown to select it in tree, and verify localStorage persistence across reload
+    p.js('''(() => {
+      const s = document.getElementById('prop-material');
+      s.value = 'steel';
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    })()''')
+    assert p.js('document.querySelector("[data-prop=mass]")?.textContent.trim()') == '23.55 g'
+    p.click(f'[data-modal="pick-{part_b["id"]}"]')
+    p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
+    assert p.js('document.querySelector(".part-row.selected .tree-name")?.textContent.trim()') == 'Block B'
+    assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.trim()') == '1 cm³ · 7.85 g (Steel)'
+
+    # Reload persists chosen material in localStorage
+    p.call('Page.reload')
+    p.wait('window.corecad && document.getElementById("status")?.textContent === "Ready"', timeout=30)
+    p.wait('document.getElementById("metrics")?.textContent.trim() === "2 bodies · 3 cm³ · 23.55 g"', timeout=10)
+    # Reset material back to default PLA before engine visual/responsive checks
+    p.click('#metrics')
+    p.wait('!!document.getElementById("prop-material")', timeout=5)
+    assert p.js('document.getElementById("prop-material").value') == 'steel'
+    p.js('''(() => {
+      const s = document.getElementById('prop-material');
+      s.value = 'pla';
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+    })()''')
+    p.key('Escape')
+    p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
+
+    # Re-open example engine to check 8-part breakdown, Show alone, and desktop/mobile light & dark layouts
+    p.click('[data-action="new"]')
+    p.wait('!!document.querySelector("[data-modal=example]")', timeout=5)
+    p.click('[data-modal="example"]')
+    p.wait('document.querySelectorAll(".part-row").length === 8 && document.getElementById("status")?.textContent === "Ready"', timeout=30)
+    settle(.3)
+    if p.js('!document.getElementById("example-note").hidden'):
+        p.click('[data-action="close-example"]')
+
+    # Show alone scopes Properties & mass to the single shown part (no multi-part table)
+    pick_part('Base')
+    p.click('#browser-actions [data-action="alone"]')
+    p.wait('!!document.querySelector("#browser-actions [data-action=alone-off]")', timeout=5)
+    p.click('#metrics')
+    p.wait('document.querySelector("#modal-root .modal h2")?.textContent === "Properties & mass"', timeout=5)
+    assert p.js('document.querySelector(".props-note")?.textContent.includes("Base")')
+    assert p.js('!document.querySelector(".props-table")'), 'single visible part must not show breakdown table'
+    p.key('Escape')
+    p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
+    p.click('#browser-actions [data-action="alone-off"]')
+    p.wait('!!document.querySelector("#browser-actions [data-action=alone]")', timeout=5)
+
+    # Responsive & theme layout verification: desktop 1440×900, mobile 390×844, landscape 844×390
+    for theme in ('light', 'dark'):
+        p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': theme}])
+        for width, height, mobile in ((1440, 900, False), (390, 844, True), (844, 390, True)):
+            p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
+            p.wait(f'innerWidth === {width} && innerHeight === {height}')
+            time.sleep(.15)
+            bar_ok = p.js('''(() => {
+              const bar = document.querySelector('.statusbar'),
+                    st = document.getElementById('status'),
+                    met = document.getElementById('metrics'),
+                    mm = document.querySelector('.status-mm');
+              const br = bar.getBoundingClientRect(),
+                    sr = st.getBoundingClientRect(),
+                    mr = met.getBoundingClientRect(),
+                    ur = mm.getBoundingClientRect();
+              return {
+                visible: !met.hidden && mr.width > 30 && mr.height > 10,
+                noOverlap: sr.right <= mr.left + 1 && mr.right <= ur.left + 1,
+                inBar: mr.top >= br.top - 1 && mr.bottom <= br.bottom + 1 && ur.right <= br.right + 1,
+                barOverflow: bar.scrollWidth - bar.clientWidth,
+              };
+            })()''')
+            assert bar_ok['visible'] and bar_ok['noOverlap'] and bar_ok['inBar'] and bar_ok['barOverflow'] <= 1, (theme, width, height, bar_ok)
+            p.click('#metrics')
+            p.wait('document.querySelector("#modal-root .modal h2")?.textContent === "Properties & mass"', timeout=5)
+            time.sleep(.1)
+            dlg_ok = p.js('''(() => {
+              const m = document.querySelector('#modal-root .modal'),
+                    body = m.querySelector('.panel-body'),
+                    act = m.querySelector('.panel-actions'),
+                    rows = m.querySelectorAll('.props-table tbody tr').length;
+              const mr = m.getBoundingClientRect(), ar = act.getBoundingClientRect();
+              return {
+                rows,
+                inView: mr.left >= 0 && mr.right <= innerWidth + 1 && mr.top >= 0 && mr.bottom <= innerHeight + 1,
+                actionsInModal: ar.bottom <= mr.bottom + 1 && ar.height > 20,
+                bodyHOverflow: body.scrollWidth - body.clientWidth,
+              };
+            })()''')
+            assert dlg_ok['rows'] == 8 and dlg_ok['inView'] and dlg_ok['actionsInModal'] and dlg_ok['bodyHOverflow'] <= 1, (theme, width, height, dlg_ok)
+            p.screenshot(ROOT / '.scratch' / f'e2e_props_{theme}_{width}x{height}.png')
+            if width == 390 and theme == 'light':
+                # Clicking a part on mobile closes dialog and opens tree drawer with that part selected
+                p.js('''(() => {
+                  const btn = [...document.querySelectorAll('.props-part-btn')].find(b => b.textContent.includes('Flywheel'));
+                  btn.click();
+                })()''')
+                p.wait('!document.querySelector("#modal-root .modal") && document.body.classList.contains("tree-open")', timeout=5)
+                assert p.js('document.querySelector(".part-row.selected .tree-name")?.textContent.trim()') == 'Flywheel'
+                assert p.js('document.querySelector("#browser-actions .part-mass")?.textContent.includes("cm³")')
+                p.click('#tree-toggle')
+                p.wait('!document.body.classList.contains("tree-open")', timeout=5)
+            else:
+                p.key('Escape')
+                p.wait('!document.querySelector("#modal-root .modal")', timeout=5)
+    p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'light'}])
+    p.call('Emulation.clearDeviceMetricsOverride')
+    p.wait('innerWidth === 1400')
+    step('clickable #metrics, Properties & mass dialog (volume, area, mass, bbox, material presets & custom density, per-part breakdown) and sidebar .part-mass pass across desktop and mobile light/dark')
+
     errors = p.errors()
     assert not errors, errors
     print('ALL EXAMPLE CHECKS PASSED')

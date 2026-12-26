@@ -77,6 +77,23 @@ import { importOf, copyBeside } from './doc/library.js';
 import { driveJoint, clampValue, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followersOf } from './doc/joints.js';
 import { moveJoint, closeLoops, pinGap, pinHolds, loopsThrough, loopOf } from './doc/loops.js';
 import { notesOf, noteById, addNote, updateNote, removeNote, replyTo, setStatus, targetOf, whereNow, modelVersion, MAX_NOTE } from './doc/notes.js';
+import {
+  MATERIALS,
+  parseMaterialPref,
+  serializeMaterialPref,
+  resolveMaterial,
+  parseDensity,
+  bodyBox,
+  sumVolume,
+  massOf,
+  sceneProperties,
+  formatVolumeCm3,
+  formatVolumeMm3,
+  formatAreaCm2,
+  formatAreaMm2,
+  formatMass,
+  formatBox,
+} from './doc/properties.js';
 import { BUBBLE, excerpt, layoutBubbles, bubbleWidth, drawBubble } from './view/bubbles.js';
 
 const $ = (s) => document.querySelector(s),
@@ -150,6 +167,26 @@ function setPref(name, on) {
   } catch {
     /* it is only remembered when it can be */
   }
+}
+function readMaterialPref() {
+  try {
+    return parseMaterialPref(localStorage.getItem(PREF('material')));
+  } catch {
+    return parseMaterialPref(null);
+  }
+}
+let materialPref = readMaterialPref();
+const currentMaterial = () => resolveMaterial(materialPref);
+function setMaterialPref(next) {
+  materialPref = parseMaterialPref(next);
+  try {
+    localStorage.setItem(PREF('material'), serializeMaterialPref(materialPref));
+  } catch {
+    /* it is only remembered when it can be */
+  }
+  renderMetrics();
+  renderFeatureActions();
+  if (modal?.properties) refreshPropertiesModal();
 }
 /** The bubbles of resolved notes are shown in the view too (Notes, ✓ in the list). */
 let notesResolved = pref('notesResolved', false),
@@ -1722,47 +1759,38 @@ let browserSignature = '';
 let openSheet = null,
   sheetSeen = null,
   sheetTurn = 0;
-/** Whether rigid placement `m` only turns in quarter turns (each axis onto a coordinate axis). */
-const axisAligned = (m) => [0, 1, 2, 4, 5, 6, 8, 9, 10].every((i) => Math.abs(m[i]) < 1e-6 || Math.abs(Math.abs(m[i]) - 1) < 1e-6);
-/** Tight box of a body placed by `m`: exact `b.bbox` at quarter turns, transformed mesh vertices when tilted. */
-function bodyBox(m, b) {
-  const P = !axisAligned(m) && b.mesh?.positions;
-  if (!P?.length) return Mat.box(m, b.bbox);
-  const lo = [Infinity, Infinity, Infinity],
-    hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < P.length; i += 3) {
-    const x = P[i],
-      y = P[i + 1],
-      z = P[i + 2];
-    const px = m[0] * x + m[1] * y + m[2] * z + m[3],
-      py = m[4] * x + m[5] * y + m[6] * z + m[7],
-      pz = m[8] * x + m[9] * y + m[10] * z + m[11];
-    if (px < lo[0]) lo[0] = px;
-    if (px > hi[0]) hi[0] = px;
-    if (py < lo[1]) lo[1] = py;
-    if (py > hi[1]) hi[1] = py;
-    if (pz < lo[2]) lo[2] = pz;
-    if (pz > hi[2]) hi[2] = pz;
-  }
-  return [lo, hi];
-}
-/** Outer dimensions of a part or group along its own X, Y and Z axes, or '' when it has no built solid. */
+/** Outer dimensions of a part or group along its own X, Y and Z axes, plus volume and estimated mass, or '' when it has no built solid. */
 function partSize(p) {
   const d = store.state.doc,
     bodies = store.state.build?.bodies ?? [];
   if (!bodies.length) return '';
-  let boxes;
+  let boxes, solids;
   if (alone?.part === p.id) {
     const invW = Mat.invert(placementOf(p.id, d));
-    boxes = shownScene(bodies, d).map((b) => bodyBox(Mat.mul(invW, b.matrix), b));
+    solids = shownScene(bodies, d);
+    boxes = solids.map((b) => bodyBox(Mat.mul(invW, b.matrix), b));
   } else {
-    boxes = contentOf(d, p.id).flatMap((item) => bodies.filter((b) => b.part === item.from).map((b) => bodyBox(item.rel, b)));
+    const entries = contentOf(d, p.id).flatMap((item) =>
+      bodies.filter((b) => b.part === item.from).map((b) => ({ body: b, rel: item.rel }))
+    );
+    solids = entries.map((x) => x.body);
+    boxes = entries.map((x) => bodyBox(x.rel, x.body));
   }
   if (!boxes.length) return '';
   const dims = [0, 1, 2].map((i) => Math.max(...boxes.map((b) => b[1][i])) - Math.min(...boxes.map((b) => b[0][i])));
   if (!dims.every(Number.isFinite)) return '';
-  const text = `${dims.map(mm).join(' × ')} mm`;
-  return `<p class="part-size" title="${esc(`Outer size along ${p.name}'s X, Y and Z axes: ${text}`)}">${esc(text)}</p>`;
+  const text = `${dims.map(mm).join(' × ')} mm`,
+    mat = currentMaterial(),
+    volMm3 = sumVolume(solids),
+    massG = massOf(volMm3, mat.density),
+    volText = formatVolumeCm3(volMm3),
+    massText = formatMass(massG),
+    massLine = `${volText} · ${massText} (${mat.name})`,
+    massTip = `Volume and estimated mass of ${p.name} at 100% infill in ${mat.name} (${fmt(mat.density, 2)} g/cm³): ${volText} (${formatVolumeMm3(volMm3)}), ${massText}`;
+  return (
+    `<p class="part-size" title="${esc(`Outer size along ${p.name}'s X, Y and Z axes: ${text}`)}">${esc(text)}</p>` +
+    `<p class="part-mass" title="${esc(massTip)}">${esc(massLine)}</p>`
+  );
 }
 function renderFeatureActions() {
   if (jointDrag?.kind === 'panel') return;
@@ -2460,15 +2488,27 @@ function renderWelcome(state = store.state) {
   // the example says what it is, until it is changed or the note is put away
   id('example-note').hidden = !asItCame(state) || exampleAway || working;
 }
-/** How many solids are in the picture, and how much of them there is. */
+/** How many solids are in the picture, and their combined volume and estimated mass. */
 function renderMetrics(state = store.state) {
-  const solids = state.build && !editor ? shownScene(state.build.bodies, viewDoc()) : null;
-  id('metrics').textContent = solids
-    ? `${solids.length} ${solids.length === 1 ? 'body' : 'bodies'} · ${fmt(
-        solids.reduce((sum, b) => sum + b.volume, 0),
-        1
-      )} mm³`
-    : '';
+  const el = id('metrics'),
+    solids = state.build && !editor ? shownScene(state.build.bodies, viewDoc()) : null;
+  if (!solids) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  const mat = currentMaterial(),
+    volMm3 = sumVolume(solids),
+    count = `${solids.length} ${solids.length === 1 ? 'body' : 'bodies'}`;
+  el.hidden = false;
+  if (!solids.length) {
+    el.textContent = `${count} · 0 cm³`;
+    el.title = `Properties & mass (${mat.name}, ${fmt(mat.density, 2)} g/cm³): click to inspect or change material`;
+    return;
+  }
+  const massG = massOf(volMm3, mat.density);
+  el.textContent = `${count} · ${formatVolumeCm3(volMm3)} · ${formatMass(massG)}`;
+  el.title = `Properties & mass (${mat.name}, ${fmt(mat.density, 2)} g/cm³ at 100% infill): click for volume, surface area, bounding box and breakdown by part`;
 }
 store.subscribe((state) => {
   id('project-name').textContent = state.doc.meta.name;
@@ -2521,6 +2561,7 @@ store.subscribe((state) => {
     ? editor.instruction
     : 'Ready';
   renderMetrics(state);
+  if (modal?.properties) refreshPropertiesModal();
   const error = state.error || state.saveError;
   if (error && error !== shownError) {
     shownError = error;
@@ -4265,6 +4306,7 @@ const actions = {
     const r = await api.run('update_import', { part: g.id });
     toast(r.ok ? r.result.note ?? `${g.name} now shows version ${r.result.version} of its file (${r.result.kept} parts kept, ${r.result.added} new, ${r.result.removed} gone).` : r.error);
   },
+  properties: () => openPropertiesModal(),
   'export-part': () => actions['export-menu'](true),
   'export-menu': (onlySelected = false) => {
     const d = store.state.doc,
@@ -4447,6 +4489,164 @@ const actions = {
       true
     ),
 };
+function propertiesSummaryHTML() {
+  const d = viewDoc(),
+    bodies = store.state.build?.bodies ?? [],
+    solids = store.state.build ? shownScene(bodies, d) : [],
+    summary = sceneProperties(d, solids, materialPref),
+    mat = summary.material,
+    hidden = hiddenIn(d, bodies),
+    aloneName = alone ? partById(d, alone.part)?.name ?? 'one part' : null,
+    note = aloneName
+      ? `Showing visible solids for <b>${esc(aloneName)}</b> alone.`
+      : hidden.parts.length || hidden.bodies.length
+      ? 'Calculated from visible solids (hidden parts excluded).'
+      : '';
+  const noteHtml = note ? `<p class="props-note">${note}</p>` : '';
+  if (!summary.bodyCount) {
+    return `${noteHtml}<p class="props-empty">No visible solids in the model yet. Create or unhide a part to see volume, surface area and estimated mass.</p>`;
+  }
+  const counts =
+    summary.partCount > 1
+      ? `${summary.bodyCount} ${summary.bodyCount === 1 ? 'body' : 'bodies'} · ${summary.partCount} parts`
+      : `${summary.bodyCount} ${summary.bodyCount === 1 ? 'body' : 'bodies'}`;
+  const cards = `<div class="props-grid">
+    <div class="props-card">
+      <span class="props-label">Volume</span>
+      <strong class="props-value" data-prop="volume-cm3">${esc(formatVolumeCm3(summary.volumeMm3))}</strong>
+      <span class="props-sub" data-prop="volume-mm3">${esc(formatVolumeMm3(summary.volumeMm3))}</span>
+    </div>
+    <div class="props-card">
+      <span class="props-label">Surface area</span>
+      <strong class="props-value" data-prop="area-cm2">${esc(formatAreaCm2(summary.areaMm2))}</strong>
+      <span class="props-sub" data-prop="area-mm2">${esc(formatAreaMm2(summary.areaMm2))}</span>
+    </div>
+    <div class="props-card">
+      <span class="props-label">Estimated mass</span>
+      <strong class="props-value" data-prop="mass">${esc(formatMass(summary.massG))}</strong>
+      <span class="props-sub" data-prop="mass-note">100% infill · ${esc(mat.name)} (${esc(fmt(mat.density, 2))} g/cm³)</span>
+    </div>
+    <div class="props-card">
+      <span class="props-label">Bounding box</span>
+      <strong class="props-value props-box" data-prop="bbox">${esc(formatBox(summary.bbox?.size))}</strong>
+      <span class="props-sub" data-prop="counts">${esc(counts)}</span>
+    </div>
+  </div>`;
+  if (summary.partCount <= 1) return noteHtml + cards;
+  const rowsHtml = summary.rows
+    .map((r) => {
+      const sel = !selectedFeature && selectedPart === r.id,
+        cls = `${r.group ? 'props-group-row' : ''}${sel ? ' props-selected' : ''}`.trim(),
+        tip = r.group
+          ? `Select group ${r.name} in the project tree (subtotal of visible parts inside)`
+          : `Select ${r.name} in the project tree`,
+        dot = r.color ? `<span class="props-dot" style="background:${esc(r.color)}"></span>` : '',
+        badge = r.group ? '<span class="props-group-tag">group</span>' : '';
+      return `<tr${cls ? ` class="${cls}"` : ''} data-prop-part="${esc(r.id)}">
+        <td style="--depth:${r.depth}"><button type="button" class="props-part-btn" data-modal="pick-${esc(r.id)}" title="${esc(tip)}">${dot}<span class="props-part-name">${esc(r.name)}</span>${badge}</button></td>
+        <td class="props-num">${esc(formatVolumeCm3(r.volumeMm3))}</td>
+        <td class="props-num">${esc(formatAreaCm2(r.areaMm2))}</td>
+        <td class="props-num">${esc(formatMass(r.massG))}</td>
+      </tr>`;
+    })
+    .join('');
+  return `${noteHtml}${cards}<div class="props-subhead"><span>BY PART</span><span>${summary.partCount} parts</span></div>
+  <div class="props-table-wrap"><table class="props-table">
+    <thead><tr><th>Part</th><th class="props-num">Volume</th><th class="props-num">Area</th><th class="props-num">Mass</th></tr></thead>
+    <tbody>${rowsHtml}</tbody>
+  </table></div>`;
+}
+function refreshPropertiesModal() {
+  const box = id('prop-summary');
+  if (box) box.innerHTML = propertiesSummaryHTML();
+}
+function openPropertiesModal() {
+  if (editor) return;
+  const options = [
+    ...MATERIALS.map((m) => [m.id, `${m.name} — ${m.density.toFixed(2)} g/cm³`]),
+    ['custom', 'Custom density…'],
+  ];
+  const isCustom = materialPref.id === 'custom';
+  showModal(
+    'Properties & mass',
+    `<div class="props-material">
+      ${selectField('prop-material', 'Material', options, materialPref.id, 'Choose a material density for estimated mass (at 100% infill)')}
+      <div id="prop-density-wrap" class="props-density"${isCustom ? '' : ' hidden'}>
+        ${field('prop-density', 'Density', fmt(materialPref.custom, 3), 'Custom solid density in g/cm³', 'g/cm³')}
+        <span id="prop-density-error" class="props-error" role="alert" hidden></span>
+      </div>
+    </div>
+    <div id="prop-summary">${propertiesSummaryHTML()}</div>`,
+    '<button class="primary" data-modal="close" title="Close · Esc">Close</button>',
+    (action) => {
+      if (action.startsWith('pick-')) {
+        const pid = action.slice(5);
+        if (editor || draft || mover) {
+          toast('Finish or cancel the current edit first.');
+          return;
+        }
+        const d = store.state.doc;
+        if (!partById(d, pid)) return closeModal();
+        for (const anc of ancestorsOf(d, pid)) collapsed.delete(anc);
+        modal.opener = null;
+        closeModal();
+        selectPart(pid);
+        if (narrow.matches) setTree(true);
+        queueMicrotask(() => {
+          const row = $(`.part-row[data-part="${CSS.escape(pid)}"]`);
+          row?.scrollIntoView({ block: 'nearest' });
+          row?.focus?.({ preventScroll: true });
+        });
+        return;
+      }
+      closeModal();
+    },
+    true
+  );
+  modal.properties = true;
+  const sel = id('prop-material'),
+    wrap = id('prop-density-wrap'),
+    input = id('prop-density'),
+    err = id('prop-density-error');
+  if (!isCustom && input) input.disabled = true;
+  const syncCustom = (commitFormat = false) => {
+    const v = parseDensity(input.value);
+    if (v === null) {
+      err.textContent = 'Enter a positive density in g/cm³ (e.g. 1.24).';
+      err.hidden = false;
+      return;
+    }
+    err.hidden = true;
+    err.textContent = '';
+    if (commitFormat) input.value = fmt(v, 3);
+    setMaterialPref({ id: 'custom', custom: v });
+  };
+  sel?.addEventListener('change', () => {
+    const nextId = sel.value;
+    if (nextId === 'custom') {
+      wrap.hidden = false;
+      input.disabled = false;
+      input.value = fmt(materialPref.custom, 3);
+      err.hidden = true;
+      setMaterialPref({ id: 'custom', custom: materialPref.custom });
+      input.focus();
+      input.select();
+    } else {
+      wrap.hidden = true;
+      input.disabled = true;
+      err.hidden = true;
+      setMaterialPref({ id: nextId, custom: materialPref.custom });
+    }
+  });
+  input?.addEventListener('input', () => syncCustom(false));
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      syncCustom(true);
+    }
+  });
+}
 let showPlanes = true;
 document.addEventListener('click', (e) => {
   const target = e.target.closest(

@@ -1084,7 +1084,14 @@ main {
   font-size: 10px;
   color: light-dark(#768e83, #7b9488);
 }
+.statusbar #status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .status-dot {
+  flex: none;
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -1106,6 +1113,24 @@ main {
   border: 1px solid light-dark(#cedfcc, #30412e);
   color: light-dark(#667c56, #95ac84);
   font-size: 10px;
+}
+.statusbar .status-metrics {
+  flex: none;
+  padding: 2px 7px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: light-dark(#4e6b62, #9bb7ae);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+.statusbar .status-metrics:hover {
+  background: light-dark(#e9f2ee, #222e29);
+  border-color: light-dark(#cde0d8, #30423b);
+  color: light-dark(#244842, #cde5de);
+}
+.statusbar .status-metrics:focus-visible {
+  outline: 2px solid light-dark(#24a290, #3eb4a2);
+  outline-offset: 1px;
 }
 .status-mm {
   padding: 0 12px;
@@ -1449,8 +1474,19 @@ main {
   .example-note p:first-of-type {
     margin-top: 0;
   }
-  .statusbar #metrics {
-    display: none;
+  .statusbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .statusbar .status-metrics {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 66vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .status-mm {
+    padding: 0 0 0 8px;
   }
 }
 
@@ -2246,11 +2282,25 @@ main {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.part-size:has(+ .part-mass) {
+  margin-bottom: 1px;
+}
+.part-mass {
+  flex-basis: 100%;
+  min-width: 0;
+  margin: 0 0 6px;
+  font: 11px/1.35 'SFMono-Regular', Consolas, monospace;
+  color: light-dark(#587175, #8fa9ae);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .described + .part-size {
   margin-top: -2px;
 }
 @media (min-width: 761px) and (max-width: 1000px) {
-  .part-size {
+  .part-size,
+  .part-mass {
     font-size: 10px;
   }
 }
@@ -2396,6 +2446,9 @@ main {
   .statusbar {
     height: 24px;
   }
+  .statusbar .status-metrics {
+    padding: 1px 6px;
+  }
   .browser-heading {
     height: 36px;
     padding: 0 14px;
@@ -2406,8 +2459,12 @@ main {
   .described {
     max-height: 7.5em;
   }
-  .part-size {
+  .part-size,
+  .part-mass {
     margin-bottom: 4px;
+  }
+  .part-size:has(+ .part-mass) {
+    margin-bottom: 1px;
   }
   .browser-foot {
     display: none;
@@ -3275,4 +3332,213 @@ button.fx-armed {
   align-items: center;
   border-radius: 7px;
   text-decoration: none;
+}
+/* Properties & mass dialog (t1198) */
+.props-material {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+.props-material > .field {
+  flex: 1 1 200px;
+  margin-bottom: 0;
+}
+.props-density {
+  flex: 0 1 170px;
+  min-width: 130px;
+}
+.props-density .field {
+  margin-bottom: 0;
+}
+.props-error {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: light-dark(#b04c33, #e68c74);
+}
+.modal p.props-note {
+  margin: 0 0 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: light-dark(#56736a, #89a59c);
+}
+.modal p.props-empty {
+  margin: 4px 0 0;
+  padding: 12px;
+  border: 1px dashed light-dark(#cfdcd7, #2f3e38);
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: light-dark(#5b766c, #8ba59c);
+}
+.props-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.props-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 11px;
+  background: light-dark(#f2f7f5, #1e2623);
+  border: 1px solid light-dark(#dbe6e1, #2a3732);
+  border-radius: 7px;
+}
+.props-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: light-dark(#668077, #7d988f);
+}
+.props-value {
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  color: light-dark(#223b3b, #cde4e4);
+  overflow-wrap: anywhere;
+}
+.props-value.props-box {
+  font-size: 12px;
+}
+.props-sub {
+  font-size: 10px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: light-dark(#607b72, #829e95);
+  overflow-wrap: anywhere;
+}
+.props-subhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 14px 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: light-dark(#668077, #7d988f);
+}
+.props-table-wrap {
+  border: 1px solid light-dark(#dbe6e1, #2a3732);
+  border-radius: 7px;
+  overflow-x: auto;
+}
+.modal .props-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.modal .props-table th {
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 10px;
+  font-weight: 600;
+  color: light-dark(#627c73, #829d94);
+  background: light-dark(#f3f8f6, #1e2724);
+  border-bottom: 1px solid light-dark(#dbe6e1, #2a3732);
+  white-space: nowrap;
+}
+.modal .props-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid light-dark(#e5eee9, #24302b);
+  vertical-align: middle;
+}
+.modal .props-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.modal .props-table td:first-child {
+  font-family: inherit;
+  color: inherit;
+  padding: 2px 4px 2px calc(4px + var(--depth, 0) * 12px);
+  max-width: 190px;
+}
+.modal .props-table .props-num {
+  text-align: right;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  color: light-dark(#324f4e, #b7d3d2);
+  white-space: nowrap;
+}
+.modal .props-table tr.props-group-row {
+  background: light-dark(#f6faf8, #1c2421);
+}
+.modal .props-table tr.props-group-row .props-num {
+  color: light-dark(#647e77, #809b94);
+  font-style: italic;
+}
+.modal .props-table tr.props-selected {
+  background: light-dark(#e7f3ef, #1e312b);
+}
+.props-part-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: light-dark(#244242, #c4dfdf);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: left;
+}
+.props-part-btn:hover {
+  background: light-dark(#e6f1ed, #23332e);
+  color: light-dark(#125a52, #7dd4c6);
+}
+.props-part-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.props-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid light-dark(#00000024, #ffffff2e);
+}
+.props-group-tag {
+  flex: none;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: light-dark(#e5eeea, #263530);
+  color: light-dark(#58736a, #89a59c);
+}
+@media (max-width: 520px) {
+  .props-material {
+    flex-wrap: wrap;
+  }
+  .props-density {
+    flex: 1 1 100%;
+  }
+  .props-card {
+    padding: 8px 9px;
+  }
+  .props-value {
+    font-size: 13px;
+  }
+  .props-value.props-box {
+    font-size: 11px;
+  }
+  .modal .props-table th,
+  .modal .props-table td {
+    padding: 4px 5px;
+  }
+  .modal .props-table td:first-child {
+    max-width: 130px;
+  }
 }

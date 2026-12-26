@@ -1,0 +1,161 @@
+<!doctype html><meta charset="utf-8"><title>Properties &amp; mass</title><script type="module">
+import { test, eq, ok, near, run } from './harness.js';
+import { createKernel } from '../src/kernel/client.js';
+import { createDocument, makeFeature, addFeature } from '../src/doc/model.js';
+import { makePart, addPart, groupParts, sceneOf } from '../src/doc/parts.js';
+import {
+  MATERIALS,
+  DEFAULT_MATERIAL,
+  parseDensity,
+  parseMaterialPref,
+  serializeMaterialPref,
+  resolveMaterial,
+  bodyArea,
+  sumVolume,
+  sumArea,
+  massOf,
+  sceneProperties,
+  formatVolumeCm3,
+  formatVolumeMm3,
+  formatAreaCm2,
+  formatAreaMm2,
+  formatMass,
+  formatBox,
+} from '../src/doc/properties.js';
+
+test('Material presets, custom density parsing and persistence round-trip', () => {
+  const byId = Object.fromEntries(MATERIALS.map((m) => [m.id, m.density]));
+  eq(byId, {
+    pla: 1.24,
+    petg: 1.27,
+    abs: 1.04,
+    tpu: 1.21,
+    aluminium: 2.7,
+    steel: 7.85,
+    brass: 8.5,
+  });
+
+  eq(parseMaterialPref(null), DEFAULT_MATERIAL);
+  eq(parseMaterialPref('not-json'), DEFAULT_MATERIAL);
+  eq(parseMaterialPref({ id: 'unknown', custom: -5 }), DEFAULT_MATERIAL);
+
+  const saved = serializeMaterialPref({ id: 'steel', custom: 1.45 });
+  eq(parseMaterialPref(saved), { id: 'steel', custom: 1.45 });
+  eq(resolveMaterial(saved), { id: 'steel', name: 'Steel', density: 7.85, custom: false });
+
+  const custom = serializeMaterialPref({ id: 'custom', custom: 1.38 });
+  eq(resolveMaterial(custom), { id: 'custom', name: 'Custom', density: 1.38, custom: true });
+
+  near(parseDensity('1.38'), 1.38, 1e-12);
+  near(parseDensity('1,42 g/cm³'), 1.42, 1e-12);
+  near(parseDensity('2.7 / 2'), 1.35, 1e-12);
+  eq(parseDensity('0'), null);
+  eq(parseDensity('-1.2'), null);
+  eq(parseDensity('abc'), null);
+});
+
+test('Unit formatting for volume, surface area, mass and bounding box', () => {
+  eq(formatVolumeCm3(0), '0 cm³');
+  eq(formatVolumeCm3(1000), '1 cm³');
+  eq(formatVolumeCm3(23360), '23.36 cm³');
+  eq(formatVolumeCm3(157840), '157.8 cm³');
+  eq(formatVolumeCm3(8), '0.008 cm³');
+
+  eq(formatVolumeMm3(0), '0 mm³');
+  eq(formatVolumeMm3(23360), '23360 mm³');
+  eq(formatVolumeMm3(12.345), '12.3 mm³');
+
+  eq(formatAreaCm2(0), '0 cm²');
+  eq(formatAreaCm2(600), '6 cm²');
+  eq(formatAreaCm2(12345), '123.5 cm²');
+  eq(formatAreaMm2(600), '600 mm²');
+
+  eq(formatMass(0), '0 g');
+  eq(formatMass(1.24), '1.24 g');
+  eq(formatMass(195.74), '195.7 g');
+  eq(formatMass(1000), '1 kg');
+  eq(formatMass(1240), '1.24 kg');
+  eq(formatMass(125400), '125.4 kg');
+
+  eq(formatBox([40, 30, 12]), '40 × 30 × 12 mm');
+  eq(formatBox([150.24, 90.05, 8]), '150.2 × 90.05 × 8 mm');
+  eq(formatBox(null), '—');
+});
+
+test('Exact volume, surface area, mass per material, groups and per-part breakdown with real kernel', async () => {
+  const k = createKernel();
+  await k.ready;
+  const part = (d, data = {}) => {
+    const m = makePart(d, data);
+    return [addPart(m.doc, m.part), m.part.id];
+  };
+  const feat = (d, type, p, data = {}) => {
+    const m = makeFeature(d, type, { part: p, ...data });
+    return [addFeature(m.doc, m.feature), m.feature.id];
+  };
+
+  let d = createDocument('Mass check'),
+    boxA,
+    boxB,
+    hiddenPart;
+  [d, boxA] = part(d, { name: 'Block A', color: '#3a7d6b' });
+  [d] = feat(d, 'box', boxA, { size: [20, 10, 10], origin: 'corner' }); // 2000 mm³ = 2 cm³, area = 2*(200+200+100)=1000 mm² = 10 cm²
+  [d, boxB] = part(d, { name: 'Block B', pos: [30, 0, 0] });
+  [d] = feat(d, 'box', boxB, { size: [10, 10, 10], origin: 'corner' }); // 1000 mm³ = 1 cm³, area = 600 mm² = 6 cm²
+  [d, hiddenPart] = part(d, { name: 'Hidden', hidden: true, pos: [100, 0, 0] });
+  [d] = feat(d, 'box', hiddenPart, { size: [50, 50, 50], origin: 'corner' });
+
+  const grouped = groupParts(d, [boxA, boxB], { name: 'Assembly' });
+  d = grouped.doc;
+  const grpId = grouped.id;
+
+  const r = await k.rebuild(d);
+  ok(r.features.every((f) => f.status === 'ok'), () => JSON.stringify(r.features));
+  const solids = sceneOf(d, r.bodies, new Map(Object.entries(r.used)));
+  eq(solids.length, 2, 'hidden part excluded from visible solids');
+
+  const pla = sceneProperties(d, solids, { id: 'pla', custom: 1.24 });
+  eq(pla.bodyCount, 2);
+  eq(pla.partCount, 2);
+  near(pla.volumeMm3, 3000, 1e-6);
+  near(pla.volumeCm3, 3, 1e-9);
+  near(pla.areaMm2, 1600, 1e-6);
+  near(pla.areaCm2, 16, 1e-9);
+  near(pla.massG, 3 * 1.24, 1e-9);
+  near(pla.bbox.size, [40, 10, 10], 1e-6);
+
+  // Breakdown includes enclosing group subtotal + both visible parts, without hidden part
+  eq(
+    pla.rows.map((row) => [row.id, row.name, row.group, row.depth]),
+    [
+      [grpId, 'Assembly', true, 0],
+      [boxA, 'Block A', false, 1],
+      [boxB, 'Block B', false, 1],
+    ]
+  );
+  near(pla.rows[0].volumeCm3, 3, 1e-9);
+  near(pla.rows[0].areaCm2, 16, 1e-9);
+  near(pla.rows[0].massG, 3 * 1.24, 1e-9);
+  near(pla.rows[1].volumeCm3, 2, 1e-9);
+  near(pla.rows[1].areaCm2, 10, 1e-9);
+  near(pla.rows[1].massG, 2 * 1.24, 1e-9);
+  eq(pla.rows[1].color, '#3a7d6b');
+  near(pla.rows[2].volumeCm3, 1, 1e-9);
+  near(pla.rows[2].areaCm2, 6, 1e-9);
+  near(pla.rows[2].massG, 1 * 1.24, 1e-9);
+
+  // Switching materials scales mass accurately while keeping geometry identical
+  const steel = sceneProperties(d, solids, { id: 'steel', custom: 1.24 });
+  near(steel.massG, 3 * 7.85, 1e-9);
+  near(steel.rows[1].massG, 2 * 7.85, 1e-9);
+
+  const custom = sceneProperties(d, solids, { id: 'custom', custom: 1.5 });
+  near(custom.massG, 4.5, 1e-9);
+  near(custom.rows[2].massG, 1.5, 1e-9);
+  near(bodyArea(solids[0]) + bodyArea(solids[1]), sumArea(solids), 1e-9);
+  near(sumVolume(solids), 3000, 1e-6);
+  near(massOf(3000, 2.7), 8.1, 1e-9);
+});
+
+run();
+</script>
