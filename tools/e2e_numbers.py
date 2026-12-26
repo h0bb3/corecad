@@ -214,6 +214,7 @@ def run(p, url='index.html?test=1'):
     p.click('[data-number="third"]')
     p.click('[data-action="rename-number"]')
     p.wait('document.activeElement.id === "number-name-input"')
+    assert p.js('document.getElementById("number-desc-input").rows === 2')
     p.type('tredje')
     p.key('Enter')
     p.wait('!document.querySelector(".number-form") && !!document.querySelector(\'[data-number="tredje"]\')')
@@ -223,7 +224,9 @@ def run(p, url='index.html?test=1'):
     assert call('undo')['undone'] == 'Rename third to tredje'
     call('set_number', name='third', value=None)
 
-    # Slow press on a draggable part row in PARTS while create form is open selects that part and closes the form
+    # Slow press, fast click, and drag-drop on draggable part rows while create form is open
+    other_part = call('add_part')['part']['id']
+    # (1) Slow press on unselected part selects it and closes the form
     p.click('#browser-content [data-action="new-number"]')
     p.wait('document.activeElement.id === "number-name-input"')
     p.js(f'document.querySelector(\'[data-part="{demo_part}"]\').scrollIntoView({{ block: "center" }})')
@@ -233,6 +236,34 @@ def run(p, url='index.html?test=1'):
     time.sleep(.16)
     p.up()
     p.wait(f'!document.querySelector(".number-form") && document.querySelector(\'[data-part="{demo_part}"]\').classList.contains("selected")')
+    # (2) Fast click on unselected part selects it and closes the form (does not re-focus Name)
+    p.click('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.js(f'document.querySelector(\'[data-part="{other_part}"]\').scrollIntoView({{ block: "center" }})')
+    p.click(f'[data-part="{other_part}"] .tree-name')
+    p.wait(f'!document.querySelector(".number-form") && document.querySelector(\'[data-part="{other_part}"]\').classList.contains("selected")')
+    # (3) Dragging one part onto another while create form is open closes the form and leaves clicking 3D view working
+    p.click('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.type('drag_draft')
+    p.js(f'document.querySelector(\'[data-part="{other_part}"]\').scrollIntoView({{ block: "center" }})')
+    p.js(f'''(() => {{
+        const src = document.querySelector('[data-part="{other_part}"]'),
+              dst = document.querySelector('[data-part="{demo_part}"]'),
+              dt = new DataTransfer();
+        src.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, cancelable: true, button: 0 }}));
+        src.dispatchEvent(new DragEvent('dragstart', {{ bubbles: true, cancelable: true, dataTransfer: dt }}));
+        dst.dispatchEvent(new DragEvent('dragover', {{ bubbles: true, cancelable: true, dataTransfer: dt }}));
+        dst.dispatchEvent(new DragEvent('drop', {{ bubbles: true, cancelable: true, dataTransfer: dt }}));
+    }})()''')
+    p.wait(f'!document.querySelector(".number-form") && corecad.parts.find(x => x.id === "{other_part}").parent === "{demo_part}"')
+    # Reopen + and verify clicking 3D viewport still closes cleanly (no stuck lock)
+    p.click('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.click('#viewport canvas')
+    p.wait('!document.querySelector(".number-form")')
+    call('undo')
+    call('delete_part', part=other_part)
 
     # Rename-only keeps dedicated Undo label, and narrowing window while typing in name field opens the drawer
     p.click('[data-number="thickness"]')
@@ -321,6 +352,14 @@ def run(p, url='index.html?test=1'):
     p.tap('[data-action="save-number"]')
     p.wait('!document.querySelector(".number-form") && !!document.querySelector(\'[data-number="play"]\')')
     assert numbers()['margin']['formula'] == 'play * 2'
+    # Tapping an unselected part row in the phone drawer closes the open create form and selects the part
+    tap_part = call('add_part')['part']['id']
+    p.tap('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.js(f'document.querySelector(\'[data-part="{tap_part}"]\').scrollIntoView({{ block: "center" }})')
+    p.tap(f'[data-part="{tap_part}"] .tree-name')
+    p.wait(f'!document.querySelector(".number-form") && document.querySelector(\'[data-part="{tap_part}"]\').classList.contains("selected")')
+    call('delete_part', part=tap_part)
     p.tap('#tree-toggle')
     p.wait('!document.body.classList.contains("tree-open")')
     p.call('Emulation.setTouchEmulationEnabled', enabled=False)

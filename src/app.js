@@ -3153,14 +3153,18 @@ function notesSection(doc) {
 /** The named number being created or edited in the list:
  *  { creating?, name, newName, text, initialText, description, descDirty?, renaming?, busy }. */
 let numberEdit = null,
-  numberPointerHold = false,
   numberCloseAfterPointer = null;
 // Keep the editor and rows under the pointer until the click lands. Blurring on mousedown would
-// close the editor or list of uses and shift rows away between press and release.
-// Draggable rows (parts) must not preventDefault on mousedown, so we defer their focusout close
-// until after mouseup/click (or dragend).
-id('browser-content').addEventListener('mousedown', (e) => {
+// close the editor or list of uses and shift rows or actions inside .browser between press and
+// release. Draggable rows (parts) must not preventDefault on mousedown, so presses elsewhere in
+// .browser defer closing until after mouseup/click (or drop/dragend); clicks outside .browser
+// close immediately so a 3D viewport pick never re-focuses the form on re-render.
+document.addEventListener('mousedown', (e) => {
   if (!numberEdit) return;
+  if (!e.target.closest?.('.browser')) {
+    if (!numberEdit.busy) closeNumberEdit();
+    return;
+  }
   if (
     (e.target.closest('.number-editor') && !e.target.closest('input, textarea, select')) ||
     e.target.closest('button[data-number], [data-twist-all], [data-action="show-all"], [data-action="new-number"], [data-action="new-part"]')
@@ -3168,27 +3172,26 @@ id('browser-content').addEventListener('mousedown', (e) => {
     e.preventDefault();
     return;
   }
-  if (!e.target.closest('.number-editor')) {
+  if (e.button === 0 && !e.target.closest('.number-editor')) {
     const held = numberEdit;
-    numberPointerHold = true;
+    numberCloseAfterPointer = held;
     const finish = () => {
       window.removeEventListener('mouseup', finish, true);
+      window.removeEventListener('drop', finish, true);
       window.removeEventListener('dragend', finish, true);
       window.removeEventListener('dragstart', onDrag, true);
-      numberPointerHold = false;
-      if (numberCloseAfterPointer === held) {
-        setTimeout(() => {
-          if (numberCloseAfterPointer !== held) return;
-          numberCloseAfterPointer = null;
-          if (numberEdit === held && !numberEdit.busy) closeNumberEdit();
-        });
-      }
+      setTimeout(() => {
+        if (numberCloseAfterPointer !== held) return;
+        numberCloseAfterPointer = null;
+        if (numberEdit === held && !numberEdit.busy) closeNumberEdit();
+      });
     };
     const onDrag = () => {
-      // Wait for dragend so rows stay steady during the drag.
+      // Wait for drop or dragend so rows stay steady during the drag.
       window.removeEventListener('mouseup', finish, true);
     };
     window.addEventListener('mouseup', finish, true);
+    window.addEventListener('drop', finish, true);
     window.addEventListener('dragend', finish, true);
     window.addEventListener('dragstart', onDrag, true);
   }
@@ -3272,6 +3275,11 @@ function wireNumberInput(previous) {
   wireField(nameInput, 'newName');
   wireField(valInput, 'text');
   wireField(descInput, 'description', 'descDirty');
+  if (descInput) {
+    const fitDesc = () => (descInput.rows = Math.min(3, Math.max(1, (descInput.value.match(/\n/g)?.length ?? 0) + 1)));
+    fitDesc();
+    descInput.addEventListener('input', fitDesc);
+  }
   ed.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
@@ -3283,10 +3291,7 @@ function wireNumberInput(previous) {
     const held = numberEdit;
     setTimeout(() => {
       if (!ed.isConnected || !numberEdit || numberEdit !== held || numberEdit.busy || ed.contains(document.activeElement)) return;
-      if (numberPointerHold) {
-        numberCloseAfterPointer = held;
-        return;
-      }
+      if (numberCloseAfterPointer === held) return;
       closeNumberEdit();
     });
   });
