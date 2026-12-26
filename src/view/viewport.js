@@ -93,17 +93,20 @@ export function createViewport(host, callbacks = {}) {
     material.customProgramCacheKey = () => 'sharp ' + how;
     return material;
   }
-  const cutsOf = new WeakMap(); // a body -> what cutOf last said of it
+  const cutsOf = new WeakMap(); // a mesh -> Map(cut key -> what cutOf said of it)
   /** Of a body where the model is cut along half: the outline of the cut through it, and those of its edges that
    *  lie in the plane and are gone with it. Worked out once for a cut. */
   function cutOf(b, half) {
     const own = halfSpaceIn(half, b.matrix),
-      key = [...own.n, own.d].join(),
-      had = cutsOf.get(b);
-    if (had?.key === key && had.mesh === b.mesh) return had;
+      key = [...own.n, own.d].join();
+    let byKey = cutsOf.get(b.mesh);
+    const had = byKey?.get(key);
+    if (had) return had;
     const outline = cutOutline(b.mesh, own),
       made = { key, mesh: b.mesh, outline, gone: edgesGone(b.mesh, own, outline) };
-    cutsOf.set(b, made);
+    if (!byKey) cutsOf.set(b.mesh, (byKey = new Map()));
+    if (byKey.size >= 8) byKey.clear();
+    byKey.set(key, made);
     return made;
   }
   const cache = new Map();
@@ -134,15 +137,46 @@ export function createViewport(host, callbacks = {}) {
       object.matrixAutoUpdate = false;
       object.matrix.fromArray(Mat.toColumns16(m));
       object.matrixWorldNeedsUpdate = true;
+    } else if (!object.matrixAutoUpdate) {
+      object.matrix.identity();
+      object.matrixAutoUpdate = true;
+      object.matrixWorldNeedsUpdate = true;
     }
     return object;
   }
+  let solidMeta = null;
+  const faceSig = (fc) => (fc?.size ? [...fc.entries()].map(([k, v]) => `${k}:${v}`).join(',') : '');
+  const canReuseSolids = (bs, tool, extra) =>
+    !!(
+      T &&
+      solidMeta &&
+      !tool &&
+      !preview &&
+      !extra.length &&
+      !ghosts.length &&
+      solidMeta.xr === through() &&
+      solidMeta.cut === !!active() &&
+      solidMeta.list.length === bs.length &&
+      solids.children.length === bs.length * 2 &&
+      bs.every((b, i) => {
+        const s = solidMeta.list[i];
+        return s.key === b.key && s.mesh === b.mesh && s.color === (b.color ?? null) && s.chosen === !!b.chosen && s.instance === !!b.instance && s.faces === faceSig(b.faceColors);
+      })
+    );
   function buildSolids() {
     if (!T) return;
     free(solids);
     free(toolGroup);
     geometries = [];
     const xr = through();
+    solidMeta =
+      !preview && !ghosts.length
+        ? {
+            xr,
+            cut: !!active(),
+            list: bodies.map((b) => ({ key: b.key, mesh: b.mesh, color: b.color ?? null, chosen: !!b.chosen, instance: !!b.instance, faces: faceSig(b.faceColors) })),
+          }
+        : null;
     for (const b of bodies) {
       // A body's own colour (b.color), else the plain one; the selected part is tinted towards the accent.
       // Painted faces (b.faceColors: face number -> colour) are drawn through a colour for every vertex:
@@ -764,6 +798,7 @@ export function createViewport(host, callbacks = {}) {
      *  edited). Each body may have `matrix`: where it stands (twelve numbers, core/mat.js).
      *  tool: a translucent solid of the feature being edited; extra: translucent parts beside the picture. */
     setBodies(bs, tool = null, source = bs, extra = []) {
+      const reuse = canReuseSolids(bs, tool, extra);
       bodies = bs;
       pickBodies = source;
       preview = tool;
@@ -774,7 +809,13 @@ export function createViewport(host, callbacks = {}) {
         return cache.get(b.key);
       });
       if (cache.size > 100) cache.clear();
-      buildSolids();
+      if (reuse) {
+        for (let i = 0; i < bodies.length; i++) {
+          place(solids.children[2 * i], bodies[i].matrix);
+          place(solids.children[2 * i + 1], bodies[i].matrix);
+        }
+        buildCut();
+      } else buildSolids();
       highlightsNow();
       dirty();
     },

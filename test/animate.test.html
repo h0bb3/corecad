@@ -1,0 +1,226 @@
+<!doctype html><meta charset="utf-8"><title>Mechanism animation</title><script type="module">
+import { test, eq, ok, near, run } from './harness.js';
+import { createDocument } from '../src/doc/model.js';
+import { makePart, addPart, partById } from '../src/doc/parts.js';
+import { addJoint, followJoint } from '../src/doc/joints.js';
+import { setPin, pinGap, pinHolds } from '../src/doc/loops.js';
+import {
+  ANIM_SPEEDS,
+  DEFAULT_SPEED,
+  REVOLUTE_DEG_PER_SEC,
+  canAnimateJoint,
+  animatableJoints,
+  defaultAnimateJoint,
+  createAnimation,
+  stepAnimation,
+  formatAnimValue,
+} from '../src/doc/animate.js';
+
+function makeParts(specs) {
+  let doc = createDocument('Mechanism');
+  const ids = {};
+  for (const s of specs) {
+    const made = makePart(doc, { name: s.name, parent: s.parent ? ids[s.parent] : null, ...(s.pos ? { pos: s.pos } : {}) });
+    doc = addPart(made.doc, made.part);
+    ids[s.name] = made.part.id;
+  }
+  return { doc, ids };
+}
+
+function makeCrankSlider(pistonMin = undefined, pistonMax = undefined) {
+  // Crank at origin (throw 10 along +X), Piston at x = 50 sliding along X, Rod under Piston of length 40 pinned to Crank pin at (10,0,0).
+  let { doc, ids } = makeParts([
+    { name: 'Crank', pos: [0, 0, 0] },
+    { name: 'Piston', pos: [50, 0, 0] },
+    { name: 'Rod', parent: 'Piston', pos: [0, 0, 0] },
+  ]);
+  doc = addJoint(doc, ids.Crank, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1] });
+  doc = addJoint(doc, ids.Piston, {
+    type: 'slider',
+    at: [0, 0, 0],
+    axis: [1, 0, 0],
+    ...(pistonMin !== undefined ? { min: pistonMin } : {}),
+    ...(pistonMax !== undefined ? { max: pistonMax } : {}),
+  });
+  doc = addJoint(doc, ids.Rod, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1] });
+  doc = setPin(doc, ids.Rod, {
+    at: [-40, 0, 0],
+    axis: [0, 0, 1],
+    on: { part: ids.Crank, at: [10, 0, 0], axis: [0, 0, 1] },
+  });
+  return { doc, ids };
+}
+
+test('canAnimateJoint and defaultAnimateJoint pick the right driver and reject locked joints', () => {
+  let { doc, ids } = makeParts([
+    { name: 'Frame' },
+    { name: 'Locked' },
+    { name: 'Button' },
+    { name: 'Door' },
+    { name: 'Gear' },
+    { name: 'Pinion' },
+  ]);
+  doc = addJoint(doc, ids.Locked, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1], min: 0, max: 0 });
+  doc = addJoint(doc, ids.Button, { type: 'slider', at: [0, 0, 0], axis: [0, 0, 1], min: -3, max: 0 });
+  doc = addJoint(doc, ids.Door, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1], min: 0, max: 110 });
+  doc = addJoint(doc, ids.Gear, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1] });
+  doc = addJoint(doc, ids.Pinion, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1] });
+  doc = followJoint(doc, ids.Pinion, ids.Gear, -2);
+
+  eq(canAnimateJoint(doc, ids.Frame), false);
+  eq(canAnimateJoint(doc, ids.Locked), false);
+  eq(canAnimateJoint(doc, ids.Button), true);
+  eq(canAnimateJoint(doc, ids.Door), true);
+  eq(canAnimateJoint(doc, ids.Gear), true);
+  eq(animatableJoints(doc).map((p) => p.name), ['Button', 'Door', 'Gear', 'Pinion']);
+
+  // Unbounded root revolute (Gear) wins over bounded revolute (Door) and bounded slider (Button).
+  eq(defaultAnimateJoint(doc), ids.Gear);
+  // Among Door and Button, bounded revolute (Door) wins over bounded slider (Button).
+  eq(defaultAnimateJoint(doc, [ids.Button, ids.Door]), ids.Door);
+  // In a crank-slider loop, Crank wins over Piston (unbounded slider) and Rod (pinned revolute).
+  const eng = makeCrankSlider();
+  eq(defaultAnimateJoint(eng.doc), eng.ids.Crank);
+});
+
+test('Unbounded revolute rotates continuously at 0.5x, 1x, 2x without mutating base doc', () => {
+  let { doc, ids } = makeParts([{ name: 'Wheel' }]);
+  doc = addJoint(doc, ids.Wheel, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1] });
+  const baseSnap = JSON.stringify(doc);
+
+  eq(ANIM_SPEEDS, [0.5, 1, 2]);
+  eq(DEFAULT_SPEED, 1);
+
+  for (const speed of ANIM_SPEEDS) {
+    let st = createAnimation(doc, ids.Wheel, speed);
+    eq(st.mode, 'loop');
+    st = { ...st, playing: true };
+    // Advance 1 second in 50 steps of 20 ms
+    for (let i = 0; i < 50; i++) st = stepAnimation(st, 0.02).state;
+    near(st.value, REVOLUTE_DEG_PER_SEC * speed, 1e-4, `1 s at ${speed}x`);
+    near(partById(st.doc, ids.Wheel).joint.value, REVOLUTE_DEG_PER_SEC * speed, 1e-4);
+    eq(st.moved, true);
+  }
+  // Large frame delta is clamped to MAX_DT (0.05 s)
+  let st = createAnimation(doc, ids.Wheel, 1);
+  st = stepAnimation(st, 5.0).state;
+  near(st.value, REVOLUTE_DEG_PER_SEC * 0.05, 1e-4, 'dt clamped to MAX_DT');
+  eq(JSON.stringify(doc), baseSnap, 'base doc untouched');
+});
+
+test('Bounded revolute and slider ping-pong smoothly between min and max from any start value', () => {
+  let { doc, ids } = makeParts([{ name: 'Door' }, { name: 'Button' }]);
+  doc = addJoint(doc, ids.Door, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1], min: 0, max: 110 });
+  doc = addJoint(doc, ids.Button, { type: 'slider', at: [0, 0, 0], axis: [0, 0, 1], min: -10, max: 0 });
+
+  // Door starts at 0 (min), sweeps up to 110 and back down to 0
+  let d = createAnimation(doc, ids.Door, 1);
+  eq(d.mode, 'pingpong');
+  let lo = Infinity,
+    hi = -Infinity;
+  for (let i = 0; i < 200; i++) {
+    d = stepAnimation(d, 0.02).state;
+    ok(d.value >= -1e-6 && d.value <= 110 + 1e-6, `door inside limits: ${d.value}`);
+    lo = Math.min(lo, d.value);
+    hi = Math.max(hi, d.value);
+  }
+  ok(hi > 109.5 && lo < 0.5, `door reached both ends: [${lo}, ${hi}]`);
+
+  // Button starts at 0 (max), immediately sweeps down toward -10 and returns to 0
+  let b = createAnimation(doc, ids.Button, 1);
+  eq(b.mode, 'pingpong');
+  const first = stepAnimation(b, 0.04).state;
+  ok(first.value < 0, `button moves down from max: ${first.value}`);
+  let blo = Infinity,
+    bhi = -Infinity;
+  for (let i = 0; i < 200; i++) {
+    b = stepAnimation(b, 0.02).state;
+    ok(b.value >= -10 - 1e-6 && b.value <= 1e-6, `button inside limits: ${b.value}`);
+    blo = Math.min(blo, b.value);
+    bhi = Math.max(bhi, b.value);
+  }
+  ok(blo < -9.9 && bhi > -0.1, `button reached both ends: [${blo}, ${bhi}]`);
+});
+
+test('Linked follower joints (follows) inherit combined limits and move together on every step', () => {
+  let { doc, ids } = makeParts([{ name: 'Gear' }, { name: 'Pinion' }, { name: 'Rack' }]);
+  doc = addJoint(doc, ids.Gear, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1] });
+  doc = addJoint(doc, ids.Pinion, { type: 'revolute', at: [0, 0, 0], axis: [0, 0, 1] });
+  doc = addJoint(doc, ids.Rack, { type: 'slider', at: [0, 0, 0], axis: [1, 0, 0], min: -12, max: 12 });
+  doc = followJoint(doc, ids.Pinion, ids.Gear, -2);
+  doc = followJoint(doc, ids.Rack, ids.Pinion, 0.1);
+
+  let st = createAnimation(doc, ids.Gear, 1);
+  // Rack limits [-12, 12] -> Pinion [-120, 120] -> Gear [-60, 60]
+  eq(st.mode, 'pingpong');
+  near(st.min, -60, 1e-6);
+  near(st.max, 60, 1e-6);
+
+  let minRack = Infinity,
+    maxRack = -Infinity;
+  for (let i = 0; i < 200; i++) {
+    st = stepAnimation(st, 0.02).state;
+    const g = partById(st.doc, ids.Gear).joint.value,
+      p = partById(st.doc, ids.Pinion).joint.value,
+      r = partById(st.doc, ids.Rack).joint.value;
+    near(p, -2 * g, 1e-6);
+    near(r, 0.1 * p, 1e-6);
+    minRack = Math.min(minRack, r);
+    maxRack = Math.max(maxRack, r);
+  }
+  ok(minRack < -11.8 && maxRack > 11.8, `rack swept full range: [${minRack}, ${maxRack}]`);
+});
+
+test('Closed kinematic loop (crank-rod-piston) spins continuously 360+ deg while keeping pin closed', () => {
+  const { doc, ids } = makeCrankSlider();
+  let st = createAnimation(doc, ids.Crank, 1);
+  eq(st.mode, 'loop');
+
+  let minPiston = Infinity,
+    maxPiston = -Infinity;
+  // 250 steps × 0.02s = 5.0 s -> 450 degrees (> full revolution)
+  for (let i = 0; i < 250; i++) {
+    const res = stepAnimation(st, 0.02);
+    st = res.state;
+    eq(res.stopped, false);
+    const gap = pinGap(st.doc, partById(st.doc, ids.Rod));
+    ok(pinHolds(gap), `pin holds at crank ${st.value.toFixed(1)}° (gap=${gap.gap})`);
+    const pv = partById(st.doc, ids.Piston).joint.value;
+    minPiston = Math.min(minPiston, pv);
+    maxPiston = Math.max(maxPiston, pv);
+  }
+  near(st.value, 450, 1e-3);
+  ok(minPiston < -19.8 && maxPiston > -0.2, `piston completed full 20 mm stroke: [${minPiston}, ${maxPiston}]`);
+});
+
+test('Closed loop with tight piston limit bounces cleanly instead of stalling', () => {
+  // Piston limited to [-10, 0] while full stroke is [-20, 0]: Crank stops near ~97 deg and bounces back!
+  const { doc, ids } = makeCrankSlider(-10, 0);
+  let st = createAnimation(doc, ids.Crank, 1);
+  eq(st.mode, 'loop');
+
+  let bounced = false;
+  for (let i = 0; i < 150; i++) {
+    const prevDir = st.dir;
+    const res = stepAnimation(st, 0.02);
+    st = res.state;
+    eq(res.stopped, false);
+    if (st.dir !== prevDir) bounced = true;
+    const pv = partById(st.doc, ids.Piston).joint.value;
+    ok(pv >= -10 - 1e-5 && pv <= 1e-5, `piston respected limit: ${pv}`);
+  }
+  ok(bounced, 'crank bounced cleanly at loop limit');
+});
+
+test('formatAnimValue normalizes continuous angles and formats bounded/slider values cleanly', () => {
+  eq(formatAnimValue('revolute', 50, 'loop'), '50°');
+  eq(formatAnimValue('revolute', 360, 'loop'), '0°');
+  eq(formatAnimValue('revolute', 410.4, 'loop'), '50°');
+  eq(formatAnimValue('revolute', -30, 'loop'), '330°');
+  eq(formatAnimValue('revolute', 45.2, 'pingpong', { min: 0, max: 110 }), '45°');
+  eq(formatAnimValue('slider', -7.84, 'pingpong', { min: -20, max: 0 }), '-7.8 mm');
+  eq(formatAnimValue('slider', -1.25, 'pingpong', { min: -3, max: 0 }), '-1.25 mm');
+});
+
+run();
+</script>

@@ -846,7 +846,7 @@ main {
 }
 .context-note {
   position: absolute;
-  top: calc(63px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px));
+  top: calc(63px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px));
   left: 21px;
   font-size: 11px;
   color: light-dark(#6b8580, #839e98);
@@ -1823,6 +1823,7 @@ main {
   --alone: 0px;
   --section: 0px;
   --explode: 0px;
+  --joint: 0px;
 }
 #viewport.one-alone {
   --alone: 38px;
@@ -1833,6 +1834,9 @@ main {
 #viewport.exploding {
   --explode: 48px;
 }
+#viewport.jointing {
+  --joint: 48px;
+}
 .alonebar {
   top: 56px;
   flex-wrap: nowrap;
@@ -1840,6 +1844,69 @@ main {
 .explodebar {
   top: calc(56px + var(--alone, 0px) + var(--section, 0px));
   flex-wrap: nowrap;
+}
+.jointbar {
+  top: calc(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px));
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.jointbar .joint-main {
+  min-width: 0;
+  gap: 4px;
+}
+.jointbar .joint-controls {
+  gap: 4px;
+}
+.jointbar .joint-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.jointbar .joint-target {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
+  font-weight: 500;
+  color: light-dark(#264d4a, #aed8d4);
+}
+.jointbar .joint-select {
+  max-width: 150px;
+  min-width: 56px;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid light-dark(#d4e0e0, #2b3a3a);
+  background: light-dark(#f6faf9, #1d2626);
+  color: light-dark(#264d4a, #aed8d4);
+  cursor: pointer;
+}
+.jointbar .joint-readout {
+  min-width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  padding: 0 2px;
+  white-space: nowrap;
+  font-weight: 500;
+  color: light-dark(#4e676a, #9bb5b8);
+}
+.jointbar .joint-speeds {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 2px;
+  border-left: 1px solid light-dark(#dce5e5, #293737);
+  border-right: 1px solid light-dark(#dce5e5, #293737);
+}
+.jointbar .joint-speeds button {
+  padding: 5px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.jointbar button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .explodebar .bar-pct {
   min-width: 34px;
@@ -1890,9 +1957,43 @@ main {
   .explodebar button {
     flex: none;
   }
+  .jointbar {
+    gap: 2px;
+  }
+  .jointbar .bar-group {
+    flex: 0 1 auto;
+  }
+  .jointbar .joint-main {
+    flex: 1 1 auto;
+    gap: 3px;
+  }
+  .jointbar .joint-controls {
+    flex: none;
+    gap: 2px;
+  }
   .sectionbar button {
     min-height: 32px;
     padding: 5px 10px;
+  }
+  .jointbar button {
+    flex: none;
+    padding: 5px 7px;
+  }
+  .jointbar .joint-speeds button {
+    padding: 5px 5px;
+  }
+  .jointbar .joint-select {
+    flex: 1 1 auto;
+    min-height: 32px;
+    max-width: none;
+  }
+  .jointbar .joint-target {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+  .jointbar .joint-readout {
+    min-width: 30px;
+    padding: 0 2px 0 0;
   }
   .sectionbar input[type='range'] {
     flex: 1;
@@ -1911,6 +2012,21 @@ main {
   }
   #viewport.exploding {
     --explode: 48px;
+  }
+  #viewport.jointing {
+    --joint: 48px;
+  }
+}
+@media (max-width: 360px) {
+  .jointbar .joint-readout {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jointbar,
+  .jointbar button,
+  .jointbar select {
+    transition: none;
   }
 }
 .dim-input {
@@ -2435,6 +2551,8 @@ main {
     background: light-dark(#f8fbfa, #1a2222);
     font-size: 12px;
     line-height: 1.4;
+    max-height: calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px));
+    overflow-y: auto;
   }
   .example-note .eyebrow {
     display: none;
@@ -2505,11 +2623,14 @@ main {
   .explodebar {
     top: calc(43px + var(--alone, 0px) + var(--section, 0px));
   }
+  .jointbar {
+    top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px));
+  }
   .alonebar {
     top: 43px;
   }
   .context-note {
-    top: calc(47px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px));
+    top: calc(47px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px));
   }
   .panel {
     top: 43px;
@@ -2518,13 +2639,13 @@ main {
   .example-note {
     bottom: 6px;
     padding: 7px 34px 7px 12px;
-    max-height: calc(100% - 50px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px));
+    max-height: calc(100% - 50px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px));
     overflow-y: auto;
   }
 }
 @media (max-width: 560px) and (max-height: 440px) {
   .example-note {
-    max-height: calc(100% - 51px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px));
+    max-height: calc(100% - 51px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px));
   }
 }
 /* Folders: the explorer of shared folders and files (src/share/explorer.js). */
