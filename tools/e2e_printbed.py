@@ -130,8 +130,58 @@ def run(p, base):
             })()''')
             p.screenshot(SHOTS / f'e2e_printbed_{w}x{h}{"_custom" if custom else ""}.png')
             assert not got['covered'] and not got['wide'] and got['stacked'] and got['inside'] and got['note'] and got['context'], (w, h, custom, got)
-    size(1440, 900)
     p.click('#overhangs')
+
+    reach = lambda sel: p.js(f'''(() => {{ const e = document.querySelector({json.dumps(sel)}), r = e.getBoundingClientRect(), v = document.getElementById('viewport').getBoundingClientRect();
+      return r.width > 0 && r.left >= v.left && r.right <= v.right && r.bottom <= v.bottom && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === e; }})()''')
+    OFF, FIT = '[data-action="printbed-off"]', '#printbed-fit'
+
+    # framed in what is free under the bars on a phone
+    change('#printbed-printer', '180')
+    low = p.js(f'Math.max(...[{json.dumps(bed()["lo"])}, {json.dumps(bed()["hi"])}].map((c) => corecad.screen(c)[1]))')
+    high = p.js(f'Math.min(...[{json.dumps(bed()["lo"])}, {json.dumps(bed()["hi"])}].map((c) => corecad.screen(c)[1]))')
+    assert high >= p.js('document.getElementById("printbedbar").getBoundingClientRect().bottom') - 1 and low <= 844, (high, low)
+
+    # beside a dialog, and with more bars than there is room for: the answer and Off are there to see and press
+    change('#printbed-printer', 'custom')
+    base_part = p.js('corecad.doc.parts.find((x) => x.name === "Base").id')
+    for w, h, mobile in ((390, 844, True), (844, 390, True), (1440, 900, False)):
+        size(w, h, mobile)
+        p.js(f'document.querySelector(\'#browser-content [data-part="{base_part}"]\').click()')
+        p.js('document.querySelector(\'#tools [data-action="move-part"]\').click()')
+        p.wait('!document.getElementById("panel").hidden', timeout=5)
+        p.js('document.querySelector(".tree-open") && document.getElementById("tree-toggle")?.click()')
+        time.sleep(0.3)
+        p.screenshot(SHOTS / f'e2e_printbed_move_{w}.png')
+        assert reach(OFF) and reach(FIT), (w, 'under the dialog')
+        p.js('document.querySelector(\'#panel [data-action="cancel-move"]\').click()')
+        p.wait('document.getElementById("panel").hidden', timeout=5)
+    size(844, 390, True)
+    for sel in ('#overhangs', '#joints', '#interference'):
+        p.js(f'document.querySelector("{sel}").click()')
+    p.wait('corecad.interference && corecad.interference.status === "ready"', timeout=60)
+    time.sleep(0.3)
+    p.screenshot(SHOTS / 'e2e_printbed_stack.png')
+    assert reach(OFF) and reach(FIT), 'five bars on a short screen'
+    for sel in ('#overhangs', '#joints', '#interference'):
+        p.js(f'document.querySelector("{sel}").click()')
+
+    # every button of the view bar can be reached where it does not fit
+    size(1024, 800)
+    p.js('document.getElementById("printbed").scrollIntoView({ inline: "center" })')
+    assert reach('#printbed'), 'Print bed at 1024 px'
+
+    # a size typed and Off pressed at once: one click is enough
+    size(1440, 900)
+    p.js('(() => { const e = document.querySelector("[data-bed-axis]"); e.focus(); e.select(); })()')
+    p.call('Input.insertText', text='250')
+    time.sleep(0.1)
+    assert bed()['volume'] == [250, 100, 120], ('the answer follows the typing', bed())
+    p.click(OFF)
+    is_off()
+    p.click('#printbed')
+    for i, v in enumerate((100, 100, 120)):
+        change(f'[data-bed-axis="{i}"]', v)
     step('Bars and notes clear of each other at 1440x900, 844x390 and 390x844, with Section, Overhangs and Custom')
 
     # ---- what is not the project's own pose does not move the bed
@@ -182,6 +232,7 @@ def run(p, base):
     small, long = box('Small', 40, 30, 20, [0, 0, 0]), box('Long', 200, 20, 10, [150, 0, -5])
     settle()
     opened()
+    change('#printbed-printer', '256')
     b = bed()
     assert near(b['model'], [270, 30, 25]) and b['axes'] == ['X'] and near(b['over'], [14, 0, 0]) and near(b['lo'], [115 - 128, -128, -5]), b
     assert text('#printbed-fit') == 'Exceeds by X 14 mm', text('#printbed-fit')

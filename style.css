@@ -1247,6 +1247,27 @@ main {
     opacity: 0.35;
   }
 }
+/* The view bar scrolls sideways where the tree leaves it too little room for every button (with Perspective and Headset it needs about 1240 px of page). */
+@media (max-width: 1280px) {
+  .viewbar {
+    max-width: calc(100% - 36px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-padding-inline: 24px;
+    /* Opaque bar so the local cover layers hide each shadow at its end (t1145). */
+    --bar: light-dark(#fdfefe, #191f1f);
+    --edge: light-dark(#26474140, #000000d9);
+    background:
+      linear-gradient(to right, var(--bar) 50%, transparent) left / 36px 100% no-repeat local,
+      linear-gradient(to left, var(--bar) 50%, transparent) right / 36px 100% no-repeat local,
+      linear-gradient(to right, var(--edge), transparent) left / 16px 100% no-repeat,
+      linear-gradient(to left, var(--edge), transparent) right / 16px 100% no-repeat,
+      var(--bar);
+  }
+  .viewbar > * {
+    flex: none;
+  }
+}
 @media (max-width: 1000px) {
   .appbar {
     padding: 0 10px;
@@ -1317,22 +1338,7 @@ main {
   .viewbar {
     left: 10px;
     max-width: calc(100% - 20px);
-    overflow-x: auto;
-    scrollbar-width: none;
-    scroll-padding-inline: 24px;
     gap: 0;
-    /* Opaque bar so the local cover layers hide each shadow at its end (t1145). */
-    --bar: light-dark(#fdfefe, #191f1f);
-    --edge: light-dark(#26474140, #000000d9);
-    background:
-      linear-gradient(to right, var(--bar) 50%, transparent) left / 36px 100% no-repeat local,
-      linear-gradient(to left, var(--bar) 50%, transparent) right / 36px 100% no-repeat local,
-      linear-gradient(to right, var(--edge), transparent) left / 16px 100% no-repeat,
-      linear-gradient(to left, var(--edge), transparent) right / 16px 100% no-repeat,
-      var(--bar);
-  }
-  .viewbar > * {
-    flex: none;
   }
   .viewbar > span {
     margin: 0 2px;
@@ -1975,8 +1981,14 @@ main {
   background: light-dark(#2f9e6b, #4cb681);
 }
 .printbedbar {
-  top: calc(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px));
+  /* with more bars open than a short screen has room for, it stands at the bottom, over them, so that Off is always there */
+  top: min(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px), 100% - var(--printbed, 0px));
   gap: 4px;
+}
+/* a dialog stands to the right: the bar keeps out of its way */
+#viewport:has(> .panel:not([hidden])) .printbedbar {
+  right: auto;
+  max-width: calc(100% - 336px);
 }
 .printbedbar select {
   max-width: 190px;
@@ -2183,6 +2195,17 @@ main {
   }
   .overhangbar input[type='range'] {
     width: 82px;
+  }
+  /* beside a dialog there is room for the answer and Off */
+  #viewport:has(> .panel:not([hidden])) .printbedbar {
+    max-width: calc(100% - 290px);
+  }
+  #viewport:has(> .panel:not([hidden])) .printbedbar :is(select, .bed-custom, #printbed-size) {
+    display: none;
+  }
+  #viewport:has(> .panel:not([hidden])) .printbedbar .bed-result {
+    flex-wrap: nowrap;
+    align-items: baseline;
   }
   .interferencebar {
     max-width: min(360px, calc(100% - 20px));
@@ -2943,7 +2966,7 @@ main {
     top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px));
   }
   .printbedbar {
-    top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px));
+    top: min(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px), 100% - var(--printbed, 0px));
   }
   .interferencebar {
     top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px));
@@ -2951,6 +2974,16 @@ main {
   }
   .interference-list {
     max-height: 110px;
+  }
+  .interferencebar {
+    min-height: 35px;
+  }
+  /* one row, where the height is what is scarce */
+  .printbedbar select {
+    max-width: 104px;
+  }
+  .printbedbar .bed-custom:not([hidden]) + .bed-result #printbed-size {
+    display: none;
   }
   .alonebar {
     top: 43px;

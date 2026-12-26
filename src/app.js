@@ -1434,13 +1434,20 @@ function updatePrintbed(raw = printedScene()) {
 function framePrintbed() {
   const before = printbedCamera && view.view === printbedCamera.after ? printbedCamera.before : view.view;
   view.fit([[printbed.lo, printbed.hi], ...shownBoxes()]);
+  // On a phone the bars lie across the picture: the bed is framed in what is free under them.
+  const bar = id('printbedbar'),
+    { w, h } = view.vp,
+    under = bar.offsetWidth > w * 0.6 ? bar.offsetTop + bar.offsetHeight : 0;
+  if (under && h - under > 100)
+    view.view = VM.pan({ ...view.view, dist: view.view.dist * (Math.min(w, h) / Math.min(w, h - under)) }, view.vp, 0, under / 2);
   printbedCamera = { before, after: view.view };
 }
 /**
  * Shows the print bed for a printer ({ id, custom }), changes the printer, or (null) takes it away.
+ * `frame: false` leaves the camera alone, as while a size is typed.
  * Pure display mode: never saved in the project, never in Undo, never affects STL/STEP/3MF exports.
  */
-function setPrintbed(next) {
+function setPrintbed(next, { frame = true } = {}) {
   if (!next) {
     if (printbedCamera && view.view === printbedCamera.after) view.view = printbedCamera.before;
     clearPrintbedState();
@@ -1455,7 +1462,7 @@ function setPrintbed(next) {
     /* it is only remembered when it can be */
   }
   updatePrintbed(raw);
-  framePrintbed();
+  if (frame) framePrintbed();
   renderToggles();
   return printbed;
 }
@@ -1487,23 +1494,32 @@ function renderPrintbedBar() {
   result.title = `The visible model is ${printbed.modelText} as it stands; the build volume is ${printbed.volume.map(mm).join(' × ')} mm (${printbed.name}).${printbed.turned ? ' It fits when turned 90° on the plate.' : ''}`;
   id('viewport').style.setProperty('--printbed', `${bar.offsetHeight + 8}px`);
 }
+const withBedSize = (axis, v) => ({ id: 'custom', custom: printbedPref.custom.map((old, i) => (i === +axis ? v : old)) });
+// The answer follows the typing. Were it changed first when the field is left, Off would move away under the click that leaves it.
+id('printbedbar').addEventListener('input', (e) => {
+  const axis = e.target.dataset.bedAxis,
+    v = axis === undefined ? null : parseNumber(e.target.value);
+  if (printbed && validBedSize(v)) setPrintbed(withBedSize(axis, v), { frame: false });
+});
 id('printbedbar').addEventListener('change', (e) => {
   if (!printbed) return;
   if (e.target.id === 'printbed-printer') return void setPrintbed({ ...printbedPref, id: e.target.value });
   const axis = e.target.dataset.bedAxis;
   if (axis === undefined) return;
   const v = parseNumber(e.target.value);
-  if (validBedSize(v)) setPrintbed({ id: 'custom', custom: printbedPref.custom.map((old, i) => (i === +axis ? v : old)) });
-  else {
-    toast(`Enter a size from ${MIN_BED} to ${MAX_BED} mm.`);
-    e.target.value = fmt(printbedPref.custom[+axis]);
-  }
+  if (validBedSize(v)) setPrintbed(withBedSize(axis, v));
+  else toast(`Enter a size from ${MIN_BED} to ${MAX_BED} mm.`);
+  e.target.value = fmt(printbedPref.custom[+axis]);
 });
 id('printbedbar').addEventListener('keydown', (e) => {
   if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
 });
-// The bar wraps by the room it has: what stands under it follows its height.
-new ResizeObserver(() => printbed && renderPrintbedBar()).observe(id('printbedbar'));
+// These two are as high as their content and the room make them: what stands under them follows.
+for (const name of ['interference', 'printbed'])
+  new ResizeObserver(() => {
+    const h = id(name + 'bar').offsetHeight;
+    id('viewport').style.setProperty('--' + name, h ? `${h + 8}px` : '0px');
+  }).observe(id(name + 'bar'));
 function renderAlone() {
   const bar = id('alonebar');
   id('viewport').classList.toggle('one-alone', !!alone);
