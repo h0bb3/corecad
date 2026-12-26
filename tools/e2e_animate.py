@@ -64,6 +64,7 @@ def run(p):
     p.wait('!document.getElementById("jointbar").hidden', timeout=5)
     assert p.js('document.getElementById("joint-target").value') == parts['Crankshaft'], 'Crankshaft is default driver'
     assert p.js('document.getElementById("joint-reset").disabled'), 'Reset disabled before playback'
+    assert p.js('!document.getElementById("joint-play").hasAttribute("aria-pressed")'), 'Play/Pause omits aria-pressed since label toggles'
     assert p.js('document.querySelector("#jointbar [data-anim-speed=\'1\']").classList.contains("on")'), '1x default speed'
     assert p.js('corecad.animation') is None, 'opening Joints never auto-starts animation'
 
@@ -164,8 +165,111 @@ def run(p):
     p.wait('document.getElementById("mode-pill").textContent.trim() === "MODEL"', timeout=10)
     assert shown('#jointbar') and p.js('corecad.animation === null')
 
-    # Play, then grab Crankshaft handle -> pauses/detaches cleanly without error, Esc cancels back to doc0
+    # Play Crankshaft, then click Crankshaft handle WITHOUT dragging -> pauses in place instead of discarding pose (M2)
     call('set_view', view='home')
+    p.js(f'document.querySelector(\'[data-part="{parts["Crankshaft"]}"] .tree-name\').click()')
+    p.wait('document.getElementById("joint-target").value === %s' % json.dumps(parts['Crankshaft']), timeout=5)
+    p.click('#jointbar [data-anim-speed="2"]')
+    p.click('#joint-play')
+    p.wait('corecad.animation && corecad.animation.playing && corecad.animation.value > 110', timeout=15)
+    p.click('#jointbar [data-anim-speed="1"]')
+    h = next(x for x in p.js('corecad.jointHandles') if x['part'] == parts['Crankshaft'])
+    p.click(h['x'], h['y'])
+    p.wait('corecad.animation && !corecad.animation.playing', timeout=5)
+    kept_paused = p.js('corecad.animation.value')
+    assert kept_paused > 105 and p.js('document.getElementById("undo").disabled'), ('non-drag click preserves paused pose without Undo', kept_paused)
+
+    # K1: while paused far from rest (Crankshaft > 110°), selecting a moving Rod face reports TRUE resting
+    # document coordinates in get_selection and saves true resting coordinates in add_joint(axis='this')
+    # Hide other joint handles so the click lands cleanly on Rod's visible +X side inside the cutaway.
+    p.click('#joints')
+    p.wait('!document.getElementById("joints").classList.contains("on")', timeout=5)
+    rod_pt = p.js(f'''(() => {{
+      const b = corecad.pickBodies.find((x) => x.part === {json.dumps(parts["Rod"])});
+      const P = b.mesh.positions, N = b.mesh.normals, I = b.mesh.indices, m = b.matrix;
+      const xform = (v) => [0, 1, 2].map((r) => m[4*r]*v[0] + m[4*r+1]*v[1] + m[4*r+2]*v[2] + m[4*r+3]);
+      const dir = (v) => [0, 1, 2].map((r) => m[4*r]*v[0] + m[4*r+1]*v[1] + m[4*r+2]*v[2]);
+      let best = null, bestScore = -1e9;
+      for (let t = 0; t < I.length; t += 3) {{
+        const i0 = I[t]*3, i1 = I[t+1]*3, i2 = I[t+2]*3;
+        const c = [(P[i0]+P[i1]+P[i2])/3, (P[i0+1]+P[i1+1]+P[i2+1])/3, (P[i0+2]+P[i1+2]+P[i2+2])/3];
+        const w = xform(c), wn = dir([N[i0], N[i0+1], N[i0+2]]);
+        // Home camera looks from (+X, -Y, +Z); section keeps y >= 0. Pick a visible front-right face high on Rod.
+        if (w[1] > 1.0 && wn[0] - wn[1] + wn[2] > 0.4) {{
+          const score = w[2] + 5 * (wn[0] - wn[1]);
+          if (score > bestScore) {{ bestScore = score; best = w; }}
+        }}
+      }}
+      return best && corecad.screen(best);
+    }})()''')
+    p.click(rod_pt[0], rod_pt[1])
+    time.sleep(0.2)
+    sel_paused = call('get_selection')['selected']
+    assert sel_paused and sel_paused[0]['part'] == parts['Rod'], ('clicked moving Rod while paused', sel_paused)
+    paused_world = sel_paused[0]['point']
+    # Compare with exact resting matrix transformed by the same hit's local coordinates (baseMatrix == rest matrix)
+    rest_world = p.js(f'''(() => {{
+      const s = corecad.scene.find((x) => x.part === {json.dumps(parts["Rod"])});
+      const hit = corecad.selection[0];
+      const m = s.baseMatrix, q = hit.point;
+      return [0, 1, 2].map((r) => m[4*r]*q[0] + m[4*r+1]*q[1] + m[4*r+2]*q[2] + m[4*r+3]);
+    }})()''')
+    anim_world = p.js(f'''(() => {{
+      const s = corecad.scene.find((x) => x.part === {json.dumps(parts["Rod"])});
+      const hit = corecad.selection[0];
+      const m = s.matrix, q = hit.point;
+      return [0, 1, 2].map((r) => m[4*r]*q[0] + m[4*r+1]*q[1] + m[4*r+2]*q[2] + m[4*r+3]);
+    }})()''')
+    assert max(abs(a - b) for a, b in zip(paused_world, rest_world)) < 0.05, ('get_selection reports true resting coords', paused_world, rest_world)
+    assert max(abs(a - b) for a, b in zip(anim_world, rest_world)) > 3.0, ('Rod actually moved noticeably away from rest', anim_world, rest_world)
+    # Also test add_joint with axis="this" while paused: must match resting geometry, not animated pose
+    made_j = call('add_joint', part=parts['Spark plug'], type='revolute', axis='this')['part']['joint']
+    rest_box = next(x for x in call('get_state')['parts'] if x['id'] == parts['Rod'])['box']
+    assert rest_box[0][2] - 1 <= made_j['through'][2] <= rest_box[1][2] + 1, ('add_joint axis="this" used resting Rod frame', made_j['through'], rest_box)
+    call('undo')
+    p.wait('!corecad.busy', timeout=30)
+    p.key('Escape')
+
+    # M1: with Joints OFF, playing Crankshaft and selecting Piston or Rod keeps Crankshaft in #jointbar
+    p.js(f'document.querySelector(\'[data-part="{parts["Crankshaft"]}"] .tree-name\').click()')
+    p.wait('!document.getElementById("jointbar").hidden', timeout=5)
+    p.click('#joint-play')
+    p.wait('corecad.animation && corecad.animation.playing && corecad.animation.moved', timeout=5)
+    for other in ('Piston', 'Rod'):
+        p.js(f'document.querySelector(\'[data-part="{parts[other]}"] .tree-name\').click()')
+        time.sleep(0.1)
+        assert p.js('document.getElementById("joint-target").tagName') == 'SELECT', f'select shown when {other} clicked during Crankshaft playback'
+        assert p.js('document.getElementById("joint-target").value') == parts['Crankshaft'], f'Crankshaft stays selected when {other} clicked'
+    # Pause & resume stays on Crankshaft without jumping
+    p.click('#joint-play')
+    p.wait('corecad.animation && !corecad.animation.playing', timeout=5)
+    val_m1 = p.js('corecad.animation.value')
+    p.click('#joint-play')
+    p.wait('corecad.animation && corecad.animation.playing', timeout=5)
+    assert p.js('corecad.animation.part') == parts['Crankshaft'] and p.js('corecad.animation.value') >= val_m1 - 1e-4
+    p.click('#joint-reset')
+    p.wait('corecad.animation === null', timeout=5)
+    assert text('#joint-target') == 'Rod', 'after Reset, bar reflects selected Rod'
+    p.click('#joints')
+    p.wait('document.getElementById("joints").classList.contains("on")', timeout=5)
+
+    # M3: dragging an unbounded standalone revolute after >360° normalizes saved value into [0, 360)
+    p.js(f'document.querySelector(\'[data-part="{parts["Crankshaft"]}"] .tree-name\').click()')
+    p.click('#jointbar [data-anim-speed="2"]')
+    p.click('#joint-play')
+    p.wait('corecad.animation && corecad.animation.playing && corecad.animation.value > 380', timeout=15)
+    p.click('#joint-play')  # pause above 380°
+    p.wait('corecad.animation && !corecad.animation.playing', timeout=5)
+    h = next(x for x in p.js('corecad.jointHandles') if x['part'] == parts['Crankshaft'])
+    p.drag(h['x'], h['y'], *h['ahead'], steps=12)
+    p.wait('!corecad.busy && corecad.animation === null', timeout=10)
+    saved_crank = next(x for x in p.js('corecad.doc.parts') if x['id'] == parts['Crankshaft'])['joint']['value']
+    assert 0 <= saved_crank < 360, ('saved angle normalized to [0, 360) after multi-turn playback', saved_crank)
+    call('undo')
+    p.wait('!corecad.busy', timeout=30)
+    p.click('#jointbar [data-anim-speed="1"]')
+
+    # Play, then grab Crankshaft handle and press Escape -> cancels back cleanly, Undo stays unchanged
     p.click('#joint-play')
     p.wait('corecad.animation && corecad.animation.playing && corecad.animation.moved', timeout=5)
     h = next(x for x in p.js('corecad.jointHandles') if x['part'] == parts['Crankshaft'])
@@ -176,7 +280,7 @@ def run(p):
     p.up()
     time.sleep(0.15)
     assert p.js('document.getElementById("undo").disabled'), 'Esc after grab leaves Undo untouched'
-    step('Auto-pause works on tab hide, modal open, sketch start, and grabbing a joint handle')
+    step('Auto-pause, K1 true resting coords, M1 target stability, M2 non-drag click, M3 turn normalization, and Esc cancel all pass')
 
     # ---- 4. Responsive layout checks & screenshots (1440x900, 844x390, 390x844, 320x844; light & dark)
     p.click('#joint-play')

@@ -1192,16 +1192,13 @@ function animCandidates(d = store.state.doc, includeActive = true) {
   if (editor || draft || mover || openSheet) return [];
   const visible = (p) => p && canAnimateJoint(d, p.id) && !outOfSight(d, p.id);
   if (jointsAll) return d.parts.filter(visible);
-  const chosen = partById(d, selectedPart);
-  if (chosen) {
-    const scope = [chosen.id, ...descendantsOf(d, chosen.id)].map((x) => partById(d, x)).filter(visible);
-    if (scope.length) return scope;
-  }
+  const chosen = partById(d, selectedPart),
+    scope = chosen ? [chosen.id, ...descendantsOf(d, chosen.id)].map((x) => partById(d, x)).filter(visible) : [];
   if (includeActive && anim) {
     const activePart = partById(d, anim.partId);
-    if (visible(activePart)) return [activePart];
+    if (visible(activePart) && !scope.some((p) => p.id === activePart.id)) scope.unshift(activePart);
   }
-  return [];
+  return scope;
 }
 
 /** Which joint #jointbar currently targets, or null when #jointbar should be hidden. */
@@ -1240,7 +1237,6 @@ function updateJointBarControls(targetId, d = viewDoc()) {
     if (playBtn.dataset.state !== state) {
       playBtn.dataset.state = state;
       playBtn.classList.toggle('on', playing);
-      playBtn.setAttribute('aria-pressed', String(playing));
       playBtn.title = playing ? 'Pause mechanism playback' : 'Play mechanism preview (does not change Undo or the saved model)';
       playBtn.innerHTML = `${playing ? PAUSE_ICON : PLAY_ICON}<span>${playing ? 'Pause' : 'Play'}</span>`;
     }
@@ -1281,7 +1277,7 @@ function renderJointBar() {
   // Built only when the candidate joints change, keeping focus steady across Play/Pause/Speed/Reset clicks.
   setHTML(
     'jointbar',
-    `<span class="bar-group joint-main"><button id="joint-play" class="joint-play" data-action="joint-play" aria-pressed="false"></button>${targetControl}<span id="joint-readout" class="bar-pct joint-readout"></span></span><span class="bar-group joint-controls"><span class="joint-speeds" role="group" aria-label="Playback speed">${ANIM_SPEEDS.map(
+    `<span class="bar-group joint-main"><button id="joint-play" class="joint-play" data-action="joint-play"></button>${targetControl}<span id="joint-readout" class="bar-pct joint-readout"></span></span><span class="bar-group joint-controls"><span class="joint-speeds" role="group" aria-label="Playback speed">${ANIM_SPEEDS.map(
       (s) => `<button data-anim-speed="${s}" aria-pressed="false" title="${s === 0.5 ? 'Half' : s === 2 ? 'Double' : 'Normal'} speed (${s}×)">${s}×</button>`
     ).join('')}</span><button id="joint-reset" data-action="joint-reset" title="Return the mechanism to where it stood before playback">Reset</button></span>`
   );
@@ -1355,17 +1351,28 @@ function stopAnimation(refresh = true) {
   return had;
 }
 
+/** Normalizes an unbounded standalone revolute joint into [0, 360) so multi-turn playback never commits thousands of degrees. */
+function normalizeUnboundedTurns(doc, pid) {
+  const p = partById(doc, pid);
+  if (!p?.joint || p.joint.type !== 'revolute' || p.joint.min !== undefined || p.joint.max !== undefined) return doc;
+  if (jointSet(doc, pid).order.length > 1) return doc; // followers may depend on unwrapped turns
+  const v = ((p.joint.value % 360) + 360) % 360;
+  if (Math.abs(v - p.joint.value) <= 1e-9) return doc;
+  return { ...doc, parts: doc.parts.map((x) => (x.id === pid ? { ...x, joint: { ...x.joint, value: Object.is(v, -0) ? 0 : v } } : x)) };
+}
+
 /** Hands off an active animation pose to manual joint dragging without a visual jump. */
-function detachAnimationForDrag() {
-  if (!anim) return store.state.doc;
-  const liveDoc = anim.doc;
+function detachAnimationForDrag(pid) {
+  if (!anim) return { liveDoc: store.state.doc, resumeAnim: null };
+  const resumeAnim = { ...anim, playing: false };
+  const liveDoc = normalizeUnboundedTurns(anim.doc, pid);
   if (animRaf) {
     cancelAnimationFrame(animRaf);
     animRaf = 0;
   }
   animLast = 0;
   anim = null;
-  return liveDoc;
+  return { liveDoc, resumeAnim };
 }
 
 id('jointbar').addEventListener('click', (e) => {
@@ -1443,9 +1450,9 @@ function grabJoint(p, e) {
     hold = h && takeHold(view.view, view.vp, h, ...p),
     part = hold && partById(store.state.doc, h.part);
   if (!part?.joint) return false;
-  const liveDoc = detachAnimationForDrag(),
+  const { liveDoc, resumeAnim } = detachAnimationForDrag(part.id),
     livePart = partById(liveDoc, part.id) ?? part;
-  jointDrag = { ...hold, id: part.id, base: store.state.doc, doc: liveDoc, value: livePart.joint.value, value0: livePart.joint.value, baseValue: part.joint.value };
+  jointDrag = { ...hold, id: part.id, base: store.state.doc, doc: liveDoc, value: livePart.joint.value, value0: livePart.joint.value, baseValue: part.joint.value, resumeAnim };
   renderJointBar();
   view.canvas.style.cursor = 'grabbing';
   view.dirty();
@@ -1492,9 +1499,14 @@ function dropJoint() {
   view.canvas.style.cursor = '';
   const base = g.base,
     p = partById(base, g.id);
-  if (p && Math.abs(g.value - g.value0) > 1e-9 && Math.abs(g.value - (g.baseValue ?? g.value0)) > 1e-9)
-    store.commit(g.doc, `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, +g.value.toFixed(4))}`);
-  else store.cancelPreview();
+  if (p && Math.abs(g.value - g.value0) > 1e-9 && Math.abs(g.value - (g.baseValue ?? g.value0)) > 1e-9) {
+    const finalDoc = g.resumeAnim ? normalizeUnboundedTurns(g.doc, g.id) : g.doc,
+      finalVal = partById(finalDoc, g.id)?.joint?.value ?? g.value;
+    store.commit(finalDoc, `${p.joint.type === 'revolute' ? 'Turn' : 'Slide'} ${p.name} to ${valueText(p.joint, +finalVal.toFixed(4))}`);
+  } else {
+    store.cancelPreview();
+    if (g.resumeAnim && g.resumeAnim.base === store.state.doc) anim = g.resumeAnim;
+  }
   if (g.stopped) toast(g.stopped);
   refreshScene();
   renderBrowser();
@@ -1623,9 +1635,9 @@ function jointInput(e) {
   if (!p?.joint) return;
   if (e.target.classList.contains('joint-range')) {
     if (!jointDrag) {
-      const liveDoc = detachAnimationForDrag(),
+      const { liveDoc, resumeAnim } = detachAnimationForDrag(p.id),
         livePart = partById(liveDoc, p.id) ?? p;
-      jointDrag = { id: p.id, kind: 'panel', base: store.state.doc, doc: liveDoc, value: livePart.joint.value, value0: livePart.joint.value, baseValue: p.joint.value };
+      jointDrag = { id: p.id, kind: 'panel', base: store.state.doc, doc: liveDoc, value: livePart.joint.value, value0: livePart.joint.value, baseValue: p.joint.value, resumeAnim };
       renderJointBar();
     } else if (jointDrag.id !== p.id) return;
     jointTo(Number(e.target.value));
@@ -1747,10 +1759,12 @@ const usedParts = () => new Map(Object.entries(store.state.build?.used ?? {}));
 function sceneFor(bodies, d = viewDoc()) {
   const mark = !editor && !draft && d.parts.length > 1 && selectedPart !== alone?.part ? selectedPart : null,
     raw = shownScene(bodies ?? [], d),
-    offsets = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map();
+    offsets = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map(),
+    restById = anim && d === anim.doc ? new Map(shownScene(bodies ?? [], store.state.doc).map((x) => [x.id, x.matrix ?? Mat.IDENTITY])) : null;
   return applyExplode(raw, offsets).map((b) => {
-    const look = appearanceOf(d, b, b.mesh.faces);
-    return { ...b, color: look.color, faceColors: look.faces, ...(b.part === mark ? { chosen: true } : {}) };
+    const look = appearanceOf(d, b, b.mesh.faces),
+      base = restById?.get(b.id);
+    return { ...b, ...(base ? { baseMatrix: base } : {}), color: look.color, faceColors: look.faces, ...(b.part === mark ? { chosen: true } : {}) };
   });
 }
 const placementOf = (partId, d = viewDoc()) => worldOf(d).get(partId) ?? Mat.IDENTITY;
