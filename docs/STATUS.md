@@ -2619,8 +2619,11 @@ crushed `#browser-content` to zero height and spilled `#browser-actions`
 overflow-y: auto; overflow-x: hidden`), `#browser-content` keeps a minimum
 height (`min(104px, 40%)`) so the tree stays reachable, and under 440 px height
 `.browser-heading` and `#browser-actions` compact, `.described` caps at 5 lines
-(`7.5em`), and `.browser-foot` hides.
+(`7.5em`), and `.browser-foot` hides. `setHTML` also keeps `.browser.scrollTop`
+steady across a double-click in the tree with a temporary `.browser-room` spacer
+that shrinks away as `.browser` scrolls back up or resizes.
 
-Verification: `tools/e2e_example.py` at 844 × 390 (scroll, clickability and Tab
-navigation to **Delete**, light and dark), 568 × 320 (drawer open) and
-844 × 500, plus the full page and e2e test suites.
+Verification: `tools/e2e_example.py` at 844 × 390 (scroll, clickability, Tab
+navigation to **Delete**, double-click while scrolled, light and dark),
+568 × 320 (drawer open) and 844 × 500 (scroll and double-click while scrolled),
+plus the full page and e2e test suites.

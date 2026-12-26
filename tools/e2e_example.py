@@ -714,10 +714,49 @@ def run(p):
         if drawer:
             p.click('#tree-toggle')
             p.wait('!document.body.classList.contains("tree-open")')
+    # Double-clicking a part with shorter actions while .browser is scrolled down must still hit that part (t1125)
+    p.js('document.querySelector(".browser").scrollTop = 0; document.querySelector("[data-twist-all]").scrollIntoView({block: "center"});')
+    p.click(fold_all)
+    assert tree()['open'] == 0
+    for width, height, outer_scroll in ((844, 500, 110), (844, 390, 70)):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
+        p.wait(f'innerWidth === {width} && innerHeight === {height}')
+        time.sleep(.15)
+        p.js('[...document.querySelectorAll(".part-row")].find(r => r.textContent.includes("Crankshaft")).querySelector(".tree-name").click()')
+        p.wait('!!document.querySelector("#browser-actions .joint-row")', timeout=5)
+        p.js(f'''(() => {{
+          const b = document.querySelector('.browser'),
+                c = document.getElementById('browser-content'),
+                sp = [...document.querySelectorAll('.part-row')].find(r => r.textContent.includes('Spark plug'));
+          b.scrollTop = {outer_scroll};
+          c.scrollTop += sp.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom;
+        }})()''')
+        time.sleep(.1)
+        hit = p.js('''(() => {
+          const sp = [...document.querySelectorAll('.part-row')].find(r => r.textContent.includes('Spark plug')),
+                r = sp.querySelector('.tree-name').getBoundingClientRect(),
+                x = r.left + r.width / 2, y = r.top + r.height / 2,
+                on = document.elementFromPoint(x, y);
+          return { x, y, ok: !!(on && sp.contains(on)) };
+        })()''')
+        assert hit['ok'], (width, height, hit)
+        p.click(hit['x'], hit['y'], count=2)
+        p.wait('!document.getElementById("panel").hidden', timeout=5)
+        moved = p.js('document.querySelector("#panel h2").textContent.trim()')
+        assert moved == 'Spark plug', (width, height, moved)
+        assert p.js('!!document.querySelector(".browser > .browser-room")'), 'temporary room held outer scroll steady'
+        p.key('Escape')
+        p.wait('document.getElementById("panel").hidden', timeout=5)
+        # Scrolling .browser back to top removes the temporary room cleanly
+        p.js('document.querySelector(".browser").scrollTop = 0')
+        p.wait('!document.querySelector(".browser > .browser-room")', timeout=5)
+    p.js('document.querySelector(".browser").scrollTop = 0; document.querySelector("[data-twist-all]").scrollIntoView({block: "center"});')
+    p.click(fold_all)
+    assert tree()['open'] == 8
     p.key('Escape')
     p.call('Emulation.clearDeviceMetricsOverride')
     p.wait('innerWidth === 1400')
-    step('left sidebar scrolls cleanly above the status bar with a selected part at 844×390, 568×320 and 844×500')
+    step('left sidebar scrolls cleanly above the status bar with a selected part at 844×390, 568×320 and 844×500, and double-click holds steady while scrolled')
 
     errors = p.errors()
     assert not errors, errors

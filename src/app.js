@@ -210,21 +210,54 @@ function setHTML(key, html) {
   if (htmlNow.get(key) === html) return;
   htmlNow.set(key, html);
   const list = key === 'browser-actions' ? id('browser-content') : null,
-    top = list?.scrollTop;
+    outer = list?.parentElement,
+    top = list?.scrollTop,
+    outerTop = outer?.scrollTop;
+  outer?.querySelector(':scope > .browser-room')?.remove();
   id(key).innerHTML = html;
-  // The actions under the list are lower now. When the list was scrolled to its end that would move it under
-  // the mouse (the second click of a double-click would land on the row above): room is made at its end instead.
-  if (list && list.scrollTop < top) {
-    let room = list.querySelector('.list-room');
-    if (!room) {
-      room = document.createElement('div');
-      room.className = 'list-room';
-      list.append(room);
+  // The actions under the list are lower now. When .browser or the list was scrolled down, clamping
+  // scrollTop would shift rows under the mouse (the second click of a double-click would land on the
+  // row above): temporary room at the end holds scrollTop steady until the user scrolls back up.
+  if (outer && html && outerTop > 0) {
+    outer.scrollTop = outerTop;
+    if (outer.scrollTop < outerTop) {
+      const room = document.createElement('div');
+      room.className = 'browser-room';
+      room.style.flex = 'none';
+      room.style.height = outerTop - outer.scrollTop + 'px';
+      outer.append(room);
+      outer.scrollTop = outerTop;
+      if (outer.scrollTop < outerTop) {
+        room.style.height = room.offsetHeight + (outerTop - outer.scrollTop) + 'px';
+        outer.scrollTop = outerTop;
+      }
     }
-    room.style.height = room.offsetHeight + (top - list.scrollTop) + 'px';
+  }
+  if (list) {
     list.scrollTop = top;
+    if (list.scrollTop < top) {
+      let room = list.querySelector('.list-room');
+      if (!room) {
+        room = document.createElement('div');
+        room.className = 'list-room';
+        list.append(room);
+      }
+      room.style.height = room.offsetHeight + (top - list.scrollTop) + 'px';
+      list.scrollTop = top;
+    }
   }
 }
+$('.browser').addEventListener('scroll', (e) => {
+  const outer = e.currentTarget,
+    room = outer.querySelector(':scope > .browser-room');
+  if (!room) return;
+  const excess = outer.scrollHeight - outer.clientHeight - outer.scrollTop;
+  if (excess <= 0) return;
+  const next = room.offsetHeight - excess;
+  if (next <= 0) room.remove();
+  else room.style.height = next + 'px';
+});
+window.addEventListener('resize', () => $('.browser')?.querySelector(':scope > .browser-room')?.remove());
 function toast(message) {
   id('toast').textContent = message;
   id('toast').hidden = false;
