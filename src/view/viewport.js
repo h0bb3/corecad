@@ -39,6 +39,7 @@ export function createViewport(host, callbacks = {}) {
     inverses = [],
     cut = null, // looking inside: the half of space that is drawn ({ n, d }: every p with n.p <= d), or null
     seeThrough = false, // the solids drawn see-through, every edge showing
+    overhangMap = null, // overhang analysis: Map<bodyId, Uint32Array> of flagged triangle indices, or null
     geometries = [], // of the bodies as they are drawn, for their cut surfaces
     marked = [], // numbers and lines in space (labels()), for a headset and for a page that only shows
     markedText = '[]',
@@ -46,7 +47,7 @@ export function createViewport(host, callbacks = {}) {
     lamp = null, // the light of a room, for a headset: from above, and it stays when the model is turned
     queued = false;
   // world: everything of the model, in mm. On the screen it stands where it is; in a headset it is stood in the room.
-  let T, renderer, scene, camera, solids, highlights, toolGroup, cuts, clipPlane, modelClip, world, marks, xr;
+  let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, cuts, clipPlane, modelClip, world, marks, xr;
   let xrMenu = [], // what the headset has besides the model, as the page says it: the switches of its plate,
     xrJoints = []; // and the joints that have handles there
   /** How the model is looked into. Neither while a sketch is drawn: there the plane of the sketch is what is looked at. */
@@ -268,7 +269,47 @@ export function createViewport(host, callbacks = {}) {
       toolGroup.add(place(mesh, preview.matrix));
     }
     buildCut();
+    buildOverhangs();
     dirty();
+  }
+  /** Highlights overhanging triangles directly over the solids (respecting Section clips, X-ray and theme). */
+  function buildOverhangs() {
+    if (!T || !overhangGroup) return;
+    free(overhangGroup);
+    if (!overhangMap?.size || frame) return;
+    const xr = through();
+    for (const b of bodies) {
+      const idx = overhangMap.get(b.id);
+      if (!idx?.length) continue;
+      const g = new T.BufferGeometry();
+      g.setAttribute('position', new T.BufferAttribute(b.mesh.positions, 3));
+      g.setAttribute('normal', new T.BufferAttribute(b.mesh.normals, 3));
+      g.setIndex(new T.BufferAttribute(idx, 1));
+      const mesh = new T.Mesh(
+        g,
+        sharp(
+          new T.MeshStandardMaterial({
+            color: shade(0xe0482c, 0xf26444),
+            emissive: shade(0x6e1808, 0x85210e),
+            emissiveIntensity: 0.45,
+            metalness: 0.08,
+            roughness: 0.48,
+            side: xr ? T.DoubleSide : T.FrontSide,
+            polygonOffset: true,
+            polygonOffsetFactor: -0.5,
+            polygonOffsetUnits: -1,
+            clippingPlanes: clips(),
+            transparent: xr,
+            opacity: xr ? 0.58 : 1,
+            depthWrite: !xr,
+          }),
+          'solid'
+        )
+      );
+      mesh.userData.bodyId = b.id;
+      mesh.renderOrder = 2;
+      overhangGroup.add(place(mesh, b.matrix));
+    }
   }
   /** The cut surfaces of the bodies and their outlines, where the model is cut open. Made again when the cut moves. */
   function buildCut() {
@@ -814,6 +855,10 @@ export function createViewport(host, callbacks = {}) {
           place(solids.children[2 * i], bodies[i].matrix);
           place(solids.children[2 * i + 1], bodies[i].matrix);
         }
+        if (overhangGroup?.children.length) {
+          const byId = new Map(bodies.map((b) => [b.id, b.matrix]));
+          for (const c of overhangGroup.children) place(c, byId.get(c.userData.bodyId));
+        }
         buildCut();
       } else buildSolids();
       highlightsNow();
@@ -848,6 +893,14 @@ export function createViewport(host, callbacks = {}) {
       seeThrough = !!on;
       buildSolids();
       highlightsNow();
+      dirty();
+    },
+    /** Highlights overhanging triangles per body id (`Map<string, Uint32Array>`), or null to hide. */
+    overhangs(map) {
+      const next = map ?? null;
+      if (overhangMap === next) return;
+      overhangMap = next;
+      buildOverhangs();
       dirty();
     },
     /** The body whose cut surface is under a pixel (its id), or null. */
@@ -930,6 +983,8 @@ export function createViewport(host, callbacks = {}) {
         // neither is shown while a sketch is drawn
         buildSolids();
         highlightsNow();
+      } else if (overhangMap?.size) {
+        buildOverhangs();
       }
       dirty();
     },
@@ -1019,12 +1074,13 @@ export function createViewport(host, callbacks = {}) {
       lamp.visible = false;
       scene.add(lamp);
       solids = new T.Group();
+      overhangGroup = new T.Group();
       highlights = new T.Group();
       toolGroup = new T.Group();
       cuts = new T.Group();
       marks = new T.Group();
       world = new T.Group();
-      world.add(solids, cuts, highlights, toolGroup, marks);
+      world.add(solids, overhangGroup, cuts, highlights, toolGroup, marks);
       scene.add(world);
       xr = createXR({
         T,

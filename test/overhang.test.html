@@ -1,0 +1,227 @@
+<!doctype html><meta charset="utf-8"><title>Overhang analysis</title><script type="module">
+import { test, eq, ok, near, run } from './harness.js';
+import * as Mat from '../src/core/mat.js';
+import {
+  MIN_OVERHANG_ANGLE,
+  MAX_OVERHANG_ANGLE,
+  DEFAULT_OVERHANG_ANGLE,
+  DEFAULT_OVERHANG_AXIS,
+  OVERHANG_AXES,
+  clampOverhangAngle,
+  normalizeOverhangAxis,
+  analyzeOverhangs,
+  formatOverhangSummary,
+} from '../src/view/overhang.js';
+
+/** Builds a clean outward-wound box mesh [x0..x1] × [y0..y1] × [z0..z1] with per-face normals. */
+function makeBoxMesh(x0, y0, z0, x1, y1, z1) {
+  const pos = [],
+    nor = [],
+    idx = [];
+  const quad = (a, b, c, d, n) => {
+    const base = pos.length / 3;
+    for (const p of [a, b, c, d]) {
+      pos.push(...p);
+      nor.push(...n);
+    }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [0, 0, -1]); // bottom (-Z)
+  quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1]); // top (+Z)
+  quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]); // front (-Y)
+  quad([x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [0, 1, 0]); // back (+Y)
+  quad([x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [-1, 0, 0]); // left (-X)
+  quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], [1, 0, 0]); // right (+X)
+  return {
+    positions: new Float32Array(pos),
+    normals: new Float32Array(nor),
+    indices: new Uint32Array(idx),
+  };
+}
+
+/** Single triangle mesh with an explicit outward normal tilted `angleFromVertical` degrees downward toward -Z. */
+function makeSlopedPanel(angleFromVertical, zBase = 10, width = 10, slantLen = 10) {
+  const rad = (angleFromVertical * Math.PI) / 180,
+    nz = -Math.sin(rad),
+    ny = Math.cos(rad);
+  // Tangent along the slope perpendicular to X and normal (0, ny, nz): (0, nz, -ny) -> upward tangent (0, -nz, ny)
+  const ty = Math.sin(rad),
+    tz = Math.cos(rad);
+  const p0 = [0, 0, zBase],
+    p1 = [width, 0, zBase],
+    p2 = [width, slantLen * ty, zBase + slantLen * tz],
+    p3 = [0, slantLen * ty, zBase + slantLen * tz];
+  const n = [0, ny, nz];
+  // Winding so cross(p1-p0, p2-p0) points along (0, -tz, ty) = (0, -cos, sin) -> flip order so cross aligns with n = (0, cos, -sin)
+  return {
+    positions: new Float32Array([...p0, ...p3, ...p2, ...p1]),
+    normals: new Float32Array([...n, ...n, ...n, ...n]),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+  };
+}
+
+/** Synthetic horizontal cylindrical hole wall along X (inward-facing toward the hole axis -> top arch points -Z). */
+function makeHorizontalHole(radius = 10, length = 20, zCenter = 15, segs = 36) {
+  const pos = [],
+    nor = [],
+    idx = [];
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2,
+      a1 = ((i + 1) / segs) * Math.PI * 2;
+    const y0 = radius * Math.cos(a0),
+      z0 = zCenter + radius * Math.sin(a0),
+      y1 = radius * Math.cos(a1),
+      z1 = zCenter + radius * Math.sin(a1);
+    const n0 = [0, -Math.cos(a0), -Math.sin(a0)],
+      n1 = [0, -Math.cos(a1), -Math.sin(a1)];
+    const base = pos.length / 3;
+    pos.push(0, y0, z0, length, y0, z0, length, y1, z1, 0, y1, z1);
+    nor.push(...n0, ...n0, ...n1, ...n1);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  return {
+    positions: new Float32Array(pos),
+    normals: new Float32Array(nor),
+    indices: new Uint32Array(idx),
+  };
+}
+
+test('Angle clamping, axis normalization and summary formatting', () => {
+  eq(MIN_OVERHANG_ANGLE, 30);
+  eq(MAX_OVERHANG_ANGLE, 70);
+  eq(DEFAULT_OVERHANG_ANGLE, 45);
+  eq(DEFAULT_OVERHANG_AXIS, '+Z');
+  eq(OVERHANG_AXES, ['+Z', '-Z', '+Y', '+X']);
+
+  eq(clampOverhangAngle(10), 30);
+  eq(clampOverhangAngle(30), 30);
+  eq(clampOverhangAngle(45), 45);
+  eq(clampOverhangAngle(90), 70);
+  eq(clampOverhangAngle(NaN), 45);
+
+  eq(normalizeOverhangAxis('+Z'), '+Z');
+  eq(normalizeOverhangAxis('−Z'), '-Z');
+  eq(normalizeOverhangAxis('-z'), '-Z');
+  eq(normalizeOverhangAxis('+y'), '+Y');
+  eq(normalizeOverhangAxis('+x'), '+X');
+  eq(normalizeOverhangAxis('bogus'), '+Z');
+
+  eq(formatOverhangSummary(null), '0 cm² (0%)');
+  eq(formatOverhangSummary({ overhangAreaMm2: 0, percent: 0 }), '0 cm² (0%)');
+  eq(formatOverhangSummary({ overhangAreaMm2: 5, percent: 0 }), '0.05 cm² (<1%)');
+  eq(formatOverhangSummary({ overhangAreaMm2: 1240, percent: 38 }), '12.4 cm² (38%)');
+});
+
+test('Flat build-plate base is never flagged on any cardinal print axis', () => {
+  const box = { id: 'b1', part: 'p1', mesh: makeBoxMesh(0, 0, 0, 40, 30, 20), matrix: Mat.IDENTITY };
+  for (const axis of OVERHANG_AXES) {
+    const res = analyzeOverhangs([box], { angle: 30, axis });
+    eq(res.overhangAreaMm2, 0, `no overhangs for plain box along ${axis}`);
+    eq(res.triangleCount, 0);
+    eq(res.byBody.size, 0);
+    eq(res.percent, 0);
+  }
+  const zRes = analyzeOverhangs([box], { angle: 45, axis: '+Z' });
+  near(zRes.minCoord, 0, 1e-6);
+  near(zRes.downwardAreaMm2, 1200, 1e-4, 'bottom face counts as downward-facing area');
+});
+
+test('Raised ceiling is flagged while build-plate base is excluded, and flipping to -Z removes overhang', () => {
+  // T-shaped assembly: narrow stem (10x10x10) on build plate z=0..10 + wide cap (30x10x5) at z=10..15.
+  // Stem bottom = 100 mm² at z=0 (build plate -> excluded).
+  // Cap bottom = 300 mm² at z=10 (raised -> flagged overhang!).
+  const stem = { id: 'b1', part: 'p1', mesh: makeBoxMesh(-5, -5, 0, 5, 5, 10), matrix: Mat.IDENTITY };
+  const cap = { id: 'b2', part: 'p2', mesh: makeBoxMesh(-15, -5, 10, 15, 5, 15), matrix: Mat.IDENTITY };
+
+  const upZ = analyzeOverhangs([stem, cap], { angle: 45, axis: '+Z' });
+  near(upZ.minCoord, 0, 1e-6);
+  near(upZ.overhangAreaMm2, 300, 1e-3, 'raised cap underside flagged');
+  near(upZ.downwardAreaMm2, 400, 1e-3, 'stem base + cap underside');
+  eq(upZ.percent, 75);
+  eq(upZ.byBody.has('b1'), false, 'stem base resting on build plate is not flagged');
+  eq(upZ.byBody.has('b2'), true, 'raised cap underside is flagged');
+
+  // Flip to -Z: cap top (z=15, projected -15) is now the build plate; stem top at z=10 (projected -10) is inside/raised!
+  // With two boxes touching at z=10, stem's +Z face (100 mm²) is at -10 > -15, so stem top flags while cap top (300 mm²) sits on plate.
+  const downZ = analyzeOverhangs([stem, cap], { angle: 45, axis: '-Z' });
+  near(downZ.minCoord, -15, 1e-6);
+  eq(downZ.byBody.has('b2'), false, 'cap top now sits on build plate along -Z');
+  near(downZ.overhangAreaMm2, 100, 1e-3);
+  eq(downZ.percent, 25);
+});
+
+test('Angled chamfers and overhangs respond strictly to the 30..70 deg threshold from vertical', () => {
+  const base = { id: 'base', part: 'p0', mesh: makeBoxMesh(0, 0, 0, 10, 10, 2), matrix: Mat.IDENTITY };
+  const s30 = { id: 's30', part: 'p1', mesh: makeSlopedPanel(30, 10, 10, 10), matrix: Mat.IDENTITY }; // 100 mm²
+  const s45 = { id: 's45', part: 'p2', mesh: makeSlopedPanel(45, 10, 10, 10), matrix: Mat.IDENTITY }; // 100 mm²
+  const s60 = { id: 's60', part: 'p3', mesh: makeSlopedPanel(60, 10, 10, 10), matrix: Mat.IDENTITY }; // 100 mm²
+
+  // At 30°: 30° is safe, 45° and 60° are flagged
+  const r30 = analyzeOverhangs([base, s30, s45, s60], { angle: 30, axis: '+Z' });
+  eq(r30.byBody.has('s30'), false, '30° chamfer is safe at 30° limit');
+  eq(r30.byBody.has('s45'), true, '45° chamfer is flagged at 30° limit');
+  eq(r30.byBody.has('s60'), true, '60° overhang is flagged at 30° limit');
+  near(r30.overhangAreaMm2, 200, 1e-3);
+
+  // At 45°: 30° and 45° are safe, only 60° is flagged
+  const r45 = analyzeOverhangs([base, s30, s45, s60], { angle: 45, axis: '+Z' });
+  eq(r45.byBody.has('s30'), false);
+  eq(r45.byBody.has('s45'), false, '45° chamfer is safe at 45° limit');
+  eq(r45.byBody.has('s60'), true, '60° overhang is flagged at 45° limit');
+  near(r45.overhangAreaMm2, 100, 1e-3);
+
+  // At 70°: all three slopes are safe
+  const r70 = analyzeOverhangs([base, s30, s45, s60], { angle: 70, axis: '+Z' });
+  eq(r70.overhangAreaMm2, 0);
+  eq(r70.byBody.size, 0);
+});
+
+test('Horizontal hole crown is flagged and scales monotonically with angle threshold', () => {
+  const base = { id: 'base', part: 'p0', mesh: makeBoxMesh(0, -15, 0, 20, 15, 2), matrix: Mat.IDENTITY };
+  const hole = { id: 'hole', part: 'p1', mesh: makeHorizontalHole(10, 20, 15, 72), matrix: Mat.IDENTITY };
+
+  const r30 = analyzeOverhangs([base, hole], { angle: 30, axis: '+Z' });
+  const r45 = analyzeOverhangs([base, hole], { angle: 45, axis: '+Z' });
+  const r70 = analyzeOverhangs([base, hole], { angle: 70, axis: '+Z' });
+
+  ok(r30.overhangAreaMm2 > r45.overhangAreaMm2, 'stricter 30° flags more of hole crown than 45°');
+  ok(r45.overhangAreaMm2 > r70.overhangAreaMm2, '45° flags more of hole crown than 70°');
+  ok(r70.overhangAreaMm2 > 0, 'horizontal hole top crown still overhangs at 70°');
+
+  // Printing along +X makes the hole vertical -> zero overhang!
+  const rX = analyzeOverhangs([base, hole], { angle: 30, axis: '+X' });
+  eq(rX.overhangAreaMm2, 0, 'hole vertical along +X has zero overhangs');
+});
+
+test('World-transformed placements and rotations determine normals and build-plate height', () => {
+  // A box tilted 50° around X: two formerly vertical faces tilt (one upward, one 50° downward from vertical)
+  const tilted = {
+    id: 'b1',
+    part: 'p1',
+    mesh: makeBoxMesh(-10, -10, 0, 10, 10, 10),
+    matrix: Mat.fromPlacement([0, 0, 20], [50, 0, 0]),
+  };
+  // At 45° threshold: both the 50° downward side AND the 40°? Wait:
+  // Original bottom (0,0,-1) rotated +50° about X -> (0, sin50, -cos50) -> -nz = cos(50°) = sin(40°) -> 40° from vertical (safe at 45°, flagged at 30°).
+  // Original front (0,-1,0) rotated +50° about X -> (0, -cos50, -sin50) -> -nz = sin(50°) -> 50° from vertical (flagged at 45°, safe at 55°).
+  const r45 = analyzeOverhangs([tilted], { angle: 45, axis: '+Z' });
+  near(r45.overhangAreaMm2, 200, 1e-2, 'only the 50° downward face (20×10 = 200 mm²) is flagged at 45°');
+
+  const r55 = analyzeOverhangs([tilted], { angle: 55, axis: '+Z' });
+  eq(r55.overhangAreaMm2, 0, '50° downward face is safe at 55°');
+
+  const r30 = analyzeOverhangs([tilted], { angle: 30, axis: '+Z' });
+  near(r30.overhangAreaMm2, 600, 1e-2, 'both 50° (200 mm²) and 40° (400 mm²) faces flagged at 30°');
+});
+
+test('Empty input returns clean zero summary', () => {
+  const res = analyzeOverhangs([], { angle: 45, axis: '+Z' });
+  eq(res.minCoord, null);
+  eq(res.overhangAreaMm2, 0);
+  eq(res.downwardAreaMm2, 0);
+  eq(res.percent, 0);
+  eq(res.byBody.size, 0);
+});
+
+run();
+</script>

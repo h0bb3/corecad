@@ -51,6 +51,18 @@ import { dimensionsOf } from './api/dimensions.js';
 import { pill, pillWidth, line as inkLine, inBox, INK, kindOf, between2, beside } from './view/annotate.js';
 import { checkSection, halfSpace, sectionText, sectionAxis, reachAlong, SECTION_PLANES } from './view/section.js';
 import { DEFAULT_EXPLODE, clampExplode, canExplode, explodeOffsets, applyExplode } from './view/explode.js';
+import {
+  MIN_OVERHANG_ANGLE,
+  MAX_OVERHANG_ANGLE,
+  DEFAULT_OVERHANG_ANGLE,
+  DEFAULT_OVERHANG_AXIS,
+  OVERHANG_AXES,
+  PRINT_DIRECTIONS,
+  clampOverhangAngle,
+  normalizeOverhangAxis,
+  analyzeOverhangs,
+  formatOverhangSummary,
+} from './view/overhang.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
@@ -208,7 +220,9 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   alone = null, // one part shown by itself (setAlone): { part, opened, known, camera, section }
   aloneChanged = false, // another part is alone, or none, since the picture was last made
   explode = null, // exploded view amount 0..100 (null when off; never in document, Undo or CAD exports)
-  explodeMap = new Map(); // partId -> [dx, dy, dz] world translation for the current scene
+  explodeMap = new Map(), // partId -> [dx, dy, dz] world translation for the current scene
+  overhang = null, // 3D print overhang analysis: { angle: 30..70, axis: '+Z'|'-Z'|'+Y'|'+X' } or null
+  overhangResult = null; // last analyzeOverhangs() result for the visible un-exploded scene
 const REST_MS = 300; // how long the mouse must stay on something for it to be what the person points at
 const collapsed = new Set(); // the parts whose history is folded away in the browser
 /** The parts with something to fold away: a history, or what is in a group. */
@@ -831,6 +845,7 @@ function renderToggles() {
   id('section').classList.toggle('on', !!section);
   id('xray').classList.toggle('on', xray);
   id('explode').classList.toggle('on', explode !== null);
+  id('overhangs').classList.toggle('on', !!overhang);
   id('joints').classList.toggle('on', jointsAll);
   // the same switches on the plate under the model in a headset (view/xr.js); Joints where there are joints
   view.xr.menu([
@@ -937,6 +952,73 @@ function renderExplodeBar() {
 }
 id('explodebar').addEventListener('input', (e) => {
   if (e.target.id === 'explode-slider' && explode !== null) setExplode(+e.target.value);
+});
+/** Clears overhang analysis state without refreshing the scene (caller refreshes or clears viewport). */
+function clearOverhangState() {
+  if (!overhang && !overhangResult) return false;
+  overhang = null;
+  overhangResult = null;
+  view.overhangs(null);
+  renderToggles();
+  renderOverhangBar();
+  return true;
+}
+/**
+ * Turns 3D print overhang analysis on (`{ angle, axis }`), updates its settings, or (`null`) turns it off.
+ * Pure display mode: never saved in the project, never in Undo, never affects STL/STEP/3MF exports.
+ */
+function setOverhang(next) {
+  if (!next) {
+    if (!clearOverhangState()) return null;
+    return null;
+  }
+  const d = viewDoc(),
+    raw = shownScene(store.state.build?.bodies ?? [], d);
+  if (editor || openSheet || !raw.length) return null;
+  overhang = {
+    angle: Math.round(clampOverhangAngle(next.angle ?? overhang?.angle ?? DEFAULT_OVERHANG_ANGLE)),
+    axis: normalizeOverhangAxis(next.axis ?? overhang?.axis ?? DEFAULT_OVERHANG_AXIS),
+  };
+  overhangResult = analyzeOverhangs(raw, overhang);
+  view.overhangs(overhangResult.byBody);
+  renderToggles();
+  renderOverhangBar();
+  return overhang;
+}
+/** Compact overhang analysis bar stacked cleanly below #sectionbar / #explodebar / #jointbar. */
+function renderOverhangBar() {
+  const bar = id('overhangbar'),
+    on = !!overhang && !editor && !openSheet;
+  id('viewport').classList.toggle('overhanging', on);
+  bar.hidden = !on;
+  if (!on) return;
+  // Built once while open so dragging the angle slider never replaces it mid-drag.
+  setHTML(
+    'overhangbar',
+    `<span class="bar-group overhang-angle"><span class="bar-label">Overhang</span><input id="overhang-slider" type="range" min="${MIN_OVERHANG_ANGLE}" max="${MAX_OVERHANG_ANGLE}" step="1" aria-label="Overhang angle from vertical" title="Flag downward faces steeper than this angle from vertical (${MIN_OVERHANG_ANGLE}°–${MAX_OVERHANG_ANGLE}°)"><span id="overhang-angle" class="overhang-deg"></span></span><span class="bar-group overhang-meta"><span class="overhang-dir" role="group" aria-label="Print direction">${OVERHANG_AXES.map(
+      (ax) =>
+        `<button data-overhang-axis="${ax}" aria-pressed="false" title="${esc(PRINT_DIRECTIONS[ax].hint)}">${esc(PRINT_DIRECTIONS[ax].label)}</button>`
+    ).join('')}</span><span id="overhang-summary" class="overhang-summary"><i class="overhang-dot" aria-hidden="true"></i><span id="overhang-text"></span></span><button data-action="overhang-off" title="Hide overhang analysis">Off</button></span>`
+  );
+  id('overhang-slider').value = String(overhang.angle);
+  id('overhang-angle').textContent = `${overhang.angle}°`;
+  for (const btn of bar.querySelectorAll('[data-overhang-axis]')) {
+    const active = btn.dataset.overhangAxis === overhang.axis;
+    btn.classList.toggle('on', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  const summaryEl = id('overhang-summary'),
+    dirLabel = PRINT_DIRECTIONS[overhang.axis]?.label ?? overhang.axis;
+  id('overhang-text').textContent = formatOverhangSummary(overhangResult);
+  summaryEl.classList.toggle('clear', !(overhangResult?.overhangAreaMm2 > 0));
+  summaryEl.title = `Overhanging area steeper than ${overhang.angle}° from vertical along ${dirLabel} (share of downward-facing area; flat build-plate base excluded)`;
+}
+id('overhangbar').addEventListener('input', (e) => {
+  if (e.target.id === 'overhang-slider' && overhang) setOverhang({ ...overhang, angle: +e.target.value });
+});
+id('overhangbar').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-overhang-axis]');
+  if (btn && overhang) setOverhang({ ...overhang, axis: btn.dataset.overhangAxis });
 });
 /** The half that is nearer the eye is the one to take away: the cut then faces the person. */
 function flipFor(plane) {
@@ -1163,6 +1245,7 @@ function looking() {
     xray: xray && !editor,
     ...(alone ? { alone: { part: alone.part, name: partById(viewDoc(), alone.part)?.name } } : {}),
     ...(explode !== null && !editor ? { explode } : {}),
+    ...(overhang && !editor && !openSheet ? { overhang: { angle: overhang.angle, axis: overhang.axis } } : {}),
   };
 }
 // ------------------------------------------------------------------ joints, moved by hand
@@ -1791,16 +1874,24 @@ function refreshScene({ animating = false } = {}) {
     const shown = sceneFor(b?.bodies, d),
       originM = selectedPart && !editor ? worldOf(d).get(selectedPart) : null;
     view.setBodies(shown, null, shown, []);
+    if (overhang && !editor && !openSheet) {
+      overhangResult = analyzeOverhangs(raw, overhang);
+      view.overhangs(overhangResult.byBody);
+      renderOverhangBar();
+    }
     view.origin(originM ? explodeMatrix(selectedPart, originM) : null);
     return;
   }
   checkAlone();
   const changed = aloneChanged;
   const raw = shownScene(b?.bodies ?? [], d),
-    can = !alone && !editor && canExplode(d, raw);
+    can = !alone && !editor && canExplode(d, raw),
+    canOverhang = !editor && !openSheet && raw.length > 0;
   if (explode !== null && !can) clearExplodeState();
+  if (overhang && !canOverhang) clearOverhangState();
   explodeMap = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map();
   if (id('explode').hidden !== !can) id('explode').hidden = !can;
+  if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
   const shown = sceneFor(b?.bodies, d),
     type = draft?.feature.type,
     originM = selectedPart && !editor ? worldOf(d).get(selectedPart) : null;
@@ -1810,10 +1901,18 @@ function refreshScene({ animating = false } = {}) {
     ['fillet', 'chamfer', 'hole'].includes(type) ? sceneFor(b?.before ?? b?.bodies, d) : shown,
     mover ? ghostsOf(d, mover.id, b?.bodies ?? []) : []
   );
+  if (overhang && canOverhang) {
+    overhangResult = analyzeOverhangs(raw, overhang);
+    view.overhangs(overhangResult.byBody);
+  } else {
+    overhangResult = null;
+    view.overhangs(null);
+  }
   view.origin(originM ? explodeMatrix(selectedPart, originM) : null);
   renderSectionBar(); // the slider reaches over the model as it is now
   renderExplodeBar();
   renderJointBar();
+  renderOverhangBar();
   renderMetrics();
   if (changed) dropUnseen();
 }
@@ -2920,6 +3019,7 @@ store.subscribe((state) => {
     }
     if (modal?.note) closeModal();
     if (clearExplodeState()) refreshScene();
+    if (clearOverhangState()) refreshScene();
     jointHot = null;
     animChoice = null;
     if (anim) stopAnimation(true);
@@ -2994,6 +3094,8 @@ function enterSketch(plane, existing = null) {
   if (editor || draft || mover) return;
   colouring = false;
   if (explode !== null) setExplode(null);
+  if (overhang) setOverhang(null);
+  id('overhangs').hidden = true;
   if (anim) stopAnimation(true);
   let doc = store.state.doc,
     feature,
@@ -3085,6 +3187,7 @@ function finishSketch(discard = false) {
     fitNext = true;
     store.commit(doc, (isNew ? 'Create ' : 'Edit ') + feature.name);
   }
+  refreshScene();
   renderTools();
   renderBrowser();
   view.dirty();
@@ -4496,6 +4599,19 @@ const actions = {
     setExplode(null);
     view.canvas.focus({ preventScroll: true });
   },
+  overhangs: () => {
+    if (overhang) setOverhang(null);
+    else {
+      if (openSheet) showSheet(null);
+      if (setOverhang({ angle: DEFAULT_OVERHANG_ANGLE, axis: DEFAULT_OVERHANG_AXIS })) {
+        toast('Overhang analysis. Downward faces steeper than 45° from vertical are highlighted (build-plate base excluded).');
+      }
+    }
+  },
+  'overhang-off': () => {
+    setOverhang(null);
+    view.canvas.focus({ preventScroll: true });
+  },
   xr: () => {
     if (view.xr.active) return view.xr.exit();
     if (editor || draft || mover) return toast('Finish what is open first: the headset shows the model, it does not edit it.');
@@ -5539,6 +5655,7 @@ let sheetMode = null,
 function showSheet(drawingId) {
   const next = drawingId && drawingById(store.state.doc, drawingId) ? drawingId : null;
   if (next && anim) stopAnimation(false);
+  if (next && overhang) clearOverhangState();
   if (next !== openSheet) {
     sheetMode = null;
     sheetPick = null;
@@ -5547,8 +5664,11 @@ function showSheet(drawingId) {
   }
   openSheet = next;
   sheetSeen = null;
+  const canOverhang = !editor && !openSheet && shownScene(store.state.build?.bodies ?? [], viewDoc()).length > 0;
+  if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
   renderSheet();
   renderJointBar();
+  renderOverhangBar();
   renderBrowser();
 }
 /** Runs a command for the person; says why when it is refused. */
@@ -7138,6 +7258,12 @@ window.corecad = {
       value0: anim.value0,
       moved: anim.moved,
     };
+  },
+  /** Live 3D print overhang analysis summary, or null when off. */
+  get overhang() {
+    if (!overhang || !overhangResult) return null;
+    const { byBody, ...summary } = overhangResult;
+    return { ...summary, bodyCount: byBody.size };
   },
   get pickBodies() {
     return view.pickBodies;
