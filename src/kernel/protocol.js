@@ -8,6 +8,7 @@ export const REQ = Object.freeze({
   rebuild: 'rebuild',
   export: 'export',
   views: 'views',
+  faceContours: 'faceContours',
   clear: 'clear',
   debug: 'debug',
 });
@@ -19,6 +20,7 @@ export const RES = Object.freeze({
   result: 'result',
   exported: 'exported',
   viewed: 'viewed',
+  faceContours: 'faceContours',
   fatal: 'fatal',
 });
 

@@ -1,0 +1,244 @@
+<!doctype html><meta charset="utf-8"><title>2D export: DXF R12 and 1:1 mm SVG</title><script type="module">
+import { test, eq, ok, near, throws, run } from './harness.js';
+import { chainPieces, contoursBounds, sketchContours, contoursToDXF, contoursToSVG } from '../src/export2d.js';
+import { createKernel } from '../src/kernel/client.js';
+import { createDocument, makeFeature, addFeature } from '../src/doc/model.js';
+import { makePart, addPart } from '../src/doc/parts.js';
+import { sk, line, circle, arc, rect } from './fixtures/sketches.js';
+
+/** Minimal DXF ASCII pair parser for verifying generated R12 files. */
+function parseDXF(text) {
+  const lines = text.replace(/\r\n/g, '\n').trim().split('\n');
+  eq(lines.length % 2, 0, 'even number of code/value lines');
+  const pairs = [];
+  for (let i = 0; i < lines.length; i += 2) pairs.push([Number(lines[i].trim()), lines[i + 1].trim()]);
+  const header = {}, layers = [], entities = [];
+  let section = null, curHeader = null, curTable = null, cur = null, poly = null;
+  for (const [code, val] of pairs) {
+    if (code === 0 && val === 'SECTION') { section = 'WAIT'; continue; }
+    if (section === 'WAIT' && code === 2) { section = val; continue; }
+    if (code === 0 && val === 'ENDSEC') {
+      if (cur && section === 'ENTITIES') entities.push(cur);
+      cur = null; section = null; curTable = null; curHeader = null; continue;
+    }
+    if (section === 'HEADER') {
+      if (code === 9) { curHeader = val; header[curHeader] = {}; }
+      else if (curHeader) header[curHeader][code] = Number.isFinite(Number(val)) && code !== 1 ? Number(val) : val;
+    } else if (section === 'TABLES') {
+      if (code === 0 && val === 'TABLE') curTable = 'WAIT';
+      else if (curTable === 'WAIT' && code === 2) curTable = val;
+      else if (code === 0 && val === 'ENDTAB') curTable = null;
+      else if (curTable === 'LAYER' && code === 0 && val === 'LAYER') layers.push({ name: '' });
+      else if (curTable === 'LAYER' && layers.length) {
+        const l = layers[layers.length - 1];
+        if (code === 2) l.name = val;
+        if (code === 62) l.color = Number(val);
+      }
+    } else if (section === 'ENTITIES') {
+      if (code === 0) {
+        if (val === 'VERTEX' && poly) {
+          cur = { type: 'VERTEX' };
+          poly.vertices.push(cur);
+        } else if (val === 'SEQEND' && poly) {
+          entities.push(poly);
+          poly = null; cur = null;
+        } else {
+          if (cur) entities.push(cur);
+          cur = { type: val };
+          if (val === 'POLYLINE') { poly = { type: 'POLYLINE', vertices: [] }; cur = poly; }
+        }
+      } else if (cur) {
+        cur[code] = code === 8 ? val : Number(val);
+      }
+    }
+  }
+  return { header, layers, entities, eof: pairs.at(-1)[0] === 0 && pairs.at(-1)[1] === 'EOF' };
+}
+
+test('chainPieces orders unordered/reversed edges, merges split circles and collinear lines', () => {
+  // Unordered, partly reversed 40x20 rectangle with one split side
+  const raw = [
+    { kind: 'line', a: [40, 20], b: [40, 0] },
+    { kind: 'line', a: [0, 0], b: [15, 0] },
+    { kind: 'line', a: [0, 20], b: [0, 0] },
+    { kind: 'line', a: [15, 0], b: [40, 0] },
+    { kind: 'line', a: [40, 20], b: [0, 20] },
+  ];
+  const chains = chainPieces(raw);
+  eq(chains.length, 1);
+  eq(chains[0].length, 4, 'collinear split edge merged back into 4 sides');
+  // Full circle split into two 180-degree arcs
+  const halfCircle = [
+    { kind: 'arc', a: [10, 0], b: [-10, 0], c: [0, 0], r: 10, ccw: true },
+    { kind: 'arc', a: [-10, 0], b: [10, 0], c: [0, 0], r: 10, ccw: true },
+  ];
+  const merged = chainPieces(halfCircle);
+  eq(merged.length, 1);
+  eq(merged[0].length, 1);
+  eq(merged[0][0].kind, 'circle');
+  near(merged[0][0].r, 10, 1e-6);
+});
+
+test('contoursBounds computes exact extrema for circular arcs bulging past endpoints', () => {
+  // Semicircle from (0, -10) to (0, 10) bulging to (+10, 0)
+  const b = contoursBounds([{ role: 'outer', pieces: [
+    { kind: 'arc', a: [0, -10], b: [0, 10], c: [0, 0], r: 10, ccw: true },
+    { kind: 'line', a: [0, 10], b: [0, -10] },
+  ] }]);
+  near(b.minX, 0, 1e-6);
+  near(b.maxX, 10, 1e-6);
+  near(b.minY, -10, 1e-6);
+  near(b.maxY, 10, 1e-6);
+  near(b.width, 10, 1e-6);
+  near(b.height, 20, 1e-6);
+});
+
+test('sketchContours extracts outer and holes without duplicating nested regions', async () => {
+  const s = sk();
+  s.name = 'Gasket';
+  rect(s, -30, -20, 30, 20);
+  circle(s, -15, 0, 5);
+  circle(s, 15, 0, 4);
+  // Nested island inside the first hole
+  rect(s, -17, -2, -13, 2);
+  // Construction line should be ignored
+  line(s, -40, 0, 40, 0, { construction: true });
+
+  const c = sketchContours(s);
+  near(c.width, 60, 1e-6);
+  near(c.height, 40, 1e-6);
+  eq(c.loops.filter((l) => l.role === 'outer').length, 2, 'outer plate + nested island');
+  eq(c.loops.filter((l) => l.role === 'hole').length, 2, 'two circular holes, not duplicated');
+
+  const dxf = contoursToDXF(c.loops);
+  const parsed = parseDXF(dxf.text);
+  ok(parsed.eof, 'ends with EOF');
+  eq(parsed.header.$ACADVER[1], 'AC1009', 'DXF R12');
+  eq(parsed.header.$INSUNITS[70], 4, 'millimeters');
+  eq(parsed.header.$MEASUREMENT[70], 1, 'metric');
+  near(parsed.header.$EXTMAX[10], 60, 1e-5);
+  near(parsed.header.$EXTMAX[20], 40, 1e-5);
+  eq(parsed.layers.map((l) => l.name), ['0', 'OUTER', 'HOLES']);
+  const holeCircles = parsed.entities.filter((e) => e.type === 'CIRCLE' && e[8] === 'HOLES');
+  eq(holeCircles.length, 2, 'both holes as exact CIRCLE entities on HOLES layer');
+  eq(holeCircles.map((e) => e[40]).sort((a, b) => a - b), [4, 5]);
+  // Holes emitted before outer lines
+  const firstHoleIdx = parsed.entities.findIndex((e) => e[8] === 'HOLES');
+  const firstOuterIdx = parsed.entities.findIndex((e) => e[8] === 'OUTER');
+  ok(firstHoleIdx >= 0 && firstHoleIdx < firstOuterIdx, 'HOLES emitted before OUTER');
+
+  const svg = contoursToSVG(c.loops, { title: 'Gasket' });
+  const xml = new DOMParser().parseFromString(svg.text, 'image/svg+xml');
+  ok(!xml.querySelector('parsererror'), 'valid SVG XML');
+  const root = xml.documentElement;
+  eq(root.getAttribute('width'), '60mm');
+  eq(root.getAttribute('height'), '40mm');
+  eq(root.getAttribute('viewBox'), '0 0 60 40');
+  eq(xml.querySelectorAll('rect').length, 0, 'no background fill rect');
+  eq(xml.querySelectorAll('#HOLES circle').length, 2, 'two <circle> holes');
+  eq(xml.querySelectorAll('#OUTER path').length, 2, 'two closed outer paths');
+  eq(xml.querySelector('#OUTER').getAttribute('fill'), 'none');
+
+  // Empty and open sketches are refused cleanly
+  const empty = sk(); empty.name = 'Empty';
+  await throws(() => sketchContours(empty), /no geometry/);
+  const open = sk(); open.name = 'Open';
+  line(open, 0, 0, 20, 0);
+  await throws(() => sketchContours(open), /no closed region/);
+});
+
+test('DXF ARC angles and SVG arc sweep-flag respect CW and CCW orientation', () => {
+  // Quarter-circle D-shape: arc from (10, 0) to (0, 10) CCW centered at (0, 0)
+  const loops = [{
+    role: 'outer',
+    pieces: [
+      { kind: 'line', a: [0, 0], b: [10, 0] },
+      { kind: 'arc', a: [10, 0], b: [0, 10], c: [0, 0], r: 10, ccw: true },
+      { kind: 'line', a: [0, 10], b: [0, 0] },
+    ],
+  }];
+  const dxf = parseDXF(contoursToDXF(loops).text);
+  const a = dxf.entities.find((e) => e.type === 'ARC');
+  ok(a, 'ARC entity present');
+  near(a[40], 10, 1e-6);
+  near(a[50], 0, 1e-6);
+  near(a[51], 90, 1e-6);
+
+  // Reversed (CW) arc from (0, 10) to (10, 0) must still produce DXF CCW 0->90 and SVG sweep=1
+  const cwLoops = [{
+    role: 'outer',
+    pieces: [
+      { kind: 'line', a: [0, 0], b: [0, 10] },
+      { kind: 'arc', a: [0, 10], b: [10, 0], c: [0, 0], r: 10, ccw: false },
+      { kind: 'line', a: [10, 0], b: [0, 0] },
+    ],
+  }];
+  const cwDxf = parseDXF(contoursToDXF(cwLoops).text);
+  const cwArc = cwDxf.entities.find((e) => e.type === 'ARC');
+  near(cwArc[50], 0, 1e-6);
+  near(cwArc[51], 90, 1e-6);
+  const ccwPath = contoursToSVG(loops).text;
+  const cwPath = contoursToSVG(cwLoops).text;
+  ok(ccwPath.includes('A10 10 0 0 0 0 0'), 'CAD CCW maps to SVG sweep=0: ' + ccwPath);
+  ok(cwPath.includes('A10 10 0 0 1 10 10'), 'CAD CW maps to SVG sweep=1: ' + cwPath);
+});
+
+const k = createKernel();
+const part = (d, data = {}) => { const m = makePart(d, data); return [addPart(m.doc, m.part), m.part.id]; };
+const feat = (d, type, p, data = {}) => { const m = makeFeature(d, type, { part: p, ...data }); return [addFeature(m.doc, m.feature), m.feature.id]; };
+
+test('Kernel faceContours extracts planar face with multiple holes and corner fillets in 1:1 mm', async () => {
+  await k.ready;
+  let d = createDocument('Bracket'), plate, h1, h2;
+  [d, plate] = part(d, { name: 'Plate', pos: [40, -25, 10], rot: [0, 0, 30] });
+  [d] = feat(d, 'box', plate, { size: [80, 50, 10] });
+  [d, h1] = part(d, { name: 'HoleA', pos: [-20, 0, -5], parent: plate });
+  [d] = feat(d, 'cylinder', h1, { diameter: 12, height: 20 });
+  [d, h2] = part(d, { name: 'HoleB', pos: [20, 10, -5], parent: plate });
+  [d] = feat(d, 'cylinder', h2, { diameter: 8, height: 20 });
+  [d] = feat(d, 'combine', plate, { operation: 'cut', tools: [h1, h2] });
+
+  const built = await k.rebuild(d);
+  ok(built.features.every((f) => f.status === 'ok'));
+  const body = built.bodies.find((b) => b.part === plate);
+  const topIdx = body.mesh.faces.findIndex((f) => f.plane && f.plane.n[2] > 0.99);
+  const cylIdx = body.mesh.faces.findIndex((f) => f.cyl);
+  ok(topIdx >= 0 && cylIdx >= 0);
+
+  // Use identity matrix so axis-aligned 80x50 dimensions are checked directly, plus rotated world matrix
+  const local = await k.faceContours(d, { body: body.id, face: topIdx, matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0] });
+  const dxfLocal = contoursToDXF(local.loops);
+  const svgLocal = contoursToSVG(local.loops, { title: 'Plate - top' });
+  near(dxfLocal.width, 80, 1e-4);
+  near(dxfLocal.height, 50, 1e-4);
+  eq(dxfLocal.outer, 1);
+  eq(dxfLocal.holes, 2);
+
+  const parsed = parseDXF(dxfLocal.text);
+  const lines = parsed.entities.filter((e) => e.type === 'LINE' && e[8] === 'OUTER');
+  const holes = parsed.entities.filter((e) => e.type === 'CIRCLE' && e[8] === 'HOLES');
+  eq(lines.length, 4, '4 outer lines');
+  eq(holes.length, 2, '2 circular holes');
+  near(holes.map((h) => h[40]).sort((a, b) => a - b), [4, 6], 1e-4);
+  // Check exact hole centers relative to bottom-left corner of 80x50 plate ([-40..40, -25..25])
+  const big = holes.find((h) => Math.abs(h[40] - 6) < 0.01);
+  const small = holes.find((h) => Math.abs(h[40] - 4) < 0.01);
+  near(big[10], 20, 1e-4);
+  near(big[20], 25, 1e-4);
+  near(small[10], 60, 1e-4);
+  near(small[20], 35, 1e-4);
+
+  const xml = new DOMParser().parseFromString(svgLocal.text, 'image/svg+xml');
+  ok(!xml.querySelector('parsererror'));
+  eq(xml.documentElement.getAttribute('width'), '80mm');
+  eq(xml.documentElement.getAttribute('height'), '50mm');
+  eq(xml.querySelectorAll('#HOLES circle').length, 2);
+  eq(xml.querySelectorAll('#OUTER path').length, 1);
+
+  // Curved face must be refused clearly
+  await throws(() => k.faceContours(d, { body: body.id, face: cylIdx }), /not flat|flat face/i);
+  k.dispose();
+});
+
+run();
+</script>

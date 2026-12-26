@@ -47,6 +47,7 @@ import * as Mat from './core/mat.js';
 import { gizmoArrows, hitArrow, alongAxis, drawArrows, gizmoRings, hitRing, ringAngle, ringTangent, drawRings } from './view/gizmo.js';
 import { JOINT_INK, jointHandle, handleAt, takeHold, dragValue, drawJointAxis, drawJointHandle } from './view/joint-handle.js';
 import { sizeOf, spansOf, between, total, boxOf } from './api/measure3d.js';
+import { sidesOf } from './api/select.js';
 import { dimensionsOf } from './api/dimensions.js';
 import { pill, pillWidth, line as inkLine, inBox, INK, kindOf, between2, beside } from './view/annotate.js';
 import { checkSection, halfSpace, sectionText, sectionAxis, reachAlong, SECTION_PLANES } from './view/section.js';
@@ -2454,6 +2455,7 @@ function modelClick(p, e) {
       if (cutBody.part !== selectedPart) selectPart(cutBody.part);
       id('context-note').textContent = `The cut through ${partById(store.state.doc, cutBody.part)?.name ?? 'a part'} · ${byFinger ? 'Tap a face inside to measure it.' : 'Click a face inside to measure it; Shift-click another for the distance between them.'}`;
     }
+    renderFeatureActions();
     return;
   }
   const key = (h) => `${h.body}:${h.type}:${h.face ?? h.edge}`;
@@ -2583,10 +2585,69 @@ function partSize(p) {
     massTip = `Visible volume and estimated mass of ${p.name}${scopeNote} at 100% infill in ${mat.name} (${formatDensity(mat.density)} g/cm³): ${volText} (${formatVolumeMm3(volMm3)}), ${massText}`;
   return sizeHtml + `<p class="part-mass" title="${esc(massTip)}">${esc(massLine)}</p>`;
 }
+function export2dTarget() {
+  if (editor) {
+    return { kind: 'sketch', sketch: editor.feature, open: true, label: editor.feature.name };
+  }
+  const d = store.state.doc,
+    f = selectedFeature ? featureById(d, selectedFeature) : null;
+  if (f?.type === 'sketch') {
+    return { kind: 'sketch', sketch: f, open: false, label: f.name };
+  }
+  const sel = draft || mover ? [] : selection.filter(stillThere);
+  if (sel.length === 1) {
+    const hit = sel[0],
+      b = pickedBody(hit);
+    if (hit.type === 'face' && b) {
+      const fInfo = b.mesh.faces[hit.face];
+      if (fInfo?.plane) {
+        const p = partById(d, b.part),
+          placed = { ...b, matrix: trueMatrix(b) },
+          sideEntry = Object.entries(sidesOf(placed)).find(([, idx]) => idx === hit.face),
+          faceLabel = sideEntry ? `${sideEntry[0][0].toUpperCase()}${sideEntry[0].slice(1)} face` : `Face ${hit.face}`;
+        return {
+          kind: 'face',
+          bodyId: b.instance ? b.source : b.id,
+          partId: b.part,
+          face: hit.face,
+          matrix: placed.matrix,
+          label: `${faceLabel} of ${p?.name ?? b.id}`,
+        };
+      }
+      return {
+        kind: 'none',
+        reason: 'The selected face is curved. Select a flat face on a solid or a sketch to export 1:1 mm DXF or SVG.',
+      };
+    }
+    if (hit.type === 'edge') {
+      return {
+        kind: 'none',
+        reason: 'An edge is selected. Select a flat face on a solid or a sketch to export 1:1 mm DXF or SVG.',
+      };
+    }
+  }
+  if (sel.length > 1) {
+    return {
+      kind: 'none',
+      reason: 'Multiple items are selected. Select a single flat face or a sketch to export 1:1 mm DXF or SVG.',
+    };
+  }
+  return {
+    kind: 'none',
+    reason: 'Select a flat face on the model or a sketch in the tree to export 1:1 mm DXF or SVG.',
+  };
+}
+const export2dButtons = (what) =>
+  `<button data-action="export-2d-dxf" title="Export ${esc(
+    what
+  )} as 1:1 mm 2D DXF (ASCII R12, OUTER and HOLES layers) for laser cutting or CNC">2D DXF</button><button data-action="export-2d-svg" title="Export ${esc(
+    what
+  )} as 1:1 mm 2D SVG (hairline strokes, no background) for laser cutting or Inkscape">2D SVG</button>`;
 function renderFeatureActions() {
   if (jointDrag?.kind === 'panel') return;
   const f = featureById(store.state.doc, selectedFeature),
-    p = f ? null : partById(store.state.doc, selectedPart);
+    p = f ? null : partById(store.state.doc, selectedPart),
+    t2d = export2dTarget();
   const about = (x) =>
     x.description
       ? `<p class="described" data-action="${f ? 'rename-feature' : 'rename-part'}" title="What ${esc(x.name)} is and why: click to change it">${esc(x.description)}</p>`
@@ -2607,6 +2668,8 @@ function renderFeatureActions() {
     }<button data-action="rename-part" title="Its name, and what it is, what it is for and why it is made so: what an agent reads before it changes it">Describe</button>${
       p.link ? '' : '<button data-action="new-drawing" title="A drawing of this part for the workshop: views, sizes and a title block, to print as PDF">Drawing</button>'
     }<button data-action="export-part" title="Export this part alone, with what stands under it: 3MF, STL or STEP">Export</button>${
+      t2d.kind === 'face' ? export2dButtons(t2d.label) : ''
+    }${
       p.group ? '<button data-action="ungroup" title="Take the group away and leave what is in it where it is">Ungroup</button>' : ''
     }<button data-action="delete-part" title="Delete this part, its history and the parts under it">Delete</button>`);
     return;
@@ -2616,7 +2679,8 @@ function renderFeatureActions() {
         f.name
       )}">Edit</button><button data-action="rename-feature" title="Its name, and what this step does and why: what an agent reads before it changes it">Describe</button>${
         f.type === 'sketch'
-          ? '<button data-action="replane" title="Choose another origin plane or flat face for this sketch">Plane…</button>'
+          ? '<button data-action="replane" title="Choose another origin plane or flat face for this sketch">Plane…</button>' +
+            export2dButtons(f.name)
           : ''
       }<button data-action="suppress" title="${
         f.suppressed ? 'Enable' : 'Suppress'
@@ -2717,6 +2781,7 @@ function renderBrowser() {
       editor.regions.length === 1 ? 'area' : 'areas'
     } · ${s.entities.length} entities</div>`;
     setHTML('browser-actions',
+      export2dButtons(s.name) +
       '<button data-action="delete-sketch" title="Delete the selected sketch geometry or constraints · Delete">Delete selected</button><button data-action="discard-sketch" title="Discard all changes made in this sketch session">Discard sketch</button>'
     );
     return;
@@ -4625,9 +4690,41 @@ async function exportPng() {
     toast(String(e?.message ?? e));
   }
 }
+/** Saves a selected planar face or sketch as 1:1 mm 2D DXF (R12) or hairline SVG through commands.js export(). */
+async function export2d(format) {
+  const target = export2dTarget();
+  if (target.kind === 'none') {
+    toast(target.reason);
+    return;
+  }
+  try {
+    toast(`Preparing 2D ${format.toUpperCase()}…`);
+    const args =
+      target.kind === 'sketch'
+        ? { format, sketch: target.open ? 'this' : target.sketch.id, download: true }
+        : { format, face: 'this', download: true };
+    const r = await api.run('export', args);
+    if (!r.ok) throw Error(r.error);
+    const res = r.result,
+      holeText = res.holes ? `, ${res.holes} ${res.holes === 1 ? 'hole' : 'holes'}` : '';
+    toast(`2D ${format.toUpperCase()} saved (${fmt(res.width)} × ${fmt(res.height)} mm${holeText}).`);
+    window.__lastExport = {
+      format,
+      size: res.bytes,
+      name: res.filename,
+      width: res.width,
+      height: res.height,
+      outer: res.outer,
+      holes: res.holes,
+    };
+  } catch (e) {
+    toast(String(e?.message ?? e));
+  }
+}
 /** only: the id of the one part to export (with what stands under it), or nothing for everything. */
 async function exportFile(format, only = null) {
   if (format === 'png') return exportPng();
+  if (format === 'dxf' || format === 'svg') return export2d(format);
   if (editor || draft || mover) {
     toast('Finish the current edit before exporting.');
     return;
@@ -5418,6 +5515,8 @@ const actions = {
     toast(r.ok ? r.result.note ?? `${g.name} now shows version ${r.result.version} of its file (${r.result.kept} parts kept, ${r.result.added} new, ${r.result.removed} gone).` : r.error);
   },
   properties: () => openPropertiesModal(),
+  'export-2d-dxf': () => export2d('dxf'),
+  'export-2d-svg': () => export2d('svg'),
   'export-part': () => actions['export-menu'](true),
   'export-menu': (onlySelected = false) => {
     const d = store.state.doc,
@@ -5425,7 +5524,27 @@ const actions = {
       p = partById(d, selectedPart),
       aloneName = alone ? partById(d, alone.part)?.name ?? 'one part' : null,
       page = drawing ? Math.min(Math.max(1, sheetPage), sheetsOf(drawing)) : null,
-      sheetLabel = drawing ? `${drawing.name}${sheetsOf(drawing) > 1 ? `, sheet ${page}` : ''}` : null;
+      sheetLabel = drawing ? `${drawing.name}${sheetsOf(drawing) > 1 ? `, sheet ${page}` : ''}` : null,
+      t2d = export2dTarget(),
+      can2d = t2d.kind !== 'none',
+      dxfTip = can2d
+        ? `Export ${t2d.label} as 1:1 mm ASCII DXF R12 (OUTER and HOLES layers)`
+        : t2d.reason,
+      svgTip = can2d
+        ? `Export ${t2d.label} as 1:1 mm SVG (hairline strokes, no background)`
+        : t2d.reason,
+      section2d =
+        `<div class="export-2d">` +
+        `<div class="export-2d-head">2D laser &amp; CNC (1:1 mm)</div>` +
+        `<p id="export-2d-status" class="export-2d-status${can2d ? '' : ' export-2d-hint'}">${
+          can2d
+            ? `<b>${esc(t2d.label)}</b> — outer outline and inner holes in true millimetres (DXF R12 on OUTER &amp; HOLES layers, or hairline SVG).`
+            : esc(t2d.reason)
+        }</p>` +
+        `<div class="export-2d-actions">` +
+        `<button data-modal="dxf"${can2d ? '' : ' disabled'} title="${esc(dxfTip)}">2D DXF</button>` +
+        `<button data-modal="svg"${can2d ? '' : ' disabled'} title="${esc(svgTip)}">2D SVG</button>` +
+        `</div></div>`;
     showModal(
       'Export',
       '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p><b>PNG</b> saves ' +
@@ -5434,7 +5553,8 @@ const actions = {
           : `the current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''} as an image, just as it stands on screen.`) +
         '</p><p>Hidden parts are left out of 3MF, STL and STEP.' +
         (aloneName ? ` That only ${esc(aloneName)} is shown now leaves nothing out of them.` : '') +
-        '</p>',
+        '</p>' +
+        section2d,
       cancelButton +
         `<button data-modal="png" title="${
           sheetLabel
@@ -5449,9 +5569,9 @@ const actions = {
       true
     );
     // One part only, when one is selected: asked for here, or beforehand with the part's own Export button.
-    if (p) {
-      $('#modal-root .panel-body').insertAdjacentHTML(
-        'beforeend',
+    if (p && !editor) {
+      $('#modal-root .export-2d').insertAdjacentHTML(
+        'beforebegin',
         check(
           'export-only',
           `Only the selected part: ${p.name} (3MF, STL, STEP)`,
@@ -6132,6 +6252,7 @@ document.addEventListener('keydown', (e) => {
       selectedDim = null;
       view.select([]);
       view.hover(null);
+      renderFeatureActions();
     }
     return;
   }
@@ -7045,6 +7166,7 @@ const api = createCommands({
   store,
   view,
   editing: () => !!(editor || draft || mover),
+  openSketch: () => editor?.feature ?? null,
   /** The part the last command or click worked on (null when there is none), and the part a new sketch would go into. */
   currentPart: () => (partById(store.state.doc, selectedPart) ? selectedPart : homePart()),
   /** What the person has clicked, and what their mouse last rested on. */

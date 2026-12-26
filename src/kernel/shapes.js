@@ -1,8 +1,10 @@
 import { kernel, scope, hashOf, listToArray, errorText, isFatal } from './occ.js';
 import { FeatureError } from '../core/errors.js';
 import { add, sub, mul, len, dot, unit } from '../core/vec.js';
-import { toWorld } from '../core/plane.js';
-import { loopArea, pieceMid, polygonOf } from '../sketch/geom2d.js';
+import * as Mat from '../core/mat.js';
+import { toWorld, canonicalFrame, toLocal } from '../core/plane.js';
+import { angle, distance, mod, loopArea, pieceMid, polygonOf } from '../sketch/geom2d.js';
+import { chainPieces } from '../export2d.js';
 import { sortLabels } from '../doc/refs.js';
 import { formatNumber } from '../core/num.js';
 
@@ -954,5 +956,123 @@ export function intersectSolids(shapeA, shapeB, { minVolume = 1e-3, mesh = true 
   } finally {
     shape?.delete();
     builder?.delete();
+  }
+}
+
+/**
+ * Extracts exact 2D contours (outer loop and inner hole loops in mm) of a planar face in its
+ * canonical 2D plane (looking onto the face from outside along -normal).
+ * Analytic LINE and CIRCLE/ARC edges stay exact; other curves (splines, ellipses) become fine
+ * 0.01 mm polylines. Optionally transforms 3D coordinates by a rigid world placement `matrix`.
+ */
+export function faceContours(face, matrix = null) {
+  if (face.geomType !== 'PLANE') {
+    throw new FeatureError(
+      'not-planar',
+      `Selected face is not flat (${String(face.geomType).toLowerCase()}): 2D export requires a flat face or a sketch.`
+    );
+  }
+  const { OC } = kernel(),
+    own = scope(),
+    tuple = (v) => {
+      const t = v.toTuple();
+      v.delete();
+      return t;
+    },
+    xyz = (p) => [p.X(), p.Y(), p.Z()],
+    moved = !!(matrix && !Mat.isIdentity(matrix)),
+    P = (p) => (moved ? Mat.point(matrix, p) : p),
+    D = (v) => (moved ? Mat.dir(matrix, v) : v);
+
+  try {
+    const n = unit(D(tuple(face.normalAt()))),
+      center = P(tuple(face.center)),
+      frame = canonicalFrame(n, dot(n, center)),
+      to2d = (p) => {
+        const [u, v] = toLocal(frame, P(p));
+        return [u, v];
+      };
+
+    const circleOf = (e) => {
+      const s = scope();
+      try {
+        const c = s(s(new OC.BRepAdaptor_Curve(e.wrapped)).Circle());
+        return { c: xyz(s(c.Location())), r: c.Radius() };
+      } catch {
+        return null;
+      } finally {
+        s.end();
+      }
+    };
+
+    const extractWire = (wire, role) => {
+      const pieces = [];
+      for (const e of wire.edges) {
+        own(e);
+        const kind = e.geomType;
+        if (kind === 'LINE') {
+          const a = to2d(tuple(e.startPoint)),
+            b = to2d(tuple(e.endPoint));
+          if (distance(a, b) > 1e-7) pieces.push({ kind: 'line', a, b });
+        } else if (kind === 'CIRCLE') {
+          const info = circleOf(e);
+          let c3 = info?.c,
+            r = info?.r;
+          if (!info && e.isClosed) {
+            const p0 = tuple(e.pointAt(0)),
+              p5 = tuple(e.pointAt(0.5));
+            c3 = mul(add(p0, p5), 0.5);
+            r = e.length / (2 * Math.PI);
+          }
+          if (c3 && r > 1e-7) {
+            const c = to2d(c3);
+            if (e.isClosed) {
+              pieces.push({ kind: 'circle', c, r, ccw: true });
+            } else {
+              const a = to2d(tuple(e.startPoint)),
+                b = to2d(tuple(e.endPoint)),
+                m = to2d(tuple(e.pointAt(0.5)));
+              if (distance(a, b) <= 1e-5 && e.length > Math.PI * r) {
+                pieces.push({ kind: 'circle', c, r, ccw: true });
+              } else {
+                const a0 = angle(c, a),
+                  am = angle(c, m),
+                  a1 = angle(c, b),
+                  ccw = mod(am - a0) < mod(a1 - a0);
+                pieces.push({ kind: 'arc', a, b, c, r, ccw });
+              }
+            }
+          }
+        } else {
+          // Non-analytic curve (ellipse, B-spline, Bezier, intersection curve): fine 2D polyline
+          OC.BRepLib.BuildCurves3d(e.wrapped);
+          const L = e.meshEdges({ tolerance: 0.01, angularTolerance: 0.05 }).lines;
+          let cur = null;
+          for (let i = 0; i + 5 < L.length; i += 6) {
+            const p0 = to2d([L[i], L[i + 1], L[i + 2]]),
+              p1 = to2d([L[i + 3], L[i + 4], L[i + 5]]);
+            if (distance(p0, p1) <= 1e-7) continue;
+            if (cur && distance(cur[cur.length - 1], p0) <= 1e-4) cur.push(p1);
+            else {
+              if (cur && cur.length >= 2) pieces.push({ kind: 'polyline', pts: cur });
+              cur = [p0, p1];
+            }
+          }
+          if (cur && cur.length >= 2) pieces.push({ kind: 'polyline', pts: cur });
+        }
+      }
+      return chainPieces(pieces).map((chain) => ({ role, pieces: chain }));
+    };
+
+    // face.outerWire() deletes the face it is called on (KERNEL_NOTES.md): always clone first.
+    const outerWire = own(face.clone().outerWire()),
+      fInner = own(face.clone()),
+      innerWires = fInner.innerWires().map((w) => own(w));
+
+    const loops = [...extractWire(outerWire, 'outer')];
+    for (const w of innerWires) loops.push(...extractWire(w, 'hole'));
+    return { loops, normal: n, center };
+  } finally {
+    own.end();
   }
 }

@@ -12,7 +12,8 @@
 // feature is tried as a preview first, as the dialogs do, and is only made part
 // of the document when the kernel could build it: a failed command changes nothing.
 import { addShapes, SHAPE_TYPES } from './shapes.js';
-import { findBody, findFace, findEdges, describeFaces, describeEdges, SIDE_NAMES } from './select.js';
+import { findBody, findFace, findEdges, describeFaces, describeEdges, sidesOf, SIDE_NAMES } from './select.js';
+import { sketchContours, contoursToDXF, contoursToSVG } from '../export2d.js';
 import { indexSketch, removeItems } from '../sketch/model.js';
 import { solveSketch, tryAddConstraint, setDimensions, analyseSketch } from '../sketch/solver.js';
 import { dimensionFrom } from '../sketch/measure.js';
@@ -377,12 +378,14 @@ export const TOOLS = [
   tool('cancel_edit', 'Closes a sketch or a feature dialog that is open in the page without keeping its changes. The commands that change the model need this to be closed.'),
   tool(
     'export',
-    'The model as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. Hidden parts are left out. Returned as text (step) or base64 (3mf, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
+    'The model or a 2D profile as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. "dxf" and "svg": 1:1 mm 2D contours (outer outline and inner holes) of a flat face or a sketch for laser cutting, vinyl cutting, waterjet or 2.5D CNC (ASCII DXF R12 on OUTER and HOLES layers; SVG with true mm width/height/viewBox, hairline strokes, no background). Hidden parts are left out of 3D formats. Returned as text (step, dxf, svg) or base64 (3mf, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
     {
-      format: str('Default "step".', { enum: ['3mf', 'step', 'stl', 'pdf'] }),
+      format: str('Default "step".', { enum: ['3mf', 'step', 'stl', 'pdf', 'dxf', 'svg'] }),
       drawing: str('For "pdf": the drawing, by id such as "d1" or by name. Left out: the newest drawing.'),
-      part: str('Only this part and what stands under it: an id, a name, or "this" (the part the person has selected). Left out: everything that is to be seen.'),
+      part: str('Only this part and what stands under it (for 3mf, stl, step): an id, a name, or "this" (the part the person has selected). Left out: everything that is to be seen.'),
       per_part: bool('For "stl" with several parts: a .zip with one STL file for each part, named after it.'),
+      face: { description: `For "dxf" or "svg": a flat face of a solid to export at 1:1 mm scale. ${FACE_ARG.description}` },
+      sketch: str('For "dxf" or "svg": a sketch to export at 1:1 mm scale, by feature id such as "f1", or "this" (the selected or currently open sketch).'),
       download: bool('true: browser download, or a private fileId while away. GET the same MCP endpoint with X-CoreCAD-File: <fileId>. Required over 64 KiB.'),
     }
   ),
@@ -2650,8 +2653,85 @@ export function createCommands(app) {
     async export(a) {
       await settled();
       const format = a.format ?? 'step';
-      if (!['3mf', 'step', 'stl', 'pdf'].includes(format)) throw Error('"format" is "3mf", "step", "stl" or "pdf". (The project itself is get_document.)');
+      if (!['3mf', 'step', 'stl', 'pdf', 'dxf', 'svg'].includes(format))
+        throw Error('"format" is "3mf", "step", "stl", "pdf", "dxf" or "svg". (The project itself is get_document.)');
       if (a.drawing !== undefined && format !== 'pdf') throw Error('"drawing" is for format "pdf".');
+      if ((a.face !== undefined || a.sketch !== undefined) && format !== 'dxf' && format !== 'svg')
+        throw Error('"face" and "sketch" are for 2D formats "dxf" and "svg".');
+      if (format === 'dxf' || format === 'svg') {
+        if (a.part !== undefined || a.per_part !== undefined)
+          throw Error('For 2D DXF/SVG export, give "face" or "sketch", not "part" or "per_part".');
+        if (a.face !== undefined && a.sketch !== undefined)
+          throw Error('Give either "face" or "sketch" for 2D export, not both.');
+        let loops, title, name;
+        const openSk = app.openSketch?.() ?? null;
+        const exportSketch = (sk) => {
+          const live = openSk && openSk.id === sk.id ? openSk : sk;
+          loops = sketchContours(live).loops;
+          title = `${doc().meta.name} - ${live.name}`;
+          name = app.filename({ meta: { name: title } }) + '.' + format;
+        };
+        const exportFace = async (body, face, matrix, partId) => {
+          const fInfo = topoOfBody(body).faces[face];
+          if (!fInfo?.plane)
+            throw Error(`Face ${face} of body ${body.id} is a ${fInfo?.kind ?? 'curved'} face, not a flat face: 2D export requires a flat face or a sketch.`);
+          const extracted = await store.kernel.faceContours(doc(), { body: body.id, face, matrix });
+          loops = extracted.loops;
+          const p = partById(doc(), partId ?? body.part),
+            placed = matrix ? { ...body, matrix } : body,
+            sideEntry = Object.entries(sidesOf(placed)).find(([, idx]) => idx === face),
+            faceLabel = sideEntry ? sideEntry[0] : `Face ${face}`;
+          title = `${doc().meta.name} - ${p?.name ?? body.id} - ${faceLabel}`;
+          name = app.filename({ meta: { name: title } }) + '.' + format;
+        };
+        if (a.sketch !== undefined) {
+          const sk = theirWord(a.sketch) && openSk ? openSk : sketchOf(a.sketch);
+          exportSketch(sk);
+        } else if (a.face !== undefined) {
+          const word = theirWord(a.face);
+          if (word) {
+            const hits = theirs(word, 'face');
+            if (hits.length > 1)
+              throw Error(`${hits.length} faces are selected (${hits.map((h) => `face ${h.index} of body ${h.body}`).join(', ')}): say which, as { "body": id, "face": index }.`);
+            const h = hits[0];
+            await exportFace(findBody(bodies(), h.body), h.index, h.matrix, h.part);
+          } else {
+            const found = findFace(bodies(), described(a.face), ctx());
+            await exportFace(found.body, found.face, found.body.matrix, found.body.part);
+          }
+        } else if (openSk) {
+          exportSketch(openSk);
+        } else {
+          const c = app.chosen(),
+            selFeat = c.feature ? featureById(doc(), c.feature) : null;
+          if (selFeat?.type === 'sketch') {
+            exportSketch(selFeat);
+          } else if (c.selected.length === 1 && c.selected[0].kind === 'face') {
+            const h = c.selected[0];
+            await exportFace(findBody(bodies(), h.body), h.index, h.matrix, h.part);
+          } else {
+            throw Error('For 2D DXF/SVG export, select a flat face or a sketch, or pass "face" (e.g. "top", "this", { "face": 0 }) or "sketch".');
+          }
+        }
+        const out = format === 'dxf' ? contoursToDXF(loops) : contoursToSVG(loops, { title }),
+          bytes = new TextEncoder().encode(out.text).length,
+          mime = format === 'svg' ? 'image/svg+xml' : 'application/dxf',
+          meta = {
+            format,
+            filename: name,
+            bytes,
+            width: round(out.width, 4),
+            height: round(out.height, 4),
+            outer: out.outer,
+            holes: out.holes,
+          };
+        if (a.download) {
+          app.download(new Blob([out.text], { type: mime }), name);
+          return { ...meta, downloaded: true };
+        }
+        if (bytes > 30e6) throw Error(`The file is ${Math.round(bytes / 1e6)} MB: too large to return; ask for download: true.`);
+        return { ...meta, text: out.text };
+      }
       if (format === 'pdf') {
         if (a.part !== undefined || a.per_part !== undefined) throw Error('A PDF is of a drawing: give "drawing", not "part" or "per_part".');
         const d = drawingOf(a.drawing),

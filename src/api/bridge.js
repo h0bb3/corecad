@@ -50,7 +50,7 @@ export const INSTRUCTIONS =
   'The user has the same in the page, and get_selection says how they are looking ("looking"): what they point at may be inside. ' +
   'import brings a STEP file in as a part of fixed geometry, or the parts of another CoreCAD project with their histories. ' +
   'Where the page has shared folders (list_shared is among the tools), projects are kept by link: list_shared looks, open_shared and save_shared open and save, and import with a link brings a shared file in as a linked import, kept as its file has it until update_import. A link is a key: pass on only links made for that (share_link). ' +
-  'set_color colours a part or single faces. For printing, export as "3mf": every part is then an object of its own in the slicer, with its name and colours. ' +
+  'set_color colours a part or single faces. For printing, export as "3mf": every part is then an object of its own in the slicer, with its name and colours. For laser cutting or 2.5D CNC, export a flat face or sketch as 1:1 mm "dxf" or "svg". ' +
   'CoreCAD is updated often: get_state says under "app" when a newer one is published, and reload_app loads it.';
 
 /** Where the relay is. ?bridge=ws://localhost:… overrides it, for development only: never another host. */

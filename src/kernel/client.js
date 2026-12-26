@@ -93,6 +93,8 @@ export function createKernel() {
     views: (doc, opts) => request('views', { doc, ...opts }).then((m) => m.views),
     /** Checks visible assembled solids for volumetric interference (engine.checkInterference). */
     checkInterference: (doc, opts = {}) => request('interference', { doc, ...opts }).then((m) => m.interference),
+    /** Exact 2D contours (outer + holes in mm) of a planar face on a built body (engine.faceContours). */
+    faceContours: (doc, opts) => request('faceContours', { doc, ...opts }).then((m) => m.contours),
     on(topic, fn) {
       if (!listeners.has(topic)) listeners.set(topic, new Set());
       listeners.get(topic).add(fn);

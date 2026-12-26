@@ -1088,7 +1088,8 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   each part instead.
 - `export { format: "step" }` has exact solids, named and coloured.
 - `export { format: "pdf", drawing }` is a drawing ([Drawings](#drawings-for-the-workshop)).
-- `export { part: "Plate" }` (with any of these formats) exports only that
+- `export { format: "dxf", face }` or `export { format: "svg", face }` (or `sketch` instead of `face`) exports the 1:1 mm 2D contours (outer outline and inner holes) of a flat face or a sketch for laser cutting, vinyl cutting, waterjet or 2.5D CNC. DXF uses ASCII R12 (`LINE`, `ARC`, `CIRCLE`, `POLYLINE`) on layers `OUTER` and `HOLES`; SVG uses true `mm` width, height and `viewBox` with hairline strokes and no background fill. Omit both `face` and `sketch` to use the currently selected flat face or sketch.
+- `export { part: "Plate" }` (with 3D formats) exports only that
   part and what stands under it; `part: "this"` the part the person has
   selected.
 - The project itself is `get_document`.
@@ -1144,7 +1145,7 @@ Arguments in brackets are optional.
 | `delete_part` | [part], [with_dependents] | Deletes a part with its history and what is under it. |
 | `undo`, `redo` | - | As the buttons. |
 | `cancel_edit` | - | Closes a sketch or dialog that is open in the page, discarding. |
-| `export` | [format], [drawing], [part], [per_part], [download] | 3MF (an object for each part, named and coloured), STL or STEP; a drawing as PDF. |
+| `export` | [format], [drawing], [part], [per_part], [face], [sketch], [download] | 3MF (an object for each part, named and coloured), STL or STEP; a drawing as PDF; a flat face or sketch as 1:1 mm 2D DXF (R12, `OUTER`/`HOLES` layers) or SVG. |
 | `screenshot` | [max], [dimensions], [drawing], [sheet] | The 3D view as it stands, as a PNG data URL, with the driving numbers on it if asked; or a sheet of a drawing. |
 | `set_view` | [view], [fit] | Turns the camera to a standard view and fits the model. |
 | `set_section` | plane, [at], [flip] | Cuts the model open along a plane to look inside, or (plane null) shows it whole again. |

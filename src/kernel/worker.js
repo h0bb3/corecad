@@ -29,6 +29,9 @@ async function drain() {
         } else if (job.type === 'interference') {
           const interference = await engine.checkInterference(job);
           postMessage({ type: 'interference', seq: job.seq, interference }, transfers(interference));
+        } else if (job.type === 'faceContours') {
+          const contours = await engine.faceContours(job);
+          postMessage({ type: 'faceContours', seq: job.seq, contours });
         }
       } catch (e) {
         if (e.during) {

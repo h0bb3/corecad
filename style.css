@@ -200,6 +200,50 @@ input[type='checkbox'] {
   margin-left: 15px;
   color: var(--accent);
 }
+.export-2d {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid light-dark(#d5e2de, #2c3e39);
+  border-radius: 7px;
+  background: light-dark(#f4f8f6, #1d2622);
+}
+.export-2d-head {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--accent);
+  margin-bottom: 5px;
+}
+.export-2d-status {
+  margin: 0 0 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: light-dark(#32494d, #bfd0d4);
+}
+.export-2d-hint {
+  color: light-dark(#5d7378, #91a2a7);
+}
+.export-2d-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.export-2d-actions button {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 13px;
+  border: 1px solid light-dark(#c5d7d2, #314640);
+  border-radius: 5px;
+  background: light-dark(#ffffff, #222e29);
+}
+.export-2d-actions button:hover:not(:disabled) {
+  border-color: light-dark(#9ab8b0, #46635b);
+  background: light-dark(#edf6f2, #293832);
+}
+.export-2d-actions button:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
 .icon-button {
   min-width: 30px;
   font-size: 18px;

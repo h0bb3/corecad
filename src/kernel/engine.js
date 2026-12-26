@@ -6,7 +6,7 @@ import { evaluate, emptyState } from './features.js';
 import { packBody, topoOf } from './topo.js';
 import { weld, package3mf } from './threemf.js';
 import { zip } from '../core/zip.js';
-import { dispose, movedShape, bounds, intersectSolids } from './shapes.js';
+import { dispose, movedShape, bounds, intersectSolids, faceContours } from './shapes.js';
 import { MIN_INTERFERENCE_VOLUME, boxesOverlap, sortInterferences } from '../view/interference.js';
 import { kernel, heapBytes, errorText, isFatal, scope } from './occ.js';
 import { gunzipText } from '../core/pack.js';
@@ -602,6 +602,21 @@ export function createEngine(post) {
       pinned.clear();
       lastBodies = [];
       collect();
+    },
+    /**
+     * Exact 2D contours (outer loop and inner holes in mm) of a planar face on a built body,
+     * projected into the face's canonical local 2D plane.
+     */
+    async faceContours(job) {
+      const { doc, features, bodies } = await rebuild({ ...job, count: undefined, roll: null }, true);
+      if (features.some((f) => f.status === 'error'))
+        throw Error('Resolve failed features before exporting.');
+      const entry = bodies.find((b) => b.body.id === job.body);
+      if (!entry) throw Error(`Body "${job.body}" was not found in the built model.`);
+      const face = entry.body.faces[job.face];
+      if (!face) throw Error(`Body ${job.body} has no face ${job.face} (it has ${entry.body.faces.length}).`);
+      const matrix = job.matrix ?? worldOf(doc).get(entry.part) ?? null;
+      return faceContours(face, matrix);
     },
   };
 }

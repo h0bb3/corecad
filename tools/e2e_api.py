@@ -212,6 +212,14 @@ def run(p, url='index.html?test=1'):
     assert step_file['text'].startswith('ISO-10303-21') and step_file['bytes'] > 5000, step_file['text'][:40]
     stl = base64.b64decode(call('export', format='stl')['base64'])
     assert len(stl) == 84 + 50 * int.from_bytes(stl[80:84], 'little') and len(stl) > 5000
+    dxf_face = call('export', format='dxf', face='top')
+    assert dxf_face['format'] == 'dxf' and dxf_face['outer'] == 1 and dxf_face['holes'] == 2 and 'AC1009' in dxf_face['text'] and 'OUTER' in dxf_face['text'] and 'HOLES' in dxf_face['text'], dxf_face
+    near(dxf_face['width'], 80, 0.01, 'dxf face width')
+    near(dxf_face['height'], 40, 0.01, 'dxf face height')
+    svg_sketch = call('export', format='svg', sketch=sketch1)
+    assert svg_sketch['format'] == 'svg' and 'width="80mm"' in svg_sketch['text'] and 'height="40mm"' in svg_sketch['text'] and 'viewBox="0 0 80 40"' in svg_sketch['text']
+    fails('export', 'not both', format='dxf', face='top', sketch=sketch1)
+    fails('export', 'for 2d formats', format='step', face='top')
     project = call('get_document')
     assert project['format'] == 'corecad' and len(project['features']) == len(call('get_state')['features'])
     fails('export', 'get_document', format='corecad')
@@ -1810,7 +1818,7 @@ def run(p, url='index.html?test=1'):
     assert names == COMMANDS, sorted(set(names) ^ set(COMMANDS))
     takes = p.js('Object.fromEntries(corecad.tools.map(t => [t.name, Object.keys(t.input.properties)]))')
     assert takes['add_part'] == [] and takes['add_group'] == [] and takes['copy_part'] == ['part', 'linked'] and takes['add_sketch'] == ['plane', 'part', 'offset'], takes
-    assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing', 'sheet'] and takes['export'] == ['format', 'drawing', 'part', 'per_part', 'download'], takes
+    assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing', 'sheet'] and takes['export'] == ['format', 'drawing', 'part', 'per_part', 'face', 'sketch', 'download'], takes
     assert [t for t in names if 'name' in takes[t] and t not in SHARED] == ['new_document', 'edit_document', 'set_number', 'edit_feature', 'edit_part', 'edit_drawing'], 'a name is given in one place (a named number is known by it)'
     assert [t for t in SHARED if 'name' in takes[t]] == ['add_shared_folder', 'save_shared', 'edit_shared'], 'a shared folder or file is named where it is made, and renamed'
     assert [t for t in names if 'description' in takes[t]] == ['edit_document', 'set_number', 'edit_feature', 'edit_part', 'add_revision'], "a description is given where the name is (a revision has one too: what changed)"
