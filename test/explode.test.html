@@ -1,0 +1,162 @@
+<!doctype html><meta charset="utf-8"><title>Exploded view</title><script type="module">
+import { test, eq, ok, near, run } from './harness.js';
+import * as Mat from '../src/core/mat.js';
+import {
+  DEFAULT_EXPLODE,
+  clampExplode,
+  explodeUnits,
+  canExplode,
+  explodeOffsets,
+  applyExplode,
+} from '../src/view/explode.js';
+
+const boxBody = (id, part, lo, hi, matrix = Mat.IDENTITY) => ({
+  id,
+  part,
+  bbox: [lo, hi],
+  matrix,
+});
+
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+test('clampExplode bounds values cleanly to 0..100', () => {
+  eq(DEFAULT_EXPLODE, 50);
+  eq(clampExplode(-10), 0);
+  eq(clampExplode(0), 0);
+  eq(clampExplode(50), 50);
+  eq(clampExplode(150), 100);
+  eq(clampExplode(NaN), 0);
+  eq(clampExplode(null), 0);
+});
+
+test('Single part or multi-body single part cannot explode', () => {
+  const doc = { parts: [{ id: 'o1', name: 'Plate', parent: null }] };
+  const solids = [
+    boxBody('b1', 'o1', [0, 0, 0], [10, 10, 10]),
+    boxBody('b2', 'o1', [20, 0, 0], [30, 10, 10]),
+  ];
+  eq(canExplode(doc, []), false);
+  eq(canExplode(doc, solids), false);
+  eq(explodeOffsets(doc, solids, 50).size, 0);
+});
+
+test('Top-level parts separate proportionally along assembly-center vectors, keeping children together', () => {
+  // Stacked along Z like an engine: Base, Middle, Top (with child Cap under Top)
+  const doc = {
+    parts: [
+      { id: 'o1', name: 'Base', parent: null },
+      { id: 'o2', name: 'Middle', parent: null },
+      { id: 'o3', name: 'Top', parent: null },
+      { id: 'o4', name: 'Cap', parent: 'o3' },
+    ],
+  };
+  const solids = [
+    boxBody('b1', 'o1', [-10, -10, 0], [10, 10, 10]), // center z=5
+    boxBody('b2', 'o2', [-10, -10, 20], [10, 10, 40]), // center z=30 (exact assembly center!)
+    boxBody('b3', 'o3', [-10, -10, 40], [10, 10, 50]), // Top+Cap combined z=40..60 -> center z=50
+    boxBody('b4', 'o4', [-10, -10, 50], [10, 10, 60]),
+  ];
+  ok(canExplode(doc, solids));
+  eq(explodeUnits(doc, solids).length, 3);
+
+  // At 0%, no offset
+  eq(explodeOffsets(doc, solids, 0).size, 0);
+
+  // At 50% and 100%, offsets scale linearly
+  const off50 = explodeOffsets(doc, solids, 50);
+  const off100 = explodeOffsets(doc, solids, 100);
+
+  // Middle sits at assembly center (0, 0, 30) -> stays fixed as base part
+  eq(off50.get('o2'), [0, 0, 0]);
+  eq(off100.get('o2'), [0, 0, 0]);
+
+  // Base moves down (-Z), Top and its child Cap share the exact same upward (+Z) shift
+  ok(off50.get('o1')[2] < -10, 'Base moves along -Z');
+  ok(off50.get('o3')[2] > 10, 'Top moves along +Z');
+  eq(off50.get('o4'), off50.get('o3'), 'Child moves together with top-level parent');
+  near(off100.get('o1')[2], off50.get('o1')[2] * 2, 1e-6);
+  near(off100.get('o3')[2], off50.get('o3')[2] * 2, 1e-6);
+  near(off50.get('o1')[0], 0, 1e-9);
+  near(off50.get('o1')[1], 0, 1e-9);
+
+  // applyExplode returns new bodies without mutating originals
+  const origMatrix = [...solids[0].matrix];
+  const moved = applyExplode(solids, off50);
+  eq(solids[0].matrix, origMatrix, 'original matrix untouched');
+  near(moved[0].matrix[11], off50.get('o1')[2], 1e-9);
+  near(moved[2].matrix[11], off50.get('o3')[2], 1e-9);
+  near(moved[3].matrix[11], off50.get('o3')[2], 1e-9);
+});
+
+test('Collinear parts on the same side of center separate from each other', () => {
+  const doc = {
+    parts: [
+      { id: 'o1', name: 'Bottom', parent: null },
+      { id: 'o2', name: 'MidHigh', parent: null },
+      { id: 'o3', name: 'Top', parent: null },
+    ],
+  };
+  const solids = [
+    boxBody('b1', 'o1', [-5, -5, 0], [5, 5, 10]), // z=5
+    boxBody('b2', 'o2', [-5, -5, 60], [5, 5, 70]), // z=65
+    boxBody('b3', 'o3', [-5, -5, 90], [5, 5, 100]), // z=95
+  ];
+  const off = explodeOffsets(doc, solids, 100);
+  // Both MidHigh and Top are above center (z=50), and Top must move further than MidHigh
+  ok(off.get('o2')[2] > 0);
+  ok(off.get('o3')[2] > off.get('o2')[2] + 10, 'collinear outer part separates from inner part');
+});
+
+test('Concentric parts at the exact same center still separate deterministically', () => {
+  const doc = {
+    parts: [
+      { id: 'o1', name: 'Shell', parent: null },
+      { id: 'o2', name: 'Core', parent: null },
+      { id: 'o3', name: 'Pin', parent: null },
+    ],
+  };
+  const solids = [
+    boxBody('b1', 'o1', [-20, -20, -20], [20, 20, 20]),
+    boxBody('b2', 'o2', [-10, -10, -10], [10, 10, 10]),
+    boxBody('b3', 'o3', [-4, -4, -4], [4, 4, 4]),
+  ];
+  const off = explodeOffsets(doc, solids, 100);
+  eq(off.get('o1'), [0, 0, 0], 'first concentric part remains at center');
+  ok(dist(off.get('o1'), off.get('o2')) > 10, 'second concentric part shifts away');
+  ok(dist(off.get('o1'), off.get('o3')) > 10, 'third concentric part shifts away');
+  ok(dist(off.get('o2'), off.get('o3')) > 20, 'second and third move along opposite stable axes');
+});
+
+test('Single enclosing group descends to its members; single parent with child separates them', () => {
+  const groupedDoc = {
+    parts: [
+      { id: 'g1', name: 'Assembly', parent: null, group: true },
+      { id: 'o1', name: 'Left', parent: 'g1' },
+      { id: 'o2', name: 'Right', parent: 'g1' },
+    ],
+  };
+  const groupedSolids = [
+    boxBody('b1', 'o1', [-20, -5, 0], [-2, 5, 10]),
+    boxBody('b2', 'o2', [2, -5, 0], [20, 5, 10]),
+  ];
+  ok(canExplode(groupedDoc, groupedSolids));
+  const goff = explodeOffsets(groupedDoc, groupedSolids, 50);
+  ok(goff.get('o1')[0] < 0 && goff.get('o2')[0] > 0);
+
+  const parentChildDoc = {
+    parts: [
+      { id: 'o1', name: 'Box', parent: null },
+      { id: 'o2', name: 'Lid', parent: 'o1' },
+    ],
+  };
+  const pcSolids = [
+    boxBody('b1', 'o1', [-10, -10, 0], [10, 10, 10]),
+    boxBody('b2', 'o2', [-10, -10, 10], [10, 10, 14]),
+  ];
+  ok(canExplode(parentChildDoc, pcSolids));
+  const pcoff = explodeOffsets(parentChildDoc, pcSolids, 50);
+  ok(pcoff.get('o2')[2] > pcoff.get('o1')[2]);
+});
+
+run();
+</script>

@@ -846,7 +846,7 @@ main {
 }
 .context-note {
   position: absolute;
-  top: calc(63px + var(--alone, 0px));
+  top: calc(63px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px));
   left: 21px;
   font-size: 11px;
   color: light-dark(#6b8580, #839e98);
@@ -1819,18 +1819,36 @@ main {
   font-size: 11px;
   padding: 3px 5px;
 }
-#viewport.sectioning .context-note {
-  top: calc(100px + var(--alone));
-}
 #viewport {
   --alone: 0px;
+  --section: 0px;
+  --explode: 0px;
 }
 #viewport.one-alone {
   --alone: 38px;
 }
+#viewport.sectioning {
+  --section: 48px;
+}
+#viewport.exploding {
+  --explode: 48px;
+}
 .alonebar {
   top: 56px;
   flex-wrap: nowrap;
+}
+.explodebar {
+  top: calc(56px + var(--alone, 0px) + var(--section, 0px));
+  flex-wrap: nowrap;
+}
+.explodebar .bar-pct {
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  padding-right: 4px;
+  white-space: nowrap;
+  font-weight: 500;
+  color: light-dark(#264d4a, #aed8d4);
 }
 .alonebar .bar-label {
   overflow: hidden;
@@ -1866,6 +1884,12 @@ main {
   .sectionbar .bar-group {
     flex: 1 1 100%;
   }
+  .explodebar .bar-group {
+    flex: 1 1 auto;
+  }
+  .explodebar button {
+    flex: none;
+  }
   .sectionbar button {
     min-height: 32px;
     padding: 5px 10px;
@@ -1876,14 +1900,17 @@ main {
   .sectionbar .bar-field {
     margin-right: auto;
   }
-  #viewport.sectioning .context-note {
-    top: calc(140px + var(--alone));
-  }
   .alonebar {
     right: auto;
   }
   #viewport.one-alone {
     --alone: 46px;
+  }
+  #viewport.sectioning {
+    --section: 90px;
+  }
+  #viewport.exploding {
+    --explode: 48px;
   }
 }
 .dim-input {
@@ -2475,14 +2502,14 @@ main {
   .sectionbar {
     top: calc(43px + var(--alone, 0px));
   }
+  .explodebar {
+    top: calc(43px + var(--alone, 0px) + var(--section, 0px));
+  }
   .alonebar {
     top: 43px;
   }
   .context-note {
-    top: calc(47px + var(--alone, 0px));
-  }
-  #viewport.sectioning .context-note {
-    top: calc(87px + var(--alone));
+    top: calc(47px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px));
   }
   .panel {
     top: 43px;
@@ -2491,19 +2518,13 @@ main {
   .example-note {
     bottom: 6px;
     padding: 7px 34px 7px 12px;
-    max-height: calc(100% - 50px);
+    max-height: calc(100% - 50px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px));
     overflow-y: auto;
-  }
-  #viewport.sectioning .example-note {
-    max-height: calc(100% - 95px);
   }
 }
 @media (max-width: 560px) and (max-height: 440px) {
-  #viewport.sectioning .context-note {
-    top: calc(127px + var(--alone));
-  }
-  #viewport.sectioning .example-note {
-    max-height: calc(100% - 131px);
+  .example-note {
+    max-height: calc(100% - 51px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px));
   }
 }
 /* Folders: the explorer of shared folders and files (src/share/explorer.js). */

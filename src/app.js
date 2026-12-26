@@ -50,6 +50,7 @@ import { sizeOf, spansOf, between, total, boxOf } from './api/measure3d.js';
 import { dimensionsOf } from './api/dimensions.js';
 import { pill, pillWidth, line as inkLine, inBox, INK, kindOf, between2, beside } from './view/annotate.js';
 import { checkSection, halfSpace, sectionText, sectionAxis, reachAlong, SECTION_PLANES } from './view/section.js';
+import { DEFAULT_EXPLODE, clampExplode, canExplode, explodeOffsets, applyExplode } from './view/explode.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
@@ -204,7 +205,9 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   sectionDrag = null, // the arrow on the cut, while it is dragged: { s0, at0, anchor, dir, sign }
   sectionHot = false, // the mouse is on that arrow
   alone = null, // one part shown by itself (setAlone): { part, opened, known, camera, section }
-  aloneChanged = false; // another part is alone, or none, since the picture was last made
+  aloneChanged = false, // another part is alone, or none, since the picture was last made
+  explode = null, // exploded view amount 0..100 (null when off; never in document, Undo or CAD exports)
+  explodeMap = new Map(); // partId -> [dx, dy, dz] world translation for the current scene
 const REST_MS = 300; // how long the mouse must stay on something for it to be what the person points at
 const collapsed = new Set(); // the parts whose history is folded away in the browser
 /** The parts with something to fold away: a history, or what is in a group. */
@@ -545,7 +548,7 @@ function shownDimensions() {
   }
   return features.filter(built).flatMap((f) => {
     const sketch = f.type === 'sketch' ? f : ['extrude', 'revolve'].includes(f.type) ? featureById(d, f.sketch) : null;
-    return dimensionsOf(f, { frame: sketch ? sketchFrame(sketch) : null, matrix: placementOf(f.part), sketch });
+    return dimensionsOf(f, { frame: sketch ? sketchFrame(sketch) : null, matrix: explodeMatrix(f.part, placementOf(f.part)), sketch });
   });
 }
 const labelAt = (p) => dimLabels.findLast((l) => inBox(l.box, p)) ?? null;
@@ -811,6 +814,7 @@ function renderToggles() {
   id('measure').classList.toggle('on', measureOn);
   id('section').classList.toggle('on', !!section);
   id('xray').classList.toggle('on', xray);
+  id('explode').classList.toggle('on', explode !== null);
   id('joints').classList.toggle('on', jointsAll);
   // the same switches on the plate under the model in a headset (view/xr.js); Joints where there are joints
   view.xr.menu([
@@ -852,6 +856,64 @@ function setXray(on) {
   renderToggles();
   return xray;
 }
+/** World translation [dx, dy, dz] applied to `pid` in the current exploded view, or null when unshifted. */
+function explodeShift(pid) {
+  const off = explode !== null && !editor ? explodeMap.get(pid) : null;
+  return off && (off[0] !== 0 || off[1] !== 0 || off[2] !== 0) ? off : null;
+}
+/** Translates world matrix `m` by `pid`'s explode offset when Explode is active. */
+function explodeMatrix(pid, m) {
+  const off = explodeShift(pid);
+  return off ? Mat.mul(Mat.shift(off), m) : m;
+}
+/** Clears exploded view state without refreshing the scene (caller refreshes). */
+function clearExplodeState() {
+  if (explode === null) return false;
+  explode = null;
+  explodeMap = new Map();
+  renderToggles();
+  renderExplodeBar();
+  return true;
+}
+/**
+ * Turns the exploded view on (0..100%), changes its amount, or (null) puts the parts back together.
+ * Pure display setting: never saved in the project, never in Undo, never affects STL/STEP/3MF exports.
+ */
+function setExplode(next, { fit = false } = {}) {
+  if (next === null || next === false) {
+    if (!clearExplodeState()) return null;
+    refreshScene();
+    return null;
+  }
+  const d = viewDoc(),
+    raw = shownScene(store.state.build?.bodies ?? [], d);
+  if (alone || editor || !canExplode(d, raw)) return null;
+  const was = explode;
+  explode = Math.round(clampExplode(next));
+  renderToggles();
+  renderExplodeBar();
+  refreshScene();
+  if (fit && was === null) view.fit();
+  return explode;
+}
+/** Compact slider bar under the view bar (or under the cut bar) while Explode is on. */
+function renderExplodeBar() {
+  const bar = id('explodebar'),
+    on = explode !== null && !editor;
+  id('viewport').classList.toggle('exploding', on);
+  bar.hidden = !on;
+  if (!on) return;
+  // Built once while open so dragging the slider never replaces it mid-drag.
+  setHTML(
+    'explodebar',
+    `<span class="bar-group"><span class="bar-label">Explode</span><input id="explode-slider" type="range" min="0" max="100" step="1" aria-label="Explode amount" title="How far apart the parts are pulled, from 0% to 100%"><span id="explode-pct" class="bar-pct"></span></span><button data-action="explode-off" title="Put the parts back together">Whole</button>`
+  );
+  id('explode-slider').value = String(explode);
+  id('explode-pct').textContent = `${explode}%`;
+}
+id('explodebar').addEventListener('input', (e) => {
+  if (e.target.id === 'explode-slider' && explode !== null) setExplode(+e.target.value);
+});
 /** The half that is nearer the eye is the one to take away: the cut then faces the person. */
 function flipFor(plane) {
   return VM.basis(view.view).back[SECTION_PLANES[plane]] < 0;
@@ -983,6 +1045,7 @@ function setAlone(pid) {
     toast(store.state.busy ? 'The model is still being built.' : `${partById(d, pid)?.name ?? 'This part'} has no solid to show.`);
     return;
   }
+  clearExplodeState();
   aloneChanged = true;
   view.hover(null);
   refreshScene();
@@ -1073,6 +1136,7 @@ function looking() {
     section: section && !editor ? { ...section, text: sectionText(section) } : null,
     xray: xray && !editor,
     ...(alone ? { alone: { part: alone.part, name: partById(viewDoc(), alone.part)?.name } } : {}),
+    ...(explode !== null && !editor ? { explode } : {}),
   };
 }
 // ------------------------------------------------------------------ joints, moved by hand
@@ -1099,9 +1163,12 @@ function shownMiddle(pid, d) {
  *  axis from the part's middle (slider), which goes with it as it slides. */
 function jointInSpace(d, p, own) {
   const { through, along } = axisInSpace(d, p),
-    middle = shownMiddle(p.id, d) ?? through,
+    off = explodeShift(p.id),
+    t = off ? VM.add(through, off) : through,
+    rawMid = shownMiddle(p.id, d),
+    middle = (rawMid ? (off ? VM.add(rawMid, off) : rawMid) : null) ?? t,
     turn = p.joint.type === 'revolute',
-    at = !turn ? middle : jointDrag?.id === p.id && jointDrag.at ? jointDrag.at : VM.add(through, VM.mul(along, VM.dot(VM.sub(middle, through), along)));
+    at = !turn ? middle : jointDrag?.id === p.id && jointDrag.at ? jointDrag.at : VM.add(t, VM.mul(along, VM.dot(VM.sub(middle, t), along)));
   return { part: p.id, name: p.name, type: p.joint.type, at, along, value: p.joint.value, own };
 }
 /** The joints whose handles are shown, the chosen part's own first: its and those of the parts under it,
@@ -1271,10 +1338,12 @@ function drawPins(ctx) {
   for (const x of pins) {
     const g = pinGap(d, x);
     if (!g) continue;
-    const reach = 40 * view.mmPerPx,
-      c = VM.project(view.view, view.vp, g.through),
-      a = VM.project(view.view, view.vp, VM.add(g.through, VM.mul(g.along, -reach))),
-      b = VM.project(view.view, view.vp, VM.add(g.through, VM.mul(g.along, reach)));
+    const off = explodeShift(x.id),
+      through = off ? VM.add(g.through, off) : g.through,
+      reach = 40 * view.mmPerPx,
+      c = VM.project(view.view, view.vp, through),
+      a = VM.project(view.view, view.vp, VM.add(through, VM.mul(g.along, -reach))),
+      b = VM.project(view.view, view.vp, VM.add(through, VM.mul(g.along, reach)));
     ctx.globalAlpha = 0.9;
     ctx.setLineDash([]);
     ctx.beginPath();
@@ -1409,10 +1478,12 @@ function viewDoc() {
     : store.state.doc;
 }
 const usedParts = () => new Map(Object.entries(store.state.build?.used ?? {}));
-/** What is drawn of `bodies`: each where it stands, the selected part marked when there are several. */
+/** What is drawn of `bodies`: each where it stands (shifted when Explode is on), the selected part marked when there are several. */
 function sceneFor(bodies, d = viewDoc()) {
-  const mark = !editor && !draft && d.parts.length > 1 && selectedPart !== alone?.part ? selectedPart : null;
-  return shownScene(bodies ?? [], d).map((b) => {
+  const mark = !editor && !draft && d.parts.length > 1 && selectedPart !== alone?.part ? selectedPart : null,
+    raw = shownScene(bodies ?? [], d),
+    offsets = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map();
+  return applyExplode(raw, offsets).map((b) => {
     const look = appearanceOf(d, b, b.mesh.faces);
     return { ...b, color: look.color, faceColors: look.faces, ...(b.part === mark ? { chosen: true } : {}) };
   });
@@ -1437,16 +1508,23 @@ function refreshScene() {
   const changed = aloneChanged;
   const b = store.state.build,
     d = viewDoc(),
-    shown = sceneFor(b?.bodies, d),
-    type = draft?.feature.type;
+    raw = shownScene(b?.bodies ?? [], d),
+    can = !alone && !editor && canExplode(d, raw);
+  if (explode !== null && !can) clearExplodeState();
+  explodeMap = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map();
+  if (id('explode').hidden !== !can) id('explode').hidden = !can;
+  const shown = sceneFor(b?.bodies, d),
+    type = draft?.feature.type,
+    originM = selectedPart && !editor ? worldOf(d).get(selectedPart) : null;
   view.setBodies(
     shown,
-    ['extrude', 'combine'].includes(type) && b?.tool ? { ...b.tool, matrix: placementOf(b.tool.part, d) } : null,
+    ['extrude', 'combine'].includes(type) && b?.tool ? { ...b.tool, matrix: explodeMatrix(b.tool.part, placementOf(b.tool.part, d)) } : null,
     ['fillet', 'chamfer', 'hole'].includes(type) ? sceneFor(b?.before ?? b?.bodies, d) : shown,
     mover ? ghostsOf(d, mover.id, b?.bodies ?? []) : []
   );
-  view.origin(selectedPart && !editor ? worldOf(d).get(selectedPart) : null);
+  view.origin(originM ? explodeMatrix(selectedPart, originM) : null);
   renderSectionBar(); // the slider reaches over the model as it is now
+  renderExplodeBar();
   renderMetrics();
   if (changed) dropUnseen();
 }
@@ -2126,7 +2204,8 @@ function drawNotes(ctx) {
     narrow = vp.w < 520,
     rows = notesNow().filter(({ note }) => (note.status === 'open' || notesResolved || note.id === selectedNote) && !aside(note.target.part));
   const items = rows.flatMap(({ note, now }) => {
-    const s = view.project(now.world);
+    const off = explodeShift(note.target.part),
+      s = view.project(off ? VM.add(now.world, off) : now.world);
     if (!Number.isFinite(s[0]) || !Number.isFinite(s[1])) return [];
     const words = excerpt(note.text, narrow ? 18 : 30);
     return [{ id: note.id, at: [s[0], s[1]], w: bubbleWidth(ctx, noteNumber(note), words), words, note, now }];
@@ -2182,9 +2261,11 @@ function lookAtNote(nid) {
     endAlone(false);
     refreshScene();
   }
-  const c = row.note.camera;
-  if (c) view.view = { ...view.view, target: [...row.now.world], quat: [...c.quat], dist: c.dist, fov: c.fov ?? view.view.fov, ortho: !!c.ortho };
-  else view.view = { ...view.view, target: [...row.now.world] };
+  const off = explodeShift(row.note.target.part),
+    target = off ? VM.add(row.now.world, off) : [...row.now.world],
+    c = row.note.camera;
+  if (c) view.view = { ...view.view, target, quat: [...c.quat], dist: c.dist, fov: c.fov ?? view.view.fov, ortho: !!c.ortho };
+  else view.view = { ...view.view, target };
   renderBrowser();
   view.dirty();
 }
@@ -2547,6 +2628,7 @@ store.subscribe((state) => {
       id('context-note').textContent = '';
     }
     if (modal?.note) closeModal();
+    if (clearExplodeState()) refreshScene();
   } else {
     if (selectedNote && !noteById(state.doc, selectedNote)) selectedNote = null;
     // Undo can remove the note and let the next one reuse its id.
@@ -2615,6 +2697,7 @@ store.subscribe((state) => {
 function enterSketch(plane, existing = null) {
   if (editor || draft || mover) return;
   colouring = false;
+  if (explode !== null) setExplode(null);
   let doc = store.state.doc,
     feature,
     index,
@@ -3715,6 +3798,7 @@ async function openExample(first = false) {
 function startMove(pid) {
   if (editor || draft || mover) return;
   colouring = false;
+  clearExplodeState();
   const d = store.state.doc,
     p = partById(d, pid);
   if (!p) {
@@ -4085,6 +4169,19 @@ const actions = {
   xray: () => {
     setXray(!xray);
     if (xray) toast('See-through. Every edge shows and can be ' + (byFinger ? 'tapped.' : 'clicked; Shift-click a second one for the distance between them.'));
+  },
+  explode: () => {
+    if (explode !== null) setExplode(null);
+    else {
+      if (openSheet) showSheet(null);
+      if (setExplode(DEFAULT_EXPLODE, { fit: true }) !== null) {
+        toast('Exploded view. Drag the slider to pull parts apart; nothing in the model or exports changes.');
+      }
+    }
+  },
+  'explode-off': () => {
+    setExplode(null);
+    view.canvas.focus({ preventScroll: true });
   },
   xr: () => {
     if (view.xr.active) return view.xr.exit();
