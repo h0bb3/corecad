@@ -1,0 +1,89 @@
+<!doctype html><meta charset="utf-8"><title>Print bed</title><script type="module">
+import { test, eq, ok, near, run } from './harness.js';
+import * as Mat from '../src/core/mat.js';
+import { combinedBox } from '../src/doc/properties.js';
+import {
+  PRINTERS,
+  DEFAULT_PRINTBED,
+  MIN_BED,
+  MAX_BED,
+  validBedSize,
+  parsePrintbedPref,
+  serializePrintbedPref,
+  resolvePrinter,
+  bedBox,
+  checkFit,
+  formatFit,
+  printbedFor,
+  bedLines,
+} from '../src/view/printbed.js';
+
+const box = (lo, hi) => ({ lo, hi, size: hi.map((v, i) => v - lo[i]) });
+
+test('Printers have the build volumes their makers give', () => {
+  eq(PRINTERS.map((p) => p.size.join('x')).join(' '), '180x180x180 256x256x256 250x210x220');
+  eq(resolvePrinter({ id: 'mk4' }).name, 'Prusa MK4');
+});
+
+test('A stored preference is taken only when it is whole', () => {
+  eq(JSON.stringify(parsePrintbedPref(null)), JSON.stringify(DEFAULT_PRINTBED));
+  eq(JSON.stringify(parsePrintbedPref('{broken')), JSON.stringify(DEFAULT_PRINTBED));
+  eq(parsePrintbedPref({ id: 'nope' }).id, DEFAULT_PRINTBED.id);
+  for (const custom of [[1, 2], [100, 100, MAX_BED + 1], [100, 'x', 100], [100, MIN_BED - 1, 100], 'abc'])
+    eq(parsePrintbedPref({ id: 'custom', custom }).custom.join(), DEFAULT_PRINTBED.custom.join());
+  const kept = parsePrintbedPref(serializePrintbedPref({ id: 'custom', custom: [300, 310.5, 400] }));
+  eq(kept.id, 'custom');
+  eq(resolvePrinter(kept).size.join(), '300,310.5,400');
+  ok(validBedSize(MIN_BED) && validBedSize(MAX_BED) && !validBedSize(null) && !validBedSize(NaN) && !validBedSize(9.99));
+});
+
+test('The bed is centred under the model with its floor at the lowest point', () => {
+  const b = bedBox(box([100, -40, -7], [140, 0, 53]), [180, 200, 220]);
+  eq(b.lo.join(), '30,-120,-7');
+  eq(b.hi.join(), '210,80,213');
+});
+
+test('Fits, and by how much each axis exceeds', () => {
+  const S = [250, 210, 220];
+  ok(checkFit([250, 210, 220], S).fits, 'exactly as big fits');
+  ok(checkFit([250.004, 210, 220], S).fits, 'the rounding of a mesh is not an excess');
+  ok(!checkFit([250.01, 210, 220], S).fits, 'the least excess that is written is one');
+  eq(formatFit(checkFit([250, 210, 220], S)), 'Fits');
+  const over = checkFit([262.4, 100, 225], S);
+  eq(over.axes.join(), 'X,Z');
+  near(over.over[0], 12.4, 1e-9);
+  eq(over.over[1], 0);
+  eq(formatFit(over), 'Exceeds by X 12.4, Z 5 mm');
+  eq(over.turned, false);
+  eq(checkFit([200, 240, 50], S).turned, true, 'fits after a quarter turn on the plate');
+  eq(checkFit([100, 100, 50], S).turned, false, 'nothing to turn when it fits');
+});
+
+test('A tilted solid is measured by its own points, not by its turned box', () => {
+  // an octahedron with its corners 10 from the middle; turned 45 deg about Z it is 14.14 wide, its box would be 28.28
+  const P = [10, 0, 0, -10, 0, 0, 0, 10, 0, 0, -10, 0, 0, 0, 10, 0, 0, -10],
+    c = Math.SQRT1_2,
+    body = { bbox: [[-10, -10, -10], [10, 10, 10]], mesh: { positions: new Float32Array(P) }, matrix: [c, -c, 0, 5, c, c, 0, 0, 0, 0, 1, 20] },
+    r = printbedFor(combinedBox([body]), { id: '180' });
+  near(r.model[0], 20 * c, 1e-5);
+  near(r.lo[2], 10, 1e-5);
+  near((r.lo[0] + r.hi[0]) / 2, 5, 1e-5);
+  ok(r.fits);
+  eq(printbedFor(combinedBox([]), { id: '180' }), null);
+});
+
+test('Grid lines every 10 mm from the middle, the heavier every 50 mm, none outside the plate', () => {
+  const b = { lo: [-128, -128, 3], hi: [128, 128, 259] },
+    l = bedLines(b),
+    n = (a) => a.length / 6;
+  eq(n(l.minor), 2 * (25 - 5), 'lines at -120..120 but every fifth');
+  eq(n(l.major), 2 * 5 + 4, 'lines at -100..100, and the edge');
+  for (const a of [l.minor, l.major])
+    for (let i = 0; i < a.length; i += 3) ok(Math.abs(a[i]) <= 128 && Math.abs(a[i + 1]) <= 128 && a[i + 2] === 3);
+  eq(l.frame.map(n).join(), '2,2,4');
+  // a side of a whole number of steps: the edge is drawn once
+  eq(n(bedLines({ lo: [-50, -50, 0], hi: [50, 50, 10] }).major), 2 + 4);
+});
+
+run();
+</script>

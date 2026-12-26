@@ -63,6 +63,7 @@ import {
   analyzeOverhangs,
   formatOverhangSummary,
 } from './view/overhang.js';
+import { PRINTERS, MIN_BED, MAX_BED, AXES, validBedSize, parsePrintbedPref, serializePrintbedPref, printbedFor } from './view/printbed.js';
 import { canCheckInterference, formatInterferenceVolume, pairLabel, padFocusBox } from './view/interference.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
@@ -104,6 +105,7 @@ import {
   sumVolume,
   massOf,
   partVisibleBodies,
+  combinedBox,
   sceneProperties,
   formatVolumeCm3,
   formatVolumeMm3,
@@ -225,7 +227,17 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   overhang = null, // 3D print overhang analysis: { angle: 30..70, axis: '+Z'|'-Z'|'+Y'|'+X' } or null
   overhangResult = null, // last analyzeOverhangs() result for the visible un-exploded scene
   interference = null, // interference inspection mode (null when off; never in document, Undo or CAD exports)
-  interferenceSeq = 0; // monotonic run id so superseded async kernel replies are ignored
+  interferenceSeq = 0, // monotonic run id so superseded async kernel replies are ignored
+  printbed = null, // print bed shown: what printbedFor() says of the visible scene (null when off; never in document, Undo or CAD exports)
+  printbedPref = loadPrintbedPref(), // the printer it is for, { id, custom: [x, y, z] }: remembered in this browser
+  printbedCamera = null; // { before, after }: the camera from before the bed was framed, for Off when it has not been moved since
+function loadPrintbedPref() {
+  try {
+    return parsePrintbedPref(localStorage.getItem(PREF('printbed')));
+  } catch {
+    return parsePrintbedPref(null);
+  }
+}
 const REST_MS = 300; // how long the mouse must stay on something for it to be what the person points at
 const collapsed = new Set(); // the parts whose history is folded away in the browser
 /** The parts with something to fold away: a history, or what is in a group. */
@@ -853,6 +865,7 @@ function renderToggles() {
   id('explode').classList.toggle('on', explode !== null);
   id('overhangs').classList.toggle('on', !!overhang);
   id('interference').classList.toggle('on', !!interference);
+  id('printbed').classList.toggle('on', !!printbed);
   id('joints').classList.toggle('on', jointsAll);
   // the same switches on the plate under the model in a headset (view/xr.js); Joints where there are joints
   view.xr.menu([
@@ -1397,6 +1410,100 @@ function checkAlone() {
   return true;
 }
 /** Under the view bar: which part is alone, and the way back. */
+/** Whether the print bed can be shown: in the 3D view, with a solid in the picture. */
+const canPrintbed = (raw) => !editor && !openSheet && raw.length > 0;
+/** The visible solids where the project has them: as they are exported, not as Explode or a playing mechanism shows them. */
+const printedScene = () => shownScene(store.state.build?.bodies ?? [], anim ? store.state.doc : viewDoc());
+/** Clears the print bed without refreshing the scene. */
+function clearPrintbedState() {
+  if (!printbed) return false;
+  printbed = null;
+  printbedCamera = null;
+  view.bed(null);
+  renderToggles();
+  renderPrintbedBar();
+  return true;
+}
+/** Puts the bed under the model as it is now, and says whether it fits. */
+function updatePrintbed(raw = printedScene()) {
+  printbed = printbedFor(combinedBox(raw), printbedPref);
+  view.bed(printbed);
+  renderPrintbedBar();
+}
+/** Frames the build volume together with the model. */
+function framePrintbed() {
+  const before = printbedCamera && view.view === printbedCamera.after ? printbedCamera.before : view.view;
+  view.fit([[printbed.lo, printbed.hi], ...shownBoxes()]);
+  printbedCamera = { before, after: view.view };
+}
+/**
+ * Shows the print bed for a printer ({ id, custom }), changes the printer, or (null) takes it away.
+ * Pure display mode: never saved in the project, never in Undo, never affects STL/STEP/3MF exports.
+ */
+function setPrintbed(next) {
+  if (!next) {
+    if (printbedCamera && view.view === printbedCamera.after) view.view = printbedCamera.before;
+    clearPrintbedState();
+    return null;
+  }
+  const raw = printedScene();
+  if (!canPrintbed(raw)) return null;
+  printbedPref = parsePrintbedPref(next);
+  try {
+    localStorage.setItem(PREF('printbed'), serializePrintbedPref(printbedPref));
+  } catch {
+    /* it is only remembered when it can be */
+  }
+  updatePrintbed(raw);
+  framePrintbed();
+  renderToggles();
+  return printbed;
+}
+/** The bar of the print bed, last of those under the view bar: the printer, whether the model fits, and its size. */
+function renderPrintbedBar() {
+  const bar = id('printbedbar'),
+    on = !!printbed && !editor && !openSheet;
+  bar.hidden = !on;
+  if (!on) {
+    id('viewport').style.setProperty('--printbed', '0px');
+    return;
+  }
+  // Built once while open, so that a size being typed is never replaced.
+  setHTML(
+    'printbedbar',
+    `<label class="bar-group bed-printer"><span class="bar-label">Print bed</span><select id="printbed-printer" title="The printer's build volume, X × Y × Z in mm">${PRINTERS.map((p) => `<option value="${p.id}">${esc(p.label)} · ${esc(p.name)}</option>`).join('')}<option value="custom">Custom</option></select></label><span id="printbed-custom" class="bed-custom" role="group" aria-label="Custom build volume in mm">${AXES.map(
+      (a, i) => `${i ? '<span aria-hidden="true">×</span>' : ''}<input data-bed-axis="${i}" inputmode="decimal" aria-label="Build volume ${a} in mm" title="Build volume along ${a}, ${MIN_BED}–${MAX_BED} mm">`
+    ).join('')}<span>mm</span></span><span id="printbed-result" class="bed-result" role="status"><i class="bed-dot" aria-hidden="true"></i><b id="printbed-fit"></b><span id="printbed-size"></span></span><button class="bed-off" data-action="printbed-off" title="Hide the print bed">Off</button>`
+  );
+  const custom = printbedPref.id === 'custom',
+    result = id('printbed-result'),
+    put = (el, text) => el.textContent !== text && (el.textContent = text);
+  id('printbed-printer').value = printbedPref.id;
+  id('printbed-custom').hidden = !custom;
+  for (const input of bar.querySelectorAll('[data-bed-axis]')) if (document.activeElement !== input) input.value = fmt(printbedPref.custom[+input.dataset.bedAxis]);
+  put(id('printbed-fit'), printbed.text);
+  put(id('printbed-size'), printbed.modelText);
+  result.classList.toggle('over', !printbed.fits);
+  result.title = `The visible model is ${printbed.modelText} as it stands; the build volume is ${printbed.volume.map(mm).join(' × ')} mm (${printbed.name}).${printbed.turned ? ' It fits when turned 90° on the plate.' : ''}`;
+  id('viewport').style.setProperty('--printbed', `${bar.offsetHeight + 8}px`);
+}
+id('printbedbar').addEventListener('change', (e) => {
+  if (!printbed) return;
+  if (e.target.id === 'printbed-printer') return void setPrintbed({ ...printbedPref, id: e.target.value });
+  const axis = e.target.dataset.bedAxis;
+  if (axis === undefined) return;
+  const v = parseNumber(e.target.value);
+  if (validBedSize(v)) setPrintbed({ id: 'custom', custom: printbedPref.custom.map((old, i) => (i === +axis ? v : old)) });
+  else {
+    toast(`Enter a size from ${MIN_BED} to ${MAX_BED} mm.`);
+    e.target.value = fmt(printbedPref.custom[+axis]);
+  }
+});
+id('printbedbar').addEventListener('keydown', (e) => {
+  if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
+});
+// The bar wraps by the room it has: what stands under it follows its height.
+new ResizeObserver(() => printbed && renderPrintbedBar()).observe(id('printbedbar'));
 function renderAlone() {
   const bar = id('alonebar');
   id('viewport').classList.toggle('one-alone', !!alone);
@@ -1420,6 +1527,7 @@ function looking() {
     ...(alone ? { alone: { part: alone.part, name: partById(viewDoc(), alone.part)?.name } } : {}),
     ...(explode !== null && !editor ? { explode } : {}),
     ...(overhang && !editor && !openSheet ? { overhang: { angle: overhang.angle, axis: overhang.axis } } : {}),
+    ...(printbed && !editor && !openSheet ? { printbed: { volume: printbed.volume, model: printbed.model, fits: printbed.fits, over: printbed.over } } : {}),
   };
 }
 // ------------------------------------------------------------------ joints, moved by hand
@@ -2071,10 +2179,12 @@ function refreshScene({ animating = false } = {}) {
   if (explode !== null && !can) clearExplodeState();
   if (overhang && !canOverhang) clearOverhangState();
   if (interference && !canInterfere) clearInterferenceState();
+  if (printbed && !canPrintbed(raw)) clearPrintbedState();
   explodeMap = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map();
   if (id('explode').hidden !== !can) id('explode').hidden = !can;
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
+  if (id('printbed').hidden !== !canPrintbed(raw)) id('printbed').hidden = !canPrintbed(raw);
   const shown = sceneFor(b?.bodies, d),
     type = draft?.feature.type,
     originM = selectedPart && !editor ? worldOf(d).get(selectedPart) : null;
@@ -2097,6 +2207,7 @@ function refreshScene({ animating = false } = {}) {
   renderJointBar();
   renderOverhangBar();
   renderInterferenceBar();
+  if (printbed) updatePrintbed();
   renderMetrics();
   if (changed) dropUnseen();
 }
@@ -3204,6 +3315,7 @@ store.subscribe((state) => {
     if (modal?.note) closeModal();
     if (clearExplodeState()) refreshScene();
     if (clearOverhangState()) refreshScene();
+    clearPrintbedState();
     clearInterferenceState();
     jointHot = null;
     animChoice = null;
@@ -3284,6 +3396,8 @@ function enterSketch(plane, existing = null) {
   id('overhangs').hidden = true;
   clearInterferenceState();
   id('interference').hidden = true;
+  clearPrintbedState();
+  id('printbed').hidden = true;
   if (anim) stopAnimation(true);
   let doc = store.state.doc,
     feature,
@@ -4815,6 +4929,17 @@ const actions = {
   'interference-recheck': () => {
     if (interference) runInterferenceCheck();
   },
+  printbed: () => {
+    if (printbed) setPrintbed(null);
+    else {
+      if (openSheet) showSheet(null);
+      setPrintbed(printbedPref);
+    }
+  },
+  'printbed-off': () => {
+    setPrintbed(null);
+    view.canvas.focus({ preventScroll: true });
+  },
   'interference-off': () => {
     clearInterferenceState();
     view.canvas.focus({ preventScroll: true });
@@ -5506,7 +5631,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'interference-off'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'interference-off', 'printbed', 'printbed-off'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -5864,6 +5989,7 @@ function showSheet(drawingId) {
   if (next && anim) stopAnimation(false);
   if (next && overhang) clearOverhangState();
   if (next && interference) clearInterferenceState();
+  if (next) clearPrintbedState();
   if (next !== openSheet) {
     sheetMode = null;
     sheetPick = null;
@@ -5877,6 +6003,7 @@ function showSheet(drawingId) {
     canInterfere = !alone && !editor && !draft && !openSheet && canCheckInterference(rawSheet);
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
+  if (id('printbed').hidden !== !canPrintbed(rawSheet)) id('printbed').hidden = !canPrintbed(rawSheet);
   renderSheet();
   renderJointBar();
   renderOverhangBar();
@@ -7489,6 +7616,10 @@ window.corecad = {
     if (!overhang || !overhangResult) return null;
     const { byBody, ...summary } = overhangResult;
     return { ...summary, bodyCount: byBody.size };
+  },
+  /** The print bed as it is shown, or null when off. */
+  get printbed() {
+    return structuredClone(printbed);
   },
   get pickBodies() {
     return view.pickBodies;

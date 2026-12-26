@@ -846,7 +846,7 @@ main {
 }
 .context-note {
   position: absolute;
-  top: calc(63px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px));
+  top: calc(63px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px) + var(--printbed, 0px));
   left: 21px;
   font-size: 11px;
   color: light-dark(#6b8580, #839e98);
@@ -1826,6 +1826,7 @@ main {
   --joint: 0px;
   --overhang: 0px;
   --interference: 0px;
+  --printbed: 0px;
 }
 #viewport.one-alone {
   --alone: 38px;
@@ -1973,6 +1974,64 @@ main {
 .overhangbar .overhang-summary.clear .overhang-dot {
   background: light-dark(#2f9e6b, #4cb681);
 }
+.printbedbar {
+  top: calc(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px));
+  gap: 4px;
+}
+.printbedbar select {
+  max-width: 190px;
+  min-width: 56px;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid light-dark(#d4e0e0, #2b3a3a);
+  background: light-dark(#f6faf9, #1d2626);
+  color: light-dark(#264d4a, #aed8d4);
+  cursor: pointer;
+}
+.printbedbar .bed-custom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.printbedbar .bed-custom[hidden] {
+  display: none;
+}
+.printbedbar .bed-custom input {
+  width: 46px;
+  font-size: 11px;
+  padding: 3px 5px;
+  text-align: right;
+}
+.printbedbar .bed-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 6px;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+.printbedbar .bed-result b {
+  font-weight: 600;
+  color: light-dark(#1d7a50, #6fd0a0);
+}
+.printbedbar .bed-result.over b {
+  color: light-dark(#b5371c, #ff9474);
+}
+.printbedbar .bed-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: light-dark(#2f9e6b, #4cb681);
+}
+.printbedbar .bed-result.over .bed-dot {
+  background: light-dark(#d9442a, #f06143);
+}
+.printbedbar .bed-off {
+  margin-left: auto;
+}
 .explodebar .bar-pct {
   min-width: 34px;
   text-align: right;
@@ -1992,7 +2051,7 @@ main {
   width: max-content;
   min-width: 220px;
   max-width: min(360px, calc(100% - 36px));
-  max-height: calc(100% - 104px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px));
+  max-height: calc(100% - 104px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--printbed, 0px));
   z-index: 3;
   overflow: hidden;
 }
@@ -2246,6 +2305,26 @@ main {
   }
   .overhangbar button {
     flex: none;
+  }
+  .printbedbar .bed-printer {
+    flex: 1 1 100%;
+  }
+  .printbedbar select {
+    flex: 1 1 auto;
+    min-height: 32px;
+    max-width: none;
+  }
+  .printbedbar .bed-custom {
+    flex: 1 1 100%;
+    padding-left: 4px;
+  }
+  .printbedbar .bed-custom input {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 32px;
+  }
+  .printbedbar .bed-result {
+    flex: 1 1 0;
   }
   #viewport.overhanging {
     --overhang: 90px;
@@ -2785,7 +2864,7 @@ main {
     background: light-dark(#f8fbfa, #1a2222);
     font-size: 12px;
     line-height: 1.4;
-    max-height: calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px));
+    max-height: calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--printbed, 0px));
     overflow-y: auto;
   }
   .example-note .eyebrow {
@@ -2863,9 +2942,12 @@ main {
   .overhangbar {
     top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px));
   }
+  .printbedbar {
+    top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px));
+  }
   .interferencebar {
     top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px));
-    max-height: calc(100% - 56px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px));
+    max-height: calc(100% - 56px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--printbed, 0px));
   }
   .interference-list {
     max-height: 110px;
@@ -2874,7 +2956,7 @@ main {
     top: 43px;
   }
   .context-note {
-    top: calc(47px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px));
+    top: calc(47px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px) + var(--printbed, 0px));
   }
   .panel {
     top: 43px;
@@ -2883,13 +2965,13 @@ main {
   .example-note {
     bottom: 6px;
     padding: 7px 34px 7px 12px;
-    max-height: calc(100% - 50px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--interference, 0px));
+    max-height: calc(100% - 50px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--interference, 0px) - var(--printbed, 0px));
     overflow-y: auto;
   }
 }
 @media (max-width: 560px) and (max-height: 440px) {
   .example-note {
-    max-height: calc(100% - 51px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--interference, 0px));
+    max-height: calc(100% - 51px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--interference, 0px) - var(--printbed, 0px));
   }
 }
 /* Folders: the explorer of shared folders and files (src/share/explorer.js). */

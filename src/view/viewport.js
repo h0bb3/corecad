@@ -6,6 +6,7 @@ import * as Mat from '../core/mat.js';
 import { INK, pill, pillWidth, line as inkLine } from './annotate.js';
 import { createXR, xrMode } from './xr.js';
 import { shade, onTheme } from '../theme.js';
+import { bedLines } from './printbed.js';
 
 const GRID = () => shade('#dce4e5', '#2a3738'); // the squares under a sketch
 
@@ -42,6 +43,8 @@ export function createViewport(host, callbacks = {}) {
     overhangMap = null, // overhang analysis: Map<bodyId, Uint32Array> of flagged triangle indices, or null
     overhangCache = new Map(), // bodyId -> { mesh, geo, mat, meshRef, indexBuf, indexAttr, count } for zero-upload updates
     overhangStyle = null, // { xr, cut, color } matching overhangCache materials
+    bed = null, // a printer's build volume under the model: { lo, hi, over: [x, y, z] }, or null
+    bedKey = '', // the bed that bedGroup holds
     interferenceItems = [], // red overlap solids from checkInterference (empty when off or 0 hits)
     interferenceFocus = null, // index of the focused interference pair, or null for all equal
     geometries = [], // of the bodies as they are drawn, for their cut surfaces
@@ -51,7 +54,7 @@ export function createViewport(host, callbacks = {}) {
     lamp = null, // the light of a room, for a headset: from above, and it stays when the model is turned
     queued = false;
   // world: everything of the model, in mm. On the screen it stands where it is; in a headset it is stood in the room.
-  let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, interferenceGroup, cuts, clipPlane, modelClip, world, marks, xr;
+  let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, interferenceGroup, bedGroup, cuts, clipPlane, modelClip, world, marks, xr;
   let xrMenu = [], // what the headset has besides the model, as the page says it: the switches of its plate,
     xrJoints = []; // and the joints that have handles there
   /** How the model is looked into. Neither while a sketch is drawn: there the plane of the sketch is what is looked at. */
@@ -389,6 +392,36 @@ export function createViewport(host, callbacks = {}) {
       }
     }
   }
+  /** The plate and the frame of the build volume (printbed.js), whole even where the model is cut open. */
+  function buildBed() {
+    if (!T) return;
+    const key = bed && !frame ? JSON.stringify([bed.lo, bed.hi, bed.over, shade(0, 1)]) : '';
+    if (key === bedKey) return;
+    bedKey = key;
+    free(bedGroup);
+    if (!key) return;
+    const { lo, hi, over } = bed,
+      lines = bedLines(bed),
+      plate = new T.Mesh(
+        new T.PlaneGeometry(hi[0] - lo[0], hi[1] - lo[1]),
+        // Pushed back from what stands on it, so that the model's underside seen from below is not speckled with it.
+        new T.MeshBasicMaterial({ color: shade(0x4f7f86, 0x7fb0b5), transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 })
+      ),
+      add = (points, color, opacity) => {
+        const g = new T.BufferGeometry();
+        g.setAttribute('position', new T.BufferAttribute(new Float32Array(points), 3));
+        const object = new T.LineSegments(g, new T.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+        object.renderOrder = -1; // before see-through solids, which are then drawn over it
+        bedGroup.add(object);
+      };
+    plate.position.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]);
+    plate.renderOrder = -2;
+    bedGroup.add(plate);
+    add(lines.minor, shade(0x5c7f86, 0x86a9ae), 0.3);
+    add(lines.major, shade(0x3f6870, 0xa0c4c8), 0.7);
+    // the edges along an axis the model is too long for are in the warning's colour
+    lines.frame.forEach((points, i) => (over[i] > 0 ? add(points, shade(0xc8401f, 0xff8a66), 1) : add(points, shade(0x4b727a, 0x93b7bc), 0.6)));
+  }
   /** Bright-red volumetric solids showing every detected interference pair. */
   function buildInterference() {
     if (!T) return;
@@ -636,7 +669,8 @@ export function createViewport(host, callbacks = {}) {
         near = Math.max(0.001, view.dist / 1000),
         far = Math.max(1000, view.dist * 20);
       camera = view.ortho
-        ? new T.OrthographicCamera(-h * aspect, h * aspect, h, -h, near, far)
+        ? // a build volume seen from close by reaches behind the eye, and a parallel view shows what is there too
+          new T.OrthographicCamera(-h * aspect, h * aspect, h, -h, bed ? -far : near, far)
         : new T.PerspectiveCamera(view.fov, aspect, near, far);
       camera.position.fromArray(M.eye(view));
       camera.quaternion.fromArray(view.quat);
@@ -1045,6 +1079,12 @@ export function createViewport(host, callbacks = {}) {
       else buildInterference();
       dirty();
     },
+    /** Draws a printer's plate and build volume: { lo, hi, over } (printbed.js, printbedFor), or null to take it away. */
+    bed(next) {
+      bed = next ?? null;
+      buildBed();
+      dirty();
+    },
     /** The body whose cut surface is under a pixel (its id), or null. */
     cutAt(x, y, cam = null) {
       const f = first(M.ray(cam?.view ?? view, cam?.vp ?? vp, x, y));
@@ -1077,6 +1117,7 @@ export function createViewport(host, callbacks = {}) {
         const mode = await xr.enter();
         for (const light of sun) light.visible = false;
         lamp.visible = true;
+        bedGroup.visible = false; // the plate with the switches stands there
         aim();
         buildMarks();
         return mode;
@@ -1128,6 +1169,7 @@ export function createViewport(host, callbacks = {}) {
       } else if (overhangMap || overhangCache.size) {
         buildOverhangs();
       }
+      buildBed();
       dirty();
     },
     standard(name) {
@@ -1181,6 +1223,7 @@ export function createViewport(host, callbacks = {}) {
   };
   new ResizeObserver(resize).observe(host);
   onTheme(() => {
+    buildBed();
     buildSolids(); // the edges of a see-through body are drawn against the page
     highlightsNow();
     dirty();
@@ -1220,10 +1263,11 @@ export function createViewport(host, callbacks = {}) {
       highlights = new T.Group();
       toolGroup = new T.Group();
       interferenceGroup = new T.Group();
+      bedGroup = new T.Group();
       cuts = new T.Group();
       marks = new T.Group();
       world = new T.Group();
-      world.add(solids, overhangGroup, cuts, highlights, toolGroup, interferenceGroup, marks);
+      world.add(bedGroup, solids, overhangGroup, cuts, highlights, toolGroup, interferenceGroup, marks);
       scene.add(world);
       xr = createXR({
         T,
@@ -1254,6 +1298,7 @@ export function createViewport(host, callbacks = {}) {
           ended() {
             for (const light of sun) light.visible = true;
             lamp.visible = false;
+            bedGroup.visible = true;
             aim();
             buildMarks();
             resize();
@@ -1265,6 +1310,7 @@ export function createViewport(host, callbacks = {}) {
       xr.joints(xrJoints);
       xr.cut(cut);
       resize();
+      buildBed();
       buildSolids();
       highlightsNow();
       callbacks.ready?.();
