@@ -7,11 +7,13 @@ import base64
 import io
 import json
 import math
+import shutil
 import struct
 import sys
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -70,6 +72,31 @@ def read_stl(data):
     n = struct.unpack_from('<I', data, 80)[0]
     assert len(data) == 84 + 50 * n, 'a whole binary STL'
     return n, box([struct.unpack_from('<3f', data, 84 + t * 50 + 12 + c * 12) for t in range(n) for c in range(3)])
+
+
+def read_png(data):
+    """Validates a PNG file and returns (width, height, distinct_pixel_samples)."""
+    assert data.startswith(b'\x89PNG\r\n\x1a\n'), 'valid PNG signature'
+    pos, idat = 8, bytearray()
+    width = height = 0
+    while pos + 8 <= len(data):
+        length, kind = struct.unpack_from('>I4s', data, pos)
+        chunk = data[pos + 8:pos + 8 + length]
+        crc = struct.unpack_from('>I', data, pos + 8 + length)[0]
+        assert (zlib.crc32(kind + chunk) & 0xffffffff) == crc, f'bad PNG CRC for {kind}'
+        if kind == b'IHDR':
+            width, height = struct.unpack_from('>II', chunk, 0)
+        elif kind == b'IDAT':
+            idat.extend(chunk)
+        elif kind == b'IEND':
+            break
+        pos += 12 + length
+    assert width > 0 and height > 0 and len(idat) > 0, (width, height, len(idat))
+    raw = zlib.decompress(bytes(idat))
+    step = max(1, len(raw) // 2000)
+    samples = len(set(raw[::step]))
+    assert samples >= 4, f'PNG looks blank ({samples} distinct sample bytes)'
+    return width, height, samples
 
 
 def run(p, url='index.html?test=1'):
@@ -149,6 +176,7 @@ def run(p, url='index.html?test=1'):
     wait('!corecad.busy && (corecad.parts[0].paint ?? []).length === 1')
     # the dot in the list opens the same panel for that part
     p.click('[data-action="close-panel"]')
+    p.js(f'document.querySelector(\'[data-part-colour="{twin}"]\').scrollIntoView({{ block: "nearest" }})')
     p.click(f'[data-part-colour="{twin}"]')
     p.wait('!!document.getElementById("colour-target")')
     assert p.js('corecad.selectedPart') == twin and 'the whole of Post' in p.js('document.getElementById("colour-target").textContent')
@@ -209,6 +237,7 @@ def run(p, url='index.html?test=1'):
     # ---- only the selected part
     one = call('export', format='3mf', part='Plate')
     assert one['filename'] == 'Fixture - Plate.3mf' and [o['name'] for o in read_3mf(base64.b64decode(one['base64']))] == ['Plate']
+    p.js(f'document.querySelector(\'[data-part="{twin}"]\').scrollIntoView({{ block: "nearest" }})')
     p.click(f'[data-part="{twin}"]')
     this = read_3mf(base64.b64decode(call('export', format='3mf', part='this')['base64']))
     assert [(o['name'], o['color'], box(o['vertices'])) for o in this] == [('Post', '#58A84A', [[50, 30, 0], [70, 50, 30]])], this
@@ -267,10 +296,27 @@ def run(p, url='index.html?test=1'):
     step('a group exports as its parts: named objects where they stand, with the group\'s colour where they have none')
 
     # ---- the Export dialog
+    dl_dir = ROOT / '.scratch' / 'e2e-export-downloads'
+    if dl_dir.exists():
+        shutil.rmtree(dl_dir)
+    dl_dir.mkdir(parents=True, exist_ok=True)
+    p.call('Browser.setDownloadBehavior', behavior='allow', downloadPath=str(dl_dir))
+
+    def wait_file(name, timeout=20):
+        target = dl_dir / name
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if target.exists() and target.stat().st_size > 0 and not (dl_dir / (name + '.crdownload')).exists():
+                return target.read_bytes()
+            time.sleep(0.05)
+        raise AssertionError(f'Download missing: {target} (dir has {[f.name for f in dl_dir.iterdir()]})')
+
     def export(kind):
         p.js('window.__lastExport = null')
+        p.js('document.querySelector(\'[data-action="export-menu"]\').scrollIntoView({ inline: "center", block: "nearest" })')
         p.click('[data-action="export-menu"]')
         assert all(p.js('[...document.querySelectorAll("#modal-root button")].map(e => !!e.title)'))
+        assert p.js('[...document.querySelectorAll("#modal-root .panel-actions button")].map(e => e.textContent.trim())') == ['Cancel', 'PNG', 'STL', 'STEP', '3MF']
         p.click(f'[data-modal="{kind}"]')
         p.wait(f'window.__lastExport?.format === {json.dumps(kind)}', timeout=60)
         return p.js('window.__lastExport')
@@ -278,11 +324,86 @@ def run(p, url='index.html?test=1'):
     assert export('3mf')['name'] == 'Fixture.3mf'
     assert export('stl')['name'] == 'Fixture STL.zip'
     assert export('step')['name'] == 'Fixture.step'
+
+    # PNG of the current 3D view (with dimensions on, verifying actual downloaded PNG bytes)
+    p.click('#dimensions')
+    shot_meta = export('png')
+    assert shot_meta['name'] == 'Fixture.png' and shot_meta['size'] > 2000, shot_meta
+    assert 'PNG image saved' in p.js('document.getElementById("toast").textContent')
+    w, h, _ = read_png(wait_file('Fixture.png'))
+    assert (w, h) == (shot_meta['width'], shot_meta['height']), (w, h, shot_meta)
+    p.click('#dimensions')
+
+    # PNG with Only the selected part ticked still saves the current view as <project>.png
+    (dl_dir / 'Fixture.png').unlink(missing_ok=True)
+    p.click('[data-part="o3"]')
+    p.js('window.__lastExport = null')
+    p.click('[data-action="export-part"]')
+    assert p.js('document.getElementById("export-only").checked') is True
+    assert '(3MF, STL, STEP)' in p.js('document.querySelector("#modal-root .panel-body").textContent')
+    p.click('[data-modal="png"]')
+    p.wait('window.__lastExport?.format === "png"', timeout=30)
+    assert p.js('window.__lastExport.name') == 'Fixture.png', p.js('window.__lastExport')
+    read_png(wait_file('Fixture.png'))
+
+    # PNG of an open drawing sheet (add_drawing opens it in the page)
+    drw = call('add_drawing', part='Plate')
+    call('add_view', drawing=drw['id'], look='front', at=[100, 120])
+    p.wait('!document.getElementById("sheet").hidden && !!document.querySelector("#sheet .sheet-paper svg")', timeout=30)
+    p.js('window.__lastExport = null')
+    p.click('[data-action="export-menu"]')
+    assert drw['name'] in p.js('document.querySelector("#modal-root .panel-body").textContent')
+    p.click('[data-modal="png"]')
+    p.wait('window.__lastExport?.format === "png"', timeout=30)
+    drw_meta = p.js('window.__lastExport')
+    expected_drw_png = f'Fixture - {drw["name"]}.png'
+    assert drw_meta['name'] == expected_drw_png and drw_meta['size'] > 2000, drw_meta
+    dw, dh, _ = read_png(wait_file(expected_drw_png))
+    assert (dw, dh) == (drw_meta['width'], drw_meta['height']), (dw, dh, drw_meta)
+    assert 'Drawing PNG saved' in p.js('document.getElementById("toast").textContent')
+    p.click('[data-action="sheet-close"]')
+    p.wait('document.getElementById("sheet").hidden', timeout=10)
+    call('delete_drawing', drawing=drw['id'])
+
+    # Responsive Export dialog layout check: 1440x900, 390x844, 844x390 in light & dark themes
+    def check_export_layout(width, height, dark):
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=width <= 420)
+        p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'dark' if dark else 'light'}])
+        p.js('document.querySelector(\'[data-action="export-menu"]\').scrollIntoView({ inline: "center", block: "nearest" })')
+        p.click('[data-action="export-menu"]')
+        p.wait('!!document.querySelector("#modal-root .modal")', timeout=10)
+        info = p.js("""(() => {
+          const box = e => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width, h: r.height }; };
+          const el = document.querySelector('#modal-root .modal');
+          const modal = box(el);
+          const bg = getComputedStyle(el).backgroundColor;
+          const actions = box(document.querySelector('#modal-root .panel-actions'));
+          const btns = [...document.querySelectorAll('#modal-root .panel-actions button')].map(b => ({ text: b.textContent.trim(), ...box(b) }));
+          return { vw: innerWidth, vh: innerHeight, bg, modal, actions, btns };
+        })()""")
+        assert info['bg'] == ('rgb(26, 32, 28)' if dark else 'rgb(251, 254, 252)'), (width, height, dark, info['bg'])
+        assert info['modal']['left'] >= 0 and info['modal']['right'] <= info['vw'] + 1, (width, height, dark, info)
+        assert info['modal']['top'] >= 0 and info['modal']['bottom'] <= info['vh'] + 1, (width, height, dark, info)
+        tops = [b['top'] for b in info['btns']]
+        assert max(tops) - min(tops) <= 2, f'Export buttons wrapped at {width}x{height} dark={dark}: {info["btns"]}'
+        for b in info['btns']:
+            assert b['left'] >= info['actions']['left'] - 1 and b['right'] <= info['actions']['right'] + 1, (width, height, dark, b, info['actions'])
+            assert b['bottom'] <= info['vh'] + 1, (width, height, dark, b)
+        p.screenshot(ROOT / '.scratch' / f'e2e-export-dialog-{width}x{height}-{"dark" if dark else "light"}.png')
+        p.click('[data-modal="cancel"]')
+        p.wait('!document.querySelector("#modal-root .modal")', timeout=10)
+
+    for w_vp, h_vp in [(1440, 900), (390, 844), (844, 390)]:
+        for dark in (False, True):
+            check_export_layout(w_vp, h_vp, dark)
+    p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'light'}])
+    p.call('Emulation.setDeviceMetricsOverride', width=1440, height=960, deviceScaleFactor=1, mobile=False)
+
     for name in ('Post', ):
         call('edit_part', part='o3', hidden=True)
         call('edit_part', part=twin, hidden=True)
     assert export('stl')['name'] == 'Fixture.stl', 'a single part is a plain STL file'
-    step('Export: 3MF, STL for each part in a zip, a plain STL for one part, STEP')
+    step('Export: 3MF, STL for each part in a zip, a plain STL for one part, STEP, PNG (3D view & drawing), responsive dialog')
 
     # ---- colours are part of the project
     p.goto(url)

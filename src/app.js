@@ -3528,8 +3528,45 @@ function editFeature() {
     );
   } else beginFeature(f.type, f);
 }
+/** Saves the open drawing sheet or the current 3D view as a sharp PNG image, through commands.js screenshot(). */
+async function exportPng() {
+  try {
+    const d = store.state.doc,
+      drawing = openSheet ? drawingById(d, openSheet) : null,
+      page = drawing ? Math.min(Math.max(1, sheetPage), sheetsOf(drawing)) : null;
+    toast('Preparing PNG…');
+    const args = drawing
+      ? { drawing: drawing.id, sheet: page, max: 2400 }
+      : { max: Math.max(view.canvas.width, view.canvas.height, 1) };
+    const r = await api.run('screenshot', args);
+    if (!r.ok) throw Error(r.error);
+    const data = r.result.png,
+      raw = atob(data.slice(data.indexOf(',') + 1)),
+      bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    const blob = new Blob([bytes], { type: 'image/png' }),
+      name =
+        filename(
+          drawing
+            ? { meta: { name: `${d.meta.name} - ${drawing.name}${sheetsOf(drawing) > 1 ? ` - Sheet ${page}` : ''}` } }
+            : d
+        ) + '.png';
+    download(blob, name);
+    toast(
+      drawing
+        ? `Drawing PNG saved (${drawing.name}${sheetsOf(drawing) > 1 ? `, sheet ${page}` : ''}).`
+        : alone
+        ? `PNG image saved (${partById(d, alone.part)?.name ?? 'one part'} shown alone).`
+        : 'PNG image saved.'
+    );
+    window.__lastExport = { format: 'png', size: blob.size, name, width: r.result.width, height: r.result.height };
+  } catch (e) {
+    toast(String(e?.message ?? e));
+  }
+}
 /** only: the id of the one part to export (with what stands under it), or nothing for everything. */
 async function exportFile(format, only = null) {
+  if (format === 'png') return exportPng();
   if (editor || draft || mover) {
     toast('Finish the current edit before exporting.');
     return;
@@ -4230,25 +4267,44 @@ const actions = {
   },
   'export-part': () => actions['export-menu'](true),
   'export-menu': (onlySelected = false) => {
+    const d = store.state.doc,
+      drawing = openSheet ? drawingById(d, openSheet) : null,
+      p = partById(d, selectedPart),
+      aloneName = alone ? partById(d, alone.part)?.name ?? 'one part' : null,
+      page = drawing ? Math.min(Math.max(1, sheetPage), sheetsOf(drawing)) : null,
+      sheetLabel = drawing ? `${drawing.name}${sheetsOf(drawing) > 1 ? `, sheet ${page}` : ''}` : null;
     showModal(
-      'Export solids',
-      '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p>Hidden parts are left out.' +
-        (alone ? ` That only ${esc(partById(store.state.doc, alone.part)?.name ?? 'one part')} is shown now leaves nothing out.` : '') +
+      'Export',
+      '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p><b>PNG</b> saves the ' +
+        (sheetLabel
+          ? `open drawing (${esc(sheetLabel)})`
+          : `current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''}`) +
+        ' as an image, just as it stands on screen.</p><p>Hidden parts are left out of 3MF, STL and STEP.' +
+        (aloneName ? ` That only ${esc(aloneName)} is shown now leaves nothing out of them.` : '') +
         '</p>',
       cancelButton +
-        '<button data-modal="stl" title="A binary STL mesh; with several parts, one for each in a .zip">STL</button><button data-modal="step" title="Exact solids as STEP, named and coloured">STEP</button><button class="primary" data-modal="3mf" title="For slicers: every part an object of its own, with its name and colours">3MF</button>',
+        `<button data-modal="png" title="${
+          sheetLabel
+            ? `Save ${esc(sheetLabel)} as a PNG image`
+            : 'Save the current 3D view as a PNG image (camera, theme, Section, X-ray, Show alone and Dimensions)'
+        }">PNG</button><button data-modal="stl" title="A binary STL mesh; with several parts, one for each in a .zip">STL</button><button data-modal="step" title="Exact solids as STEP, named and coloured">STEP</button><button class="primary" data-modal="3mf" title="For slicers: every part an object of its own, with its name and colours">3MF</button>`,
       (a) => {
         const only = id('export-only')?.checked ? id('export-only').value : null;
         closeModal();
         if (a !== 'cancel') exportFile(a, only);
-      }
+      },
+      true
     );
     // One part only, when one is selected: asked for here, or beforehand with the part's own Export button.
-    const p = partById(store.state.doc, selectedPart);
     if (p) {
       $('#modal-root .panel-body').insertAdjacentHTML(
         'beforeend',
-        check('export-only', `Only the selected part: ${p.name}`, onlySelected, 'Export this part and what stands under it, and nothing else.')
+        check(
+          'export-only',
+          `Only the selected part: ${p.name} (3MF, STL, STEP)`,
+          onlySelected,
+          'Export this part and what stands under it as 3MF, STL or STEP. PNG always saves the current view.'
+        )
       );
       id('export-only').value = p.id;
     }

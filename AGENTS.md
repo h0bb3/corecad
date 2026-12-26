@@ -51,6 +51,11 @@ This describes the existing routine. It grants no permission of its own, and an 
 - The note's button (`measureNote` in `src/app.js`) is a finger's Shift+click for the second thing, not a mode. It holds for one tap and for the selection it was made for. `checkMeasureNote` removes it, with its note, when that selection is replaced or gone, so a new way to change `selection` needs no call of its own, as long as it assigns a new array.
 - The button appears on pointerup, perhaps under the finger. The canvas's `touchend` handler then prevents the compatibility click, as for the note dialog. Which words the note uses follows the last pointer on the page (`byFinger`), not the screen's width.
 
+## Export PNG (t1190)
+
+- The **Export** dialog (`export-menu`, `wide = true` so all five buttons stay on one row from 390 px up, and `.modal` uses flex column + `max-height: calc(100dvh - 16px)` so short screens such as 844×390 never clip `.panel-actions`) includes **PNG** beside STL, STEP and 3MF, with no new keyboard shortcut.
+- `exportPng()` goes through `api.run('screenshot', ...)` (the same path as `commands.js` `screenshot()`): with an open drawing sheet (`openSheet`) it renders the active sheet at `max: 2400` and downloads `<project> - <drawing>[ - Sheet N].png`; in the 3D view it keeps full native canvas pixels (`max: Math.max(view.canvas.width, view.canvas.height, 1)`) with the current camera, theme, Section, X-ray, Show alone and Dimensions, and downloads `<project>.png`. The `Only the selected part` checkbox applies to 3MF, STL and STEP only (labelled `(3MF, STL, STEP)`), never to PNG. Tested in `tools/e2e_export.py`.
+
 ## The page's address (t889)
 
 - CoreCAD lives at https://corecad.vibedit.app/, an origin no other site shares. vibedit serves the page's files from the checkout the cloud uses (cron, 15 minutes), so a new top-level page file must also be listed there (`src/server.js`). Browser storage belongs to an origin: at the old address, https://h0bb3.github.io/corecad/, every other Pages site of the account can read and write it.

@@ -1128,8 +1128,11 @@ main {
 }
 .modal {
   background: light-dark(#fbfefc, #1a201c);
+  display: flex;
+  flex-direction: column;
   width: 390px;
   max-width: calc(100vw - 30px);
+  max-height: calc(100dvh - 16px);
   border: 1px solid light-dark(#cddfd2, #2e4134);
   border-radius: 10px;
   box-shadow: 0 15px 65px light-dark(#253e3a25, #00000065);
@@ -1138,7 +1141,11 @@ main {
 .modal.wide {
   width: 530px;
 }
+.modal :is(.panel-head, .panel-actions) {
+  flex: none;
+}
 .modal .panel-body {
+  min-height: 0;
   max-height: 70vh;
   overflow: auto;
 }
