@@ -1016,10 +1016,15 @@ function renderOverhangBar() {
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
   const summaryEl = id('overhang-summary'),
-    dirLabel = PRINT_DIRECTIONS[overhang.axis]?.label ?? overhang.axis;
-  id('overhang-text').textContent = formatOverhangSummary(overhangResult);
+    textEl = id('overhang-text'),
+    dirLabel = PRINT_DIRECTIONS[overhang.axis]?.label ?? overhang.axis,
+    summaryText = formatOverhangSummary(overhangResult),
+    multiPart = new Set(shownScene(store.state.build?.bodies ?? [], viewDoc()).map((b) => b.part)).size > 1;
+  if (textEl.textContent !== summaryText) textEl.textContent = summaryText;
   summaryEl.classList.toggle('clear', !(overhangResult?.overhangAreaMm2 > 0));
-  summaryEl.title = `Overhanging area steeper than ${overhang.angle}° from vertical along ${dirLabel} (share of downward-facing area; flat build-plate base excluded)`;
+  summaryEl.title = multiPart
+    ? `Overhanging area steeper than ${overhang.angle}° from vertical along ${dirLabel} across visible parts (share of downward-facing area; build-plate base excluded; includes downward faces between separate parts — use Show alone to inspect one part)`
+    : `Overhanging area steeper than ${overhang.angle}° from vertical along ${dirLabel} (share of downward-facing area; flat build-plate base excluded)`;
 }
 id('overhangbar').addEventListener('input', (e) => {
   if (e.target.id === 'overhang-slider' && overhang) setOverhang({ ...overhang, angle: +e.target.value });

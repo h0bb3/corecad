@@ -374,7 +374,24 @@ def run(p):
     time.sleep(0.15)
     holeY = p.js('corecad.overhang')
     assert holeY['overhangAreaMm2'] < 1e-3, ('orienting hole vertically along +Y eliminates hole overhangs', holeY)
-    step('Real OpenCascade tests: flat base excluded, 45 deg chamfer safe at 45 / flagged at 30, horizontal hole flagged & axis-dependent')
+
+    # Conical 45 deg chamfer on a real OpenCascade cylinder: must be 0 mm^2 at 45 deg and flagged at 30 deg
+    call('new_document', name='ChamferedCylinderTest')
+    settle()
+    cpid = call('add_part')['part']['id']
+    cs = call('add_sketch', plane='XY', part=cpid)
+    call('add_to_sketch', sketch=cs['id'], shapes=[dict(type='circle', center=[0, 0], diameter=30)])
+    call('extrude', sketch=cs['id'], distance=20)
+    call('chamfer', edges={'on': 'bottom'}, distance=4)
+    settle()
+    p.click('#overhangs')
+    p.wait('!document.getElementById("overhangbar").hidden', timeout=5)
+    cyl45 = p.js('corecad.overhang')
+    assert cyl45['overhangAreaMm2'] == 0, ('45 deg conical chamfer on cylinder is safe at 45 deg', cyl45)
+    set_angle(30)
+    cyl30 = p.js('corecad.overhang')
+    assert cyl30['overhangAreaMm2'] > 300, ('45 deg conical chamfer on cylinder is flagged at 30 deg', cyl30)
+    step('Real OpenCascade tests: flat base excluded, 45 deg box & conical cylinder chamfers safe at 45 / flagged at 30, horizontal hole flagged & axis-dependent')
 
 
 def main():

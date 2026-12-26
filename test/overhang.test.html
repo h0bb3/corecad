@@ -176,6 +176,46 @@ test('Angled chamfers and overhangs respond strictly to the 30..70 deg threshold
   eq(r70.byBody.size, 0);
 });
 
+test('Conical 45 deg chamfer on a cylinder is safe at 45 deg and flagged at 30 deg', () => {
+  // Coarse frustum cone (16 segments): radial vertex normals point in distinct directions so naive
+  // vector-sum normalization would shrink horizontal length and falsely flag every triangle at 45°.
+  const r0 = 10,
+    r1 = 14,
+    z0 = 0,
+    z1 = 4,
+    segs = 16,
+    c45 = Math.SQRT1_2;
+  const pos = [],
+    nor = [],
+    idx = [];
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2,
+      a1 = ((i + 1) / segs) * Math.PI * 2;
+    const p0 = [r0 * Math.cos(a0), r0 * Math.sin(a0), z0],
+      p1 = [r0 * Math.cos(a1), r0 * Math.sin(a1), z0],
+      p2 = [r1 * Math.cos(a1), r1 * Math.sin(a1), z1],
+      p3 = [r1 * Math.cos(a0), r1 * Math.sin(a0), z1];
+    const n0 = [c45 * Math.cos(a0), c45 * Math.sin(a0), -c45],
+      n1 = [c45 * Math.cos(a1), c45 * Math.sin(a1), -c45];
+    const base = pos.length / 3;
+    pos.push(...p0, ...p1, ...p2, ...p3);
+    nor.push(...n0, ...n1, ...n1, ...n0);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const cone = {
+    id: 'cone',
+    part: 'p1',
+    mesh: { positions: new Float32Array(pos), normals: new Float32Array(nor), indices: new Uint32Array(idx) },
+    matrix: Mat.IDENTITY,
+  };
+  const at45 = analyzeOverhangs([cone], { angle: 45, axis: '+Z' });
+  eq(at45.overhangAreaMm2, 0, '45° conical chamfer must not be flagged at 45° limit');
+  eq(at45.triangleCount, 0);
+
+  const at30 = analyzeOverhangs([cone], { angle: 30, axis: '+Z' });
+  ok(at30.overhangAreaMm2 > 400 && at30.triangleCount === segs * 2, 'all conical triangles flagged at 30°');
+});
+
 test('Horizontal hole crown is flagged and scales monotonically with angle threshold', () => {
   const base = { id: 'base', part: 'p0', mesh: makeBoxMesh(0, -15, 0, 20, 15, 2), matrix: Mat.IDENTITY };
   const hole = { id: 'hole', part: 'p1', mesh: makeHorizontalHole(10, 20, 15, 72), matrix: Mat.IDENTITY };

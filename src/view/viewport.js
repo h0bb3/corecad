@@ -40,6 +40,8 @@ export function createViewport(host, callbacks = {}) {
     cut = null, // looking inside: the half of space that is drawn ({ n, d }: every p with n.p <= d), or null
     seeThrough = false, // the solids drawn see-through, every edge showing
     overhangMap = null, // overhang analysis: Map<bodyId, Uint32Array> of flagged triangle indices, or null
+    overhangCache = new Map(), // bodyId -> { mesh, geo, mat, meshRef, indexBuf, indexAttr, count } for zero-upload updates
+    overhangStyle = null, // { xr, cut, color } matching overhangCache materials
     interferenceItems = [], // red overlap solids from checkInterference (empty when off or 0 hits)
     interferenceFocus = null, // index of the focused interference pair, or null for all equal
     geometries = [], // of the bodies as they are drawn, for their cut surfaces
@@ -280,43 +282,111 @@ export function createViewport(host, callbacks = {}) {
     buildInterference();
     dirty();
   }
-  /** Highlights overhanging triangles directly over the solids (respecting Section clips, X-ray and theme). */
+  /** Clears and disposes all cached overhang meshes and GPU buffers. */
+  function clearOverhangs() {
+    if (overhangGroup) free(overhangGroup);
+    overhangCache.clear();
+    overhangStyle = null;
+  }
+  function sameIndices(buf, count, idx) {
+    if (count !== idx.length) return false;
+    for (let i = 0; i < count; i++) if (buf[i] !== idx[i]) return false;
+    return true;
+  }
+  /** Highlights overhanging triangles directly over the solids (respecting Section clips, X-ray and theme).
+   *  Reuses per-body GPU position/normal/index buffers in place so Animate and slider drags never re-upload geometry. */
   function buildOverhangs() {
     if (!T || !overhangGroup) return;
-    free(overhangGroup);
-    if (!overhangMap?.size || frame) return;
-    const xr = through();
+    if (!overhangMap || frame) {
+      clearOverhangs();
+      return;
+    }
+    const xr = through(),
+      hasCut = !!active(),
+      color = shade(0xe0482c, 0xf26444);
+    if (overhangStyle && (overhangStyle.xr !== xr || overhangStyle.cut !== hasCut || overhangStyle.color !== color)) {
+      clearOverhangs();
+    }
+    overhangStyle = { xr, cut: hasCut, color };
+
+    const alive = new Set();
     for (const b of bodies) {
       const idx = overhangMap.get(b.id);
-      if (!idx?.length) continue;
-      const g = new T.BufferGeometry();
-      g.setAttribute('position', new T.BufferAttribute(b.mesh.positions, 3));
-      g.setAttribute('normal', new T.BufferAttribute(b.mesh.normals, 3));
-      g.setIndex(new T.BufferAttribute(idx, 1));
-      const mesh = new T.Mesh(
-        g,
-        sharp(
+      const count = idx?.length ?? 0;
+      let entry = overhangCache.get(b.id);
+      if (entry && entry.meshRef !== b.mesh) {
+        overhangGroup.remove(entry.mesh);
+        entry.geo.dispose();
+        entry.mat.dispose();
+        overhangCache.delete(b.id);
+        entry = null;
+      }
+      if (!entry) {
+        if (!count) continue;
+        const geo = new T.BufferGeometry();
+        geo.setAttribute('position', new T.BufferAttribute(b.mesh.positions, 3));
+        geo.setAttribute('normal', new T.BufferAttribute(b.mesh.normals, 3));
+        const indexBuf = new Uint32Array(Math.max(b.mesh.indices.length, count));
+        indexBuf.set(idx);
+        const indexAttr = new T.BufferAttribute(indexBuf, 1);
+        geo.setIndex(indexAttr);
+        geo.setDrawRange(0, count);
+        // Polygon offset (+0.5, +0.5) sits strictly between solid faces (+1, +1) and edge LineSegments (0, 0),
+        // keeping edge lines crisp between adjacent coral-red faces while staying behind highlights (-2, -2).
+        const mat = sharp(
           new T.MeshStandardMaterial({
-            color: shade(0xe0482c, 0xf26444),
+            color,
             emissive: shade(0x6e1808, 0x85210e),
             emissiveIntensity: 0.45,
             metalness: 0.08,
             roughness: 0.48,
             side: xr ? T.DoubleSide : T.FrontSide,
             polygonOffset: true,
-            polygonOffsetFactor: -0.5,
-            polygonOffsetUnits: -1,
+            polygonOffsetFactor: 0.5,
+            polygonOffsetUnits: 0.5,
             clippingPlanes: clips(),
             transparent: xr,
             opacity: xr ? 0.58 : 1,
             depthWrite: !xr,
           }),
           'solid'
-        )
-      );
-      mesh.userData.bodyId = b.id;
-      mesh.renderOrder = 2;
-      overhangGroup.add(place(mesh, b.matrix));
+        );
+        const mesh = new T.Mesh(geo, mat);
+        mesh.userData.bodyId = b.id;
+        mesh.renderOrder = 2;
+        overhangGroup.add(place(mesh, b.matrix));
+        overhangCache.set(b.id, { mesh, geo, mat, meshRef: b.mesh, indexBuf, indexAttr, count });
+        alive.add(b.id);
+        continue;
+      }
+      alive.add(b.id);
+      place(entry.mesh, b.matrix);
+      entry.mesh.visible = count > 0;
+      if (count > 0) {
+        if (count > entry.indexBuf.length) {
+          entry.indexBuf = new Uint32Array(count);
+          entry.indexBuf.set(idx);
+          entry.indexAttr = new T.BufferAttribute(entry.indexBuf, 1);
+          entry.geo.setIndex(entry.indexAttr);
+          entry.count = count;
+        } else if (!sameIndices(entry.indexBuf, entry.count, idx)) {
+          entry.indexBuf.set(idx);
+          entry.indexAttr.needsUpdate = true;
+          entry.count = count;
+        }
+        entry.geo.setDrawRange(0, count);
+      } else {
+        entry.count = 0;
+        entry.geo.setDrawRange(0, 0);
+      }
+    }
+    for (const [bid, entry] of overhangCache) {
+      if (!alive.has(bid)) {
+        overhangGroup.remove(entry.mesh);
+        entry.geo.dispose();
+        entry.mat.dispose();
+        overhangCache.delete(bid);
+      }
     }
   }
   /** Bright-red volumetric solids showing every detected interference pair. */
@@ -1055,7 +1125,7 @@ export function createViewport(host, callbacks = {}) {
         // neither is shown while a sketch is drawn
         buildSolids();
         highlightsNow();
-      } else if (overhangMap?.size) {
+      } else if (overhangMap || overhangCache.size) {
         buildOverhangs();
       }
       dirty();

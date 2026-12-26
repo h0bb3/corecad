@@ -145,28 +145,35 @@ export function analyzeOverhangs(
       if (crLen <= 1e-12) continue;
 
       const area = 0.5 * crLen;
-      let nx, ny, nz;
+      // Average per-vertex dot(unit(n_i), l) rather than normalizing (n0+n1+n2): on curved cones
+      // (such as a 45° chamfer on a cylinder) summing radial normals shrinks the horizontal component
+      // and artificially inflates |nz| past sin(45°).
+      let d;
       if (hasNormals) {
-        const snx = N[v0] + N[v1] + N[v2],
-          sny = N[v0 + 1] + N[v1 + 1] + N[v2 + 1],
-          snz = N[v0 + 2] + N[v1 + 2] + N[v2 + 2],
-          snLen = Math.hypot(snx, sny, snz);
-        if (snLen > 1e-9) {
-          nx = snx / snLen;
-          ny = sny / snLen;
-          nz = snz / snLen;
+        const n0x = N[v0],
+          n0y = N[v0 + 1],
+          n0z = N[v0 + 2],
+          n1x = N[v1],
+          n1y = N[v1 + 1],
+          n1z = N[v1 + 2],
+          n2x = N[v2],
+          n2y = N[v2 + 1],
+          n2z = N[v2 + 2];
+        const l0 = Math.hypot(n0x, n0y, n0z),
+          l1 = Math.hypot(n1x, n1y, n1z),
+          l2 = Math.hypot(n2x, n2y, n2z);
+        if (l0 > 1e-9 && l1 > 1e-9 && l2 > 1e-9) {
+          d =
+            ((n0x * lx + n0y * ly + n0z * lz) / l0 +
+              (n1x * lx + n1y * ly + n1z * lz) / l1 +
+              (n2x * lx + n2y * ly + n2z * lz) / l2) /
+            3;
         } else {
-          nx = crx / crLen;
-          ny = cry / crLen;
-          nz = crz / crLen;
+          d = (crx * lx + cry * ly + crz * lz) / crLen;
         }
       } else {
-        nx = crx / crLen;
-        ny = cry / crLen;
-        nz = crz / crLen;
+        d = (crx * lx + cry * ly + crz * lz) / crLen;
       }
-
-      const d = nx * lx + ny * ly + nz * lz;
       if (d >= -DOWN_EPS) continue;
 
       downwardAreaMm2 += area;
