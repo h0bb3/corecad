@@ -791,10 +791,34 @@ def run(p):
     p.wait('!!document.querySelector("#browser-actions [data-action=edit-feature]")', timeout=5)
     assert size_info() is None, 'feature actions must not show .part-size'
 
-    # Part with child: combined normally, own body only when Show alone is active
+    # Rotated parts keep exact local dimensions (not an inflated box-of-a-rotated-box),
+    # tilted children use tight mesh bounds, and Show alone measures only the part itself.
+    pick_part('Flywheel')
+    assert size_info()['text'] == '100 × 14 × 100 mm', size_info()
+    pick_part('Rod')
+    assert size_info()['text'] == '28 × 10 × 93 mm', size_info()
+    pick_part('Piston')
+    piston_with = size_info()
+    assert piston_with['text'] == '47.38 × 39.2 × 106.6 mm', piston_with
+    p.click('#browser-actions [data-action="alone"]')
+    p.wait('!!document.querySelector("#browser-actions [data-action=alone-off]")', timeout=5)
+    piston_alone = size_info()
+    assert piston_alone['text'] != piston_with['text'] and piston_alone['singleLine'], (piston_with, piston_alone)
+    p.click('#browser-actions [data-action="alone-off"]')
+    p.wait('!!document.querySelector("#browser-actions [data-action=alone]")', timeout=5)
+    assert size_info()['text'] == piston_with['text']
+
     pick_part('Crankshaft')
     crank_with = size_info()
-    assert crank_with and crank_with['aboveButtons'] and crank_with['singleLine'], crank_with
+    assert crank_with['text'] == '100 × 104 × 100 mm' and crank_with['aboveButtons'] and crank_with['singleLine'], crank_with
+    call('edit_joint', part='Crankshaft', value=80)
+    settle(.2)
+    assert size_info()['text'] == '100 × 104 × 100 mm', 'turning Crankshaft must not inflate its outer dimensions'
+    pick_part('Flywheel')
+    assert size_info()['text'] == '100 × 14 × 100 mm', 'turning Crankshaft must not inflate Flywheel dimensions'
+    call('undo')
+    settle(.2)
+    pick_part('Crankshaft')
     p.click('#browser-actions [data-action="alone"]')
     p.wait('!!document.querySelector("#browser-actions [data-action=alone-off]")', timeout=5)
     crank_alone = size_info()
@@ -875,7 +899,30 @@ def run(p):
     p.wait('document.querySelector("#browser-actions .part-size")?.textContent.trim() === "100 × 62 × 28.5 mm"', timeout=10)
     grp_sz = size_info()
     assert grp_sz and grp_sz['singleLine'] and grp_sz['aboveButtons'] and grp_sz['hOverflow'] <= 0, grp_sz
-    step('selected part and group outer dimensions (X × Y × Z mm) display cleanly, hide when empty, and update with dimensions, named numbers and Show alone')
+
+    # A cylinder rotated 45° keeps exact local dimensions; wide sizes fit at 844×390 without clipping
+    cyl = call('add_part')['part']
+    skc = call('add_sketch', plane='XY', part=cyl['id'])
+    call('add_to_sketch', sketch=skc['id'], shapes=[{'type': 'circle', 'center': [0, 0], 'diameter': 40}])
+    call('extrude', sketch=skc['id'], distance=10)
+    call('move_part', part=cyl['id'], rotation=[0, 0, 45])
+    settle(.3)
+    pick_part(cyl['name'])
+    p.wait('document.querySelector("#browser-actions .part-size")?.textContent.trim() === "40 × 40 × 10 mm"', timeout=10)
+    p.call('Emulation.setDeviceMetricsOverride', width=844, height=390, deviceScaleFactor=1, mobile=True)
+    p.wait('innerWidth === 844 && innerHeight === 390')
+    time.sleep(.15)
+    wide_fits = p.js('''(() => {
+      const el = document.querySelector('#browser-actions .part-size'), orig = el.textContent;
+      el.textContent = '1234.5 × 1234.5 × 1234.5 mm';
+      const ok = el.scrollWidth <= el.clientWidth + 1;
+      el.textContent = orig;
+      return ok;
+    })()''')
+    assert wide_fits, '27-char outer dimensions clipped at 844×390'
+    p.call('Emulation.clearDeviceMetricsOverride')
+    p.wait('innerWidth === 1400')
+    step('selected part and group outer dimensions (X × Y × Z mm) display cleanly, hide when empty, stay exact when rotated, and update with dimensions, named numbers and Show alone')
 
     errors = p.errors()
     assert not errors, errors

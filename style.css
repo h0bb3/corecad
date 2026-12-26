@@ -2242,6 +2242,11 @@ main {
 .described + .part-size {
   margin-top: -2px;
 }
+@media (min-width: 761px) and (max-width: 1000px) {
+  .part-size {
+    font-size: 10px;
+  }
+}
 .description-field textarea {
   width: 100%;
   font: 12px/1.45 system-ui;

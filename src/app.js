@@ -1722,14 +1722,47 @@ let browserSignature = '';
 let openSheet = null,
   sheetSeen = null,
   sheetTurn = 0;
-/** Outer dimensions of a part or group along X, Y and Z, or '' when it has no built solid. */
+/** Whether rigid placement `m` only turns in quarter turns (each axis onto a coordinate axis). */
+const axisAligned = (m) => [0, 1, 2, 4, 5, 6, 8, 9, 10].every((i) => Math.abs(m[i]) < 1e-6 || Math.abs(Math.abs(m[i]) - 1) < 1e-6);
+/** Tight box of a body placed by `m`: exact `b.bbox` at quarter turns, transformed mesh vertices when tilted. */
+function bodyBox(m, b) {
+  const P = !axisAligned(m) && b.mesh?.positions;
+  if (!P?.length) return Mat.box(m, b.bbox);
+  const lo = [Infinity, Infinity, Infinity],
+    hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < P.length; i += 3) {
+    const x = P[i],
+      y = P[i + 1],
+      z = P[i + 2];
+    const px = m[0] * x + m[1] * y + m[2] * z + m[3],
+      py = m[4] * x + m[5] * y + m[6] * z + m[7],
+      pz = m[8] * x + m[9] * y + m[10] * z + m[11];
+    if (px < lo[0]) lo[0] = px;
+    if (px > hi[0]) hi[0] = px;
+    if (py < lo[1]) lo[1] = py;
+    if (py > hi[1]) hi[1] = py;
+    if (pz < lo[2]) lo[2] = pz;
+    if (pz > hi[2]) hi[2] = pz;
+  }
+  return [lo, hi];
+}
+/** Outer dimensions of a part or group along its own X, Y and Z axes, or '' when it has no built solid. */
 function partSize(p) {
-  const boxes = partBoxes(p.id, store.state.doc);
+  const d = store.state.doc,
+    bodies = store.state.build?.bodies ?? [];
+  if (!bodies.length) return '';
+  let boxes;
+  if (alone?.part === p.id) {
+    const invW = Mat.invert(placementOf(p.id, d));
+    boxes = shownScene(bodies, d).map((b) => bodyBox(Mat.mul(invW, b.matrix), b));
+  } else {
+    boxes = contentOf(d, p.id).flatMap((item) => bodies.filter((b) => b.part === item.from).map((b) => bodyBox(item.rel, b)));
+  }
   if (!boxes.length) return '';
   const dims = [0, 1, 2].map((i) => Math.max(...boxes.map((b) => b[1][i])) - Math.min(...boxes.map((b) => b[0][i])));
   if (!dims.every(Number.isFinite)) return '';
   const text = `${dims.map(mm).join(' × ')} mm`;
-  return `<p class="part-size" title="${esc(`Outer size along X, Y and Z: ${text}`)}">${esc(text)}</p>`;
+  return `<p class="part-size" title="${esc(`Outer size along ${p.name}'s X, Y and Z axes: ${text}`)}">${esc(text)}</p>`;
 }
 function renderFeatureActions() {
   if (jointDrag?.kind === 'panel') return;
