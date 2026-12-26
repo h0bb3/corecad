@@ -2620,6 +2620,18 @@ main {
 }
 .number-form #number-desc-input {
   font-family: inherit;
+  min-width: 0;
+  border: 1px solid light-dark(#d1dddc, #2f3f3e);
+  border-radius: 5px;
+  background: light-dark(white, #191e1e);
+  outline: none;
+  line-height: 1.4;
+  min-height: 28px;
+  resize: vertical;
+}
+.number-form #number-desc-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px light-dark(#147d7014, #64bfb120);
 }
 .number-form-actions {
   display: flex;
@@ -2639,6 +2651,10 @@ main {
   .number-row .number-rename-btn {
     min-height: 30px;
     padding: 6px 4px 6px 0;
+  }
+  .number-form-actions button {
+    min-height: 32px;
+    padding: 6px 8px;
   }
 }
 .number-editor .tree-name,

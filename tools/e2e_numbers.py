@@ -87,6 +87,18 @@ def run(p, url='index.html?test=1'):
     # Open create form, verify Esc cancels cleanly without adding an undo step
     p.click('#browser-content [data-action="new-number"]')
     p.wait('document.activeElement.id === "number-name-input"')
+    # Holding mouse down on the form's own label or button gap must not blur and discard the draft
+    p.type('draft_name')
+    for pos_js in (
+        '(() => { const r = document.querySelectorAll(".number-field span")[1].getBoundingClientRect(); return [r.left + 8, r.top + r.height / 2]; })()',
+        '(() => { const a = document.querySelector("[data-action=save-number]").getBoundingClientRect(), b = document.querySelector("[data-action=cancel-number]").getBoundingClientRect(); return [(a.right + b.left) / 2, (a.top + a.bottom) / 2]; })()',
+    ):
+        x, y = p.js(pos_js)
+        p.move(x, y)
+        p.down()
+        time.sleep(.16)
+        p.up()
+        assert p.js('!!document.querySelector(".number-form") && document.getElementById("number-name-input").value === "draft_name"')
     p.key('Escape')
     p.wait('!document.querySelector(".number-form")')
     assert p.js('document.activeElement.matches(\'#browser-content [data-action="new-number"]\')')
@@ -185,11 +197,42 @@ def run(p, url='index.html?test=1'):
     assert numbers()['span']['formula'] == 'thickness * 10' and numbers()['span']['value'] == 30
     assert next(f for f in call('get_state')['features'] if f['id'] == demo_ex)['formulas'] == {'distance': 'thickness'}
     near(volume(demo_part), 30 * 10 * 3, what='formulas and solid follow rename + value edit')
-    call('undo')
+    assert call('undo')['undone'] == 'Rename wall to thickness = 3'
     assert 'wall' in numbers() and 'thickness' not in numbers() and numbers()['span']['formula'] == 'wall * 10'
     near(volume(demo_part), 24 * 10 * 2.4, what='single undo reverts rename + value edit')
     call('redo')
     assert 'thickness' in numbers() and numbers()['span']['formula'] == 'thickness * 10'
+
+    # Renaming a repeating-decimal number with a multi-line description preserves exact precision and newlines
+    call('set_number', name='third', value=1 / 3, description='Line one\nLine two')
+    p.click('[data-number="third"]')
+    p.wait('document.activeElement.id === "number-input"')
+    p.key('Enter')
+    closed('third')
+    assert call('undo')['undone'] == 'New number third'  # Enter with no change created no extra Undo step
+    call('redo')
+    p.click('[data-number="third"]')
+    p.click('[data-action="rename-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.type('tredje')
+    p.key('Enter')
+    p.wait('!document.querySelector(".number-form") && !!document.querySelector(\'[data-number="tredje"]\')')
+    doc_tredje = next(n for n in call('get_document')['numbers'] if n['name'] == 'tredje')
+    assert abs(doc_tredje['value'] - 1 / 3) < 1e-12, doc_tredje
+    assert doc_tredje['description'] == 'Line one\nLine two', doc_tredje
+    assert call('undo')['undone'] == 'Rename third to tredje'
+    call('set_number', name='third', value=None)
+
+    # Slow press on a draggable part row in PARTS while create form is open selects that part and closes the form
+    p.click('#browser-content [data-action="new-number"]')
+    p.wait('document.activeElement.id === "number-name-input"')
+    p.js(f'document.querySelector(\'[data-part="{demo_part}"]\').scrollIntoView({{ block: "center" }})')
+    px, py = p.centre(f'[data-part="{demo_part}"] .tree-name')
+    p.move(px, py)
+    p.down()
+    time.sleep(.16)
+    p.up()
+    p.wait(f'!document.querySelector(".number-form") && document.querySelector(\'[data-part="{demo_part}"]\').classList.contains("selected")')
 
     # Rename-only keeps dedicated Undo label, and narrowing window while typing in name field opens the drawer
     p.click('[data-number="thickness"]')
@@ -258,7 +301,11 @@ def run(p, url='index.html?test=1'):
     time.sleep(.25)
     p.tap('#browser-content [data-action="new-number"]')
     p.wait('document.activeElement.id === "number-name-input"')
-    assert p.js('(() => { const b = document.querySelector(".browser"); return b.scrollWidth <= b.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()')
+    assert p.js('''(() => {
+        const b = document.querySelector(".browser"),
+              hs = [...document.querySelectorAll(".number-form-actions button")].map(e => e.getBoundingClientRect().height);
+        return b.scrollWidth <= b.clientWidth && document.documentElement.scrollWidth <= innerWidth && hs.every(h => h >= 32);
+    })()''')
     p.screenshot(shots / 'numbers_create_phone_dark.png')
     p.type('margin')
     p.tap('#number-input')

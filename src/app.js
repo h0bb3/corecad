@@ -3151,25 +3151,54 @@ function notesSection(doc) {
 }
 // ------------------------------------------------------------------ named numbers in the list
 /** The named number being created or edited in the list:
- *  { creating?, name, newName, text, description, renaming?, busy }. */
-let numberEdit = null;
-// Keep the row under the pointer until the click. Blurring first would close the editor or list of
-// uses and move the next row or heading button away between the press and the release.
+ *  { creating?, name, newName, text, initialText, description, descDirty?, renaming?, busy }. */
+let numberEdit = null,
+  numberPointerHold = false,
+  numberCloseAfterPointer = null;
+// Keep the editor and rows under the pointer until the click lands. Blurring on mousedown would
+// close the editor or list of uses and shift rows away between press and release.
+// Draggable rows (parts) must not preventDefault on mousedown, so we defer their focusout close
+// until after mouseup/click (or dragend).
 id('browser-content').addEventListener('mousedown', (e) => {
+  if (!numberEdit) return;
   if (
-    numberEdit &&
-    e.target.closest(
-      'button[data-number], #number-uses, [data-twist-all], [data-action="show-all"], [data-action="new-number"], [data-action="new-part"], [data-action="rename-number"], [data-action="save-number"], [data-action="cancel-number"]'
-    )
-  )
+    (e.target.closest('.number-editor') && !e.target.closest('input, textarea, select')) ||
+    e.target.closest('button[data-number], [data-twist-all], [data-action="show-all"], [data-action="new-number"], [data-action="new-part"]')
+  ) {
     e.preventDefault();
+    return;
+  }
+  if (!e.target.closest('.number-editor')) {
+    const held = numberEdit;
+    numberPointerHold = true;
+    const finish = () => {
+      window.removeEventListener('mouseup', finish, true);
+      window.removeEventListener('dragend', finish, true);
+      window.removeEventListener('dragstart', onDrag, true);
+      numberPointerHold = false;
+      if (numberCloseAfterPointer === held) {
+        setTimeout(() => {
+          if (numberCloseAfterPointer !== held) return;
+          numberCloseAfterPointer = null;
+          if (numberEdit === held && !numberEdit.busy) closeNumberEdit();
+        });
+      }
+    };
+    const onDrag = () => {
+      // Wait for dragend so rows stay steady during the drag.
+      window.removeEventListener('mouseup', finish, true);
+    };
+    window.addEventListener('mouseup', finish, true);
+    window.addEventListener('dragend', finish, true);
+    window.addEventListener('dragstart', onDrag, true);
+  }
 });
 const numberFormHTML = (submitLabel, usesHTML = '') =>
   `<div class="number-form-row"><label class="number-field"><span>Name</span><input id="number-name-input" class="number-input" autocomplete="off" spellcheck="false" placeholder="e.g. wall"${
     usesHTML ? ' aria-describedby="number-uses"' : ''
   } title="Letters, digits and _, beginning with a letter or _ · Enter applies, Esc cancels"></label><label class="number-field"><span>Value or formula</span><input id="number-input" class="number-input" autocomplete="off" spellcheck="false" placeholder="e.g. 2.4 or wall * 2"${
     usesHTML ? ' aria-describedby="number-uses"' : ''
-  } title="A number, or a formula of the other named numbers (+ - * / and brackets) · Enter applies, Esc cancels"></label><label class="number-field"><span>Description <small>(optional)</small></span><input id="number-desc-input" class="number-input" autocomplete="off" placeholder="What this controls" title="Optional note about what this number controls"></label><div class="number-form-actions"><button type="button" class="primary" data-action="save-number">${submitLabel}</button><button type="button" data-action="cancel-number">Cancel</button></div></div>${usesHTML}`;
+  } title="A number, or a formula of the other named numbers (+ - * / and brackets) · Enter applies, Esc cancels"></label><label class="number-field"><span>Description <small>(optional)</small></span><textarea id="number-desc-input" class="number-input" rows="1" autocomplete="off" placeholder="What this controls" title="Optional note about what this number controls · Enter applies, Shift+Enter for a new line"></textarea></label><div class="number-form-actions"><button type="button" class="primary" data-action="save-number">${submitLabel}</button><button type="button" data-action="cancel-number">Cancel</button></div></div>${usesHTML}`;
 /** The project's named numbers, each with its value and the formula it is worked out from; numbers may be added, typed over or renamed. */
 function numbersSection(doc) {
   const rows = numberRows(doc),
@@ -3221,13 +3250,17 @@ function wireNumberInput(previous) {
     valInput = id('number-input'),
     descInput = id('number-desc-input'),
     cancelTarget = () => (numberEdit?.creating ? { action: 'new-number' } : numberEdit?.name ?? null);
-  const wireField = (el, prop) => {
+  const wireField = (el, prop, dirtyProp = null) => {
     if (!el) return;
     el.value = numberEdit[prop] ?? '';
-    el.addEventListener('input', () => numberEdit && (numberEdit[prop] = el.value));
+    el.addEventListener('input', () => {
+      if (!numberEdit) return;
+      numberEdit[prop] = el.value;
+      if (dirtyProp) numberEdit[dirtyProp] = true;
+    });
     el.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !(el.tagName === 'TEXTAREA' && e.shiftKey)) {
         e.preventDefault(); // do not also activate the button that gets focus back
         if (!numberEdit.busy) applyNumberEdit();
       } else if (e.key === 'Escape') {
@@ -3238,7 +3271,7 @@ function wireNumberInput(previous) {
   };
   wireField(nameInput, 'newName');
   wireField(valInput, 'text');
-  wireField(descInput, 'description');
+  wireField(descInput, 'description', 'descDirty');
   ed.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
@@ -3247,10 +3280,17 @@ function wireNumberInput(previous) {
     }
   });
   ed.addEventListener('focusout', () => {
+    const held = numberEdit;
     setTimeout(() => {
-      if (ed.isConnected && numberEdit && !numberEdit.busy && !ed.contains(document.activeElement)) closeNumberEdit();
+      if (!ed.isConnected || !numberEdit || numberEdit !== held || numberEdit.busy || ed.contains(document.activeElement)) return;
+      if (numberPointerHold) {
+        numberCloseAfterPointer = held;
+        return;
+      }
+      closeNumberEdit();
     });
   });
+  if (numberCloseAfterPointer === numberEdit) return;
   // A build can redraw the list in the middle of typing. Preserve active field and caret then;
   // select everything only on first opening or when switching into rename/create mode.
   const key = numberEdit.creating ? '' : numberEdit.name,
@@ -3281,6 +3321,7 @@ function closeNumberEdit(focusTarget = null, scroll = false) {
       target = { note: active.closest('#browser-content [data-note]').dataset.note };
   }
   numberEdit = null;
+  numberCloseAfterPointer = null;
   renderBrowser();
   const el = target?.number
     ? $(`[data-number="${CSS.escape(target.number)}"]`)
@@ -3360,10 +3401,11 @@ async function applyNumberEdit() {
     id('number-input')?.focus();
     return;
   }
-  const value = parseNumber(text) ?? text,
+  const textChanged = text !== (edit.initialText ?? '').trim(),
+    value = textChanged ? parseNumber(text) ?? text : n.value,
     renameChanged = edit.renaming && newName !== name,
-    valueChanged = value !== n.value,
-    descChanged = edit.renaming && desc !== (n.description ?? '');
+    valueChanged = textChanged && value !== n.value,
+    descChanged = edit.renaming && !!edit.descDirty && desc !== (n.description ?? '');
   if (!renameChanged && !valueChanged && !descChanged) {
     closeNumberEdit(name);
     return;
@@ -3474,6 +3516,7 @@ store.subscribe((state) => {
     notesProject = state.opened ?? 0;
     selectedNote = null;
     numberEdit = null;
+    numberCloseAfterPointer = null;
     collapsed.clear(); // its parts may have the ids of those folded away in the last one
     noteDraft = null;
     if (noting) {
@@ -5162,7 +5205,8 @@ const actions = {
       id('number-name-input')?.focus();
       return;
     }
-    numberEdit = { creating: true, name: '', newName: '', text: '', description: '', renaming: false, busy: false };
+    numberCloseAfterPointer = null;
+    numberEdit = { creating: true, name: '', newName: '', text: '', initialText: '', description: '', descDirty: false, renaming: false, busy: false };
     renderBrowser();
   },
   'rename-number': () => {
@@ -5786,11 +5830,15 @@ document.addEventListener('click', (e) => {
     if ((!numberEdit?.creating && numberEdit?.name === d.number) || numberEdit?.busy) return;
     const n = numberByName(store.state.doc, d.number);
     if (!n) return;
+    const initialText = typeof n.value === 'string' ? n.value : fmt(n.value, 6);
+    numberCloseAfterPointer = null;
     numberEdit = {
       name: n.name,
       newName: n.name,
-      text: typeof n.value === 'string' ? n.value : fmt(n.value, 6),
+      text: initialText,
+      initialText,
       description: n.description ?? '',
+      descDirty: false,
       renaming: false,
       busy: false,
     };

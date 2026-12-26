@@ -2052,6 +2052,8 @@ export function createCommands(app) {
       const shown = numberRows(next).find((x) => x.name === at);
       const label = !old
         ? `New number ${at}`
+        : a.rename !== undefined && a.value !== undefined
+        ? `Rename ${name} to ${at} = ${shown.formula ?? shown.value}`
         : a.value !== undefined
         ? `Set ${at} = ${shown.formula ?? shown.value}`
         : a.rename !== undefined
