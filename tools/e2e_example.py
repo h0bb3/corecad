@@ -758,6 +758,125 @@ def run(p):
     p.wait('innerWidth === 1400')
     step('left sidebar scrolls cleanly above the status bar with a selected part at 844×390, 568×320 and 844×500, and double-click holds steady while scrolled')
 
+    # ---- selected part/group outer dimensions (X × Y × Z mm) in #browser-actions (t1177)
+    def pick_part(name):
+        p.js(f'''(() => {{
+          const row = [...document.querySelectorAll('.part-row')].find(r => r.querySelector('.tree-name')?.textContent.trim() === {json.dumps(name)});
+          row.scrollIntoView({{block: 'center'}});
+          row.querySelector('.tree-name').click();
+        }})()''')
+        p.wait('!!document.querySelector("#browser-actions [data-action=move-part]")', timeout=5)
+
+    def size_info():
+        return p.js('''(() => {
+          const el = document.querySelector('#browser-actions .part-size');
+          if (!el) return null;
+          const r = el.getBoundingClientRect(),
+                btn = document.querySelector('#browser-actions button')?.getBoundingClientRect(),
+                b = document.querySelector('.browser');
+          return {
+            text: el.textContent.trim(),
+            height: Math.round(r.height),
+            aboveButtons: !btn || r.bottom <= btn.top + 1,
+            hOverflow: b.scrollWidth - b.clientWidth,
+            singleLine: el.scrollWidth <= el.clientWidth + 1 && r.height <= 22,
+          };
+        })()''')
+
+    pick_part('Base')
+    base_sz = size_info()
+    assert base_sz == {'text': '150 × 90 × 8 mm', 'height': base_sz['height'], 'aboveButtons': True, 'hOverflow': 0, 'singleLine': True}, base_sz
+    # Selecting a feature hides the part size line
+    p.js('document.querySelector("[data-feature]").click()')
+    p.wait('!!document.querySelector("#browser-actions [data-action=edit-feature]")', timeout=5)
+    assert size_info() is None, 'feature actions must not show .part-size'
+
+    # Part with child: combined normally, own body only when Show alone is active
+    pick_part('Crankshaft')
+    crank_with = size_info()
+    assert crank_with and crank_with['aboveButtons'] and crank_with['singleLine'], crank_with
+    p.click('#browser-actions [data-action="alone"]')
+    p.wait('!!document.querySelector("#browser-actions [data-action=alone-off]")', timeout=5)
+    crank_alone = size_info()
+    assert crank_alone and crank_alone['text'] != crank_with['text'] and crank_alone['singleLine'], (crank_with, crank_alone)
+    p.click('#browser-actions [data-action="alone-off"]')
+    p.wait('!!document.querySelector("#browser-actions [data-action=alone]")', timeout=5)
+    assert size_info()['text'] == crank_with['text']
+
+    # Light & dark visual/layout check at desktop, 390×844 drawer and 844×390 short landscape
+    pick_part('Base')
+    for theme in ('light', 'dark'):
+        p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': theme}])
+        for width, height, mobile, drawer in ((1400, 900, False, False), (390, 844, True, True), (844, 390, True, False)):
+            p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
+            p.wait(f'innerWidth === {width} && innerHeight === {height}')
+            if drawer:
+                p.click('#tree-toggle')
+                p.wait('document.querySelector(".browser").getBoundingClientRect().left >= 0')
+                time.sleep(.2)
+            else:
+                time.sleep(.15)
+            info = size_info()
+            assert info and info['text'] == '150 × 90 × 8 mm' and info['singleLine'] and info['aboveButtons'] and info['hOverflow'] <= 0, (theme, width, height, info)
+            p.screenshot(ROOT / '.scratch' / f'e2e_example_size_{theme}_{width}x{height}.png')
+            if drawer:
+                p.click('#tree-toggle')
+                p.wait('!document.body.classList.contains("tree-open")')
+    p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'light'}])
+    p.call('Emulation.clearDeviceMetricsOverride')
+    p.wait('innerWidth === 1400')
+
+    # Empty part/group hidden; updates on dimension change, named number change, and grouped parts
+    call('new_document', name='Sizes')
+    settle(.2)
+    empty_part = call('add_part')['part']
+    empty_group = call('add_group')['part']
+    settle(.2)
+    pick_part(empty_part['name'])
+    assert size_info() is None, 'empty part has no solid so .part-size is hidden'
+    pick_part(empty_group['name'])
+    assert size_info() is None, 'empty group has no solid so .part-size is hidden'
+
+    call('set_number', name='w', value=40)
+    sk = call('add_sketch', plane='XY', part=empty_part['id'])
+    call('add_to_sketch', sketch=sk['id'], shapes=[{'type': 'rectangle', 'corner': [0, 0], 'width': 40, 'height': 30}])
+    w_dim = next(d['id'] for d in call('get_sketch', sketch=sk['id'])['dimensions'] if d['type'] == 'horizontal distance')
+    call('set_dimension', sketch=sk['id'], dimension=w_dim, value='w')
+    ex = call('extrude', sketch=sk['id'], distance=12)
+    settle(.3)
+    pick_part(empty_part['name'])
+    p.wait('document.querySelector("#browser-actions .part-size")?.textContent.trim() === "40 × 30 × 12 mm"', timeout=10)
+    call('edit_feature', id=ex['id'], distance=28.5)
+    settle(.3)
+    pick_part(empty_part['name'])
+    p.wait('document.querySelector("#browser-actions .part-size")?.textContent.trim() === "40 × 30 × 28.5 mm"', timeout=10)
+    # Named number edit keeps the part selected and updates .part-size in place
+    call('set_number', name='w', value=84)
+    settle(.3)
+    p.wait('document.querySelector("#browser-actions .part-size")?.textContent.trim() === "84 × 30 × 28.5 mm"', timeout=10)
+    # Inline edit in NUMBERS also updates .part-size in place while the part stays selected
+    p.click('[data-number="w"]')
+    p.wait('!!document.querySelector(".number-input")', timeout=5)
+    p.key('a', modifiers=2)
+    p.type('92')
+    p.key('Enter')
+    settle(.3)
+    p.wait('document.querySelector("#browser-actions .part-size")?.textContent.trim() === "92 × 30 × 28.5 mm"', timeout=10)
+
+    second = call('add_part')['part']
+    sk2 = call('add_sketch', plane='XY', part=second['id'])
+    call('add_to_sketch', sketch=sk2['id'], shapes=[{'type': 'rectangle', 'corner': [0, 0], 'width': 20, 'height': 62}])
+    call('extrude', sketch=sk2['id'], distance=10)
+    call('move_part', part=second['id'], position=[80, 0, 0])
+    call('move_part', part=empty_part['id'], parent=empty_group['id'])
+    call('move_part', part=second['id'], parent=empty_group['id'])
+    settle(.3)
+    pick_part(empty_group['name'])
+    p.wait('document.querySelector("#browser-actions .part-size")?.textContent.trim() === "100 × 62 × 28.5 mm"', timeout=10)
+    grp_sz = size_info()
+    assert grp_sz and grp_sz['singleLine'] and grp_sz['aboveButtons'] and grp_sz['hOverflow'] <= 0, grp_sz
+    step('selected part and group outer dimensions (X × Y × Z mm) display cleanly, hide when empty, and update with dimensions, named numbers and Show alone')
+
     errors = p.errors()
     assert not errors, errors
     print('ALL EXAMPLE CHECKS PASSED')

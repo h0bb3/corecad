@@ -1040,14 +1040,17 @@ function looking() {
 // one moves its part on its joint, within its limits, and letting go keeps it there (one undo step). The
 // part's actions have the same as sliders and numbers. A page that watches this tab drags them too (seat.joint).
 let jointsAll = false; // Joints: the handle of every joint, whatever is chosen
+/** The boxes of a part's (or group's) built bodies in world space, or of what is shown when it is alone. */
+function partBoxes(pid, d = store.state.doc) {
+  const bodies = store.state.build?.bodies ?? [];
+  if (!bodies.length) return [];
+  if (alone?.part === pid) return shownScene(bodies, d).map((b) => Mat.box(b.matrix, b.bbox));
+  const W = placementOf(pid, d);
+  return contentOf(d, pid).flatMap((item) => bodies.filter((b) => b.part === item.from).map((b) => Mat.box(Mat.mul(W, item.rel), b.bbox)));
+}
 /** The middle of what a part shows, in space, or null when it shows nothing. */
 function shownMiddle(pid, d) {
-  const W = placementOf(pid, d),
-    bodies = store.state.build?.bodies ?? [],
-    boxes =
-      alone?.part === pid
-        ? shownScene(bodies, d).map((b) => Mat.box(b.matrix, b.bbox)) // without what stands under it
-        : contentOf(d, pid).flatMap((item) => bodies.filter((b) => b.part === item.from).map((b) => Mat.box(Mat.mul(W, item.rel), b.bbox)));
+  const boxes = partBoxes(pid, d);
   return boxes.length ? [0, 1, 2].map((i) => (Math.min(...boxes.map((b) => b[0][i])) + Math.max(...boxes.map((b) => b[1][i]))) / 2) : null;
 }
 /** A part's joint as it stands in space (view/joint-handle.js): its handle is a ring round the axis where it
@@ -1719,7 +1722,17 @@ let browserSignature = '';
 let openSheet = null,
   sheetSeen = null,
   sheetTurn = 0;
+/** Outer dimensions of a part or group along X, Y and Z, or '' when it has no built solid. */
+function partSize(p) {
+  const boxes = partBoxes(p.id, store.state.doc);
+  if (!boxes.length) return '';
+  const dims = [0, 1, 2].map((i) => Math.max(...boxes.map((b) => b[1][i])) - Math.min(...boxes.map((b) => b[0][i])));
+  if (!dims.every(Number.isFinite)) return '';
+  const text = `${dims.map(mm).join(' × ')} mm`;
+  return `<p class="part-size" title="${esc(`Outer size along X, Y and Z: ${text}`)}">${esc(text)}</p>`;
+}
 function renderFeatureActions() {
+  if (jointDrag?.kind === 'panel') return;
   const f = featureById(store.state.doc, selectedFeature),
     p = f ? null : partById(store.state.doc, selectedPart);
   const about = (x) =>
@@ -1727,7 +1740,7 @@ function renderFeatureActions() {
       ? `<p class="described" data-action="${f ? 'rename-feature' : 'rename-part'}" title="What ${esc(x.name)} is and why: click to change it">${esc(x.description)}</p>`
       : '';
   if (p) {
-    setHTML('browser-actions', about(p) + (p.joint ? jointControls(p) : p.pin ? `<p class="joint-together">${pinText(store.state.doc, p)}.</p>` : '') + jointsUnder(p) + `<button data-action="move-part" title="Place ${esc(
+    setHTML('browser-actions', about(p) + partSize(p) + (p.joint ? jointControls(p) : p.pin ? `<p class="joint-together">${pinText(store.state.doc, p)}.</p>` : '') + jointsUnder(p) + `<button data-action="move-part" title="Place ${esc(
       p.name
     )}: position, rotation and parent · M">Move</button>${
       alone?.part === p.id

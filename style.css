@@ -2229,6 +2229,19 @@ main {
 .described:hover {
   color: light-dark(#25646b, #91d0d7);
 }
+.part-size {
+  flex-basis: 100%;
+  min-width: 0;
+  margin: 0 0 6px;
+  font: 11px/1.35 'SFMono-Regular', Consolas, monospace;
+  color: light-dark(#3a565a, #b0cbd0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.described + .part-size {
+  margin-top: -2px;
+}
 .description-field textarea {
   width: 100%;
   font: 12px/1.45 system-ui;
@@ -2380,6 +2393,9 @@ main {
   }
   .described {
     max-height: 7.5em;
+  }
+  .part-size {
+    margin-bottom: 4px;
   }
   .browser-foot {
     display: none;
