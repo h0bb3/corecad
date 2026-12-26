@@ -1102,6 +1102,7 @@ Arguments in brackets are optional.
 | `get_state` | - | The model at a glance: parts with their place, parent and history; features with status and main numbers; bodies with volume and bounding box in space; the current part. Start here. |
 | `get_selection` | - | What the person has clicked and what their mouse rests on: faces, edges, part, feature and number, with where they are and what made them; and how they are looking at the model (camera, cut, see-through). |
 | `measure` | [from], [to] | How big a face or an edge is; how far apart or at what angle two are. |
+| `check_interference` | - | Checks visible assembled solids (including current joint positions, independent of Explode) for volumetric overlap above 0.001 mm³; returns each colliding pair, overlap volume in mm³ and world bounding box. |
 | `get_document` | - | The whole project as JSON, as Save writes it. |
 | `load_document` | document | Replaces the open project. |
 | `new_document` | [name] | Starts an empty project. |

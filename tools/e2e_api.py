@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
-COMMANDS = ('get_state get_selection measure get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
+COMMANDS = ('get_state get_selection measure check_interference get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
@@ -1266,6 +1266,23 @@ def run(p, url='index.html?test=1'):
     assert call('set_xray', on=False) == {'xray': False}
     assert content(call('get_document')) == content(before), 'looking inside changes nothing in the model'
     step('set_section and set_xray: the cut and the see-through for an agent; a cut that lies on a face leaves it whole or takes it away; the model is untouched')
+
+    # ---- interference check: free assembly vs overlapping parts (read-only)
+    ic_before = call('get_document')
+    call('new_document', name='Interference API')
+    pa = block('Part A', [20, 20, 10])
+    pb = block('Part B', [20, 20, 10], position=[20, 0, 0])
+    ic_free = call('check_interference')
+    assert ic_free['count'] == 0 and ic_free['interferences'] == [] and ic_free['unchecked'] == [] and ic_free['checked_solids'] == 2, ic_free
+    call('move_part', part=pb, position=[15, 0, 0])
+    ic_hit = call('check_interference')
+    assert ic_hit['count'] == 1 and len(ic_hit['interferences']) == 1 and ic_hit['unchecked'] == [], ic_hit
+    near(ic_hit['total_volume'], 1000.0, 0.05, 'overlap volume')
+    near(ic_hit['interferences'][0]['volume'], 1000.0, 0.05, 'pair volume')
+    assert set(ic_hit['interferences'][0]['parts']) == {pa, pb}, ic_hit
+    assert set(ic_hit['interferences'][0]['names']) == {'Part A', 'Part B'}, ic_hit
+    call('load_document', document=ic_before)
+    step('check_interference: free touching parts give 0 hits, overlapping parts give exact volume and bounds')
 
     # ---- drawings: a sheet with views of a part, dimensions measured from the model, a PDF
     was = call('get_document')

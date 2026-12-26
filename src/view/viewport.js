@@ -40,6 +40,8 @@ export function createViewport(host, callbacks = {}) {
     cut = null, // looking inside: the half of space that is drawn ({ n, d }: every p with n.p <= d), or null
     seeThrough = false, // the solids drawn see-through, every edge showing
     overhangMap = null, // overhang analysis: Map<bodyId, Uint32Array> of flagged triangle indices, or null
+    interferenceItems = [], // red overlap solids from checkInterference (empty when off or 0 hits)
+    interferenceFocus = null, // index of the focused interference pair, or null for all equal
     geometries = [], // of the bodies as they are drawn, for their cut surfaces
     marked = [], // numbers and lines in space (labels()), for a headset and for a page that only shows
     markedText = '[]',
@@ -47,12 +49,13 @@ export function createViewport(host, callbacks = {}) {
     lamp = null, // the light of a room, for a headset: from above, and it stays when the model is turned
     queued = false;
   // world: everything of the model, in mm. On the screen it stands where it is; in a headset it is stood in the room.
-  let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, cuts, clipPlane, modelClip, world, marks, xr;
+  let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, interferenceGroup, cuts, clipPlane, modelClip, world, marks, xr;
   let xrMenu = [], // what the headset has besides the model, as the page says it: the switches of its plate,
     xrJoints = []; // and the joints that have handles there
   /** How the model is looked into. Neither while a sketch is drawn: there the plane of the sketch is what is looked at. */
   const active = () => (frame ? null : cut),
     through = () => seeThrough && !frame,
+    interferenceDim = () => !frame && interferenceItems.length > 0,
     clips = () => (active() ? [clipPlane] : null);
   function aim() {
     // three.js draws where normal.p + constant >= 0; the plane is asked for in the scene's space, and in a
@@ -156,6 +159,7 @@ export function createViewport(host, callbacks = {}) {
       !extra.length &&
       !ghosts.length &&
       solidMeta.xr === through() &&
+      solidMeta.dimmed === interferenceDim() &&
       solidMeta.cut === !!active() &&
       solidMeta.list.length === bs.length &&
       solids.children.length === bs.length * 2 &&
@@ -169,11 +173,14 @@ export function createViewport(host, callbacks = {}) {
     free(solids);
     free(toolGroup);
     geometries = [];
-    const xr = through();
+    const xr = through(),
+      dimmed = interferenceDim(),
+      translucent = xr || dimmed;
     solidMeta =
       !preview && !ghosts.length
         ? {
             xr,
+            dimmed,
             cut: !!active(),
             list: bodies.map((b) => ({ key: b.key, mesh: b.mesh, color: b.color ?? null, chosen: !!b.chosen, instance: !!b.instance, faces: faceSig(b.faceColors) })),
           }
@@ -211,9 +218,9 @@ export function createViewport(host, callbacks = {}) {
             polygonOffsetFactor: 1,
             polygonOffsetUnits: 1,
             clippingPlanes: clips(),
-            transparent: xr,
-            opacity: xr ? 0.3 : 1,
-            depthWrite: !xr,
+            transparent: translucent,
+            opacity: xr ? 0.3 : dimmed ? 0.34 : 1,
+            depthWrite: !translucent,
           }),
           'solid'
         )
@@ -234,7 +241,7 @@ export function createViewport(host, callbacks = {}) {
         place(
           new T.LineSegments(
             g,
-            sharp(new T.LineBasicMaterial({ color: b.chosen ? 0x0b7f6e : xr ? shade(0x41585d, 0x9fb5ba) : 0x41585d, transparent: true, opacity: b.chosen || xr ? 0.95 : 0.72, clippingPlanes: clips() }), 'gone')
+            sharp(new T.LineBasicMaterial({ color: b.chosen ? 0x0b7f6e : xr ? shade(0x41585d, 0x9fb5ba) : dimmed ? shade(0x4b6267, 0x8ea3a8) : 0x41585d, transparent: true, opacity: b.chosen || xr ? 0.95 : dimmed ? 0.42 : 0.72, clippingPlanes: clips() }), 'gone')
           ),
           b.matrix
         )
@@ -270,6 +277,7 @@ export function createViewport(host, callbacks = {}) {
     }
     buildCut();
     buildOverhangs();
+    buildInterference();
     dirty();
   }
   /** Highlights overhanging triangles directly over the solids (respecting Section clips, X-ray and theme). */
@@ -310,6 +318,59 @@ export function createViewport(host, callbacks = {}) {
       mesh.renderOrder = 2;
       overhangGroup.add(place(mesh, b.matrix));
     }
+  }
+  /** Bright-red volumetric solids showing every detected interference pair. */
+  function buildInterference() {
+    if (!T) return;
+    free(interferenceGroup);
+    if (frame || !interferenceItems.length) return;
+    interferenceItems.forEach((item, idx) => {
+      if (!item?.mesh?.positions?.length || !item.mesh.indices?.length) return;
+      const focused = interferenceFocus === null || interferenceFocus === idx,
+        g = geometry(item.mesh),
+        mesh = new T.Mesh(
+          g,
+          sharp(
+            new T.MeshStandardMaterial({
+              color: focused ? 0xe52b2b : 0xd94848,
+              emissive: focused ? 0x6b0b0b : 0x400909,
+              emissiveIntensity: focused ? 0.45 : 0.25,
+              metalness: 0.05,
+              roughness: 0.38,
+              side: T.DoubleSide,
+              // Always draw in the transparent pass after translucent bodies so internal overlaps stay vivid red.
+              transparent: true,
+              opacity: focused ? 1 : 0.38,
+              depthWrite: focused,
+              polygonOffset: true,
+              polygonOffsetFactor: -1,
+              polygonOffsetUnits: -1,
+              clippingPlanes: clips(),
+            }),
+            'solid'
+          )
+        );
+      mesh.renderOrder = focused ? 1016 : 1014;
+      interferenceGroup.add(mesh);
+      if (item.mesh.edgeLines?.length) {
+        const eg = new T.BufferGeometry();
+        eg.setAttribute('position', new T.BufferAttribute(item.mesh.edgeLines, 3));
+        const edges = new T.LineSegments(
+          eg,
+          sharp(
+            new T.LineBasicMaterial({
+              color: focused ? shade(0x8e0f0f, 0xff9a9a) : shade(0xb54444, 0xd87b7b),
+              transparent: true,
+              opacity: focused ? 0.92 : 0.4,
+              clippingPlanes: clips(),
+            }),
+            'gone'
+          )
+        );
+        edges.renderOrder = focused ? 1017 : 1015;
+        interferenceGroup.add(edges);
+      }
+    });
   }
   /** The cut surfaces of the bodies and their outlines, where the model is cut open. Made again when the cut moves. */
   function buildCut() {
@@ -903,6 +964,17 @@ export function createViewport(host, callbacks = {}) {
       buildOverhangs();
       dirty();
     },
+    /** Highlights interference overlap solids in bright red while dimming other bodies translucent. */
+    interference(items, focus = null) {
+      const next = Array.isArray(items) ? items : [],
+        wasDim = interferenceItems.length > 0,
+        nowDim = next.length > 0;
+      interferenceItems = next;
+      interferenceFocus = typeof focus === 'number' && focus >= 0 && focus < next.length ? focus : null;
+      if (wasDim !== nowDim) buildSolids();
+      else buildInterference();
+      dirty();
+    },
     /** The body whose cut surface is under a pixel (its id), or null. */
     cutAt(x, y, cam = null) {
       const f = first(M.ray(cam?.view ?? view, cam?.vp ?? vp, x, y));
@@ -979,7 +1051,7 @@ export function createViewport(host, callbacks = {}) {
         view = { ...M.lookAtFrame(view, f), ortho: true };
         if (box) view = M.fitInPlane(view, vp, f, box);
       }
-      if (cut || seeThrough) {
+      if (cut || seeThrough || interferenceItems.length) {
         // neither is shown while a sketch is drawn
         buildSolids();
         highlightsNow();
@@ -1077,10 +1149,11 @@ export function createViewport(host, callbacks = {}) {
       overhangGroup = new T.Group();
       highlights = new T.Group();
       toolGroup = new T.Group();
+      interferenceGroup = new T.Group();
       cuts = new T.Group();
       marks = new T.Group();
       world = new T.Group();
-      world.add(solids, overhangGroup, cuts, highlights, toolGroup, marks);
+      world.add(solids, overhangGroup, cuts, highlights, toolGroup, interferenceGroup, marks);
       scene.add(world);
       xr = createXR({
         T,

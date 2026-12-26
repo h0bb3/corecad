@@ -44,7 +44,7 @@ export const INSTRUCTIONS =
   'A command that cannot be built changes nothing and says why. Changes are undo steps in the user\'s page (undo). ' +
   'When the user says "this", "here" or "that": they have clicked something in the page or hold their mouse on it. get_selection tells what; ' +
   'and the word "this" can be given wherever a command takes a face, edges, a part or a feature id. ' +
-  'measure tells how big something is and how far apart two things are. ' +
+  'measure tells how big something is and how far apart two things are; check_interference reports any overlapping solids in the assembled model with their overlap volume in mm³ and world bounds. ' +
   'The person can also mark a part, a face, an edge or a point and write a note on it, a speech bubble in the page: when they say "fix what I marked", "my note" or "the notes", list_notes gives each with its text, the part, what it marks and the point (in space and in the part\'s own frame, mm), and "use" to give to a command; get_state says how many are open. When you have done what one asks, edit_note replies in its thread with what you did and resolves it. add_note puts a note of your own on the model, to show the person something there. ' +
   'To look inside a model, set_section cuts it open along a plane and set_xray draws it see-through; both change the picture, not the model, and screenshot shows them. ' +
   'The user has the same in the page, and get_selection says how they are looking ("looking"): what they point at may be inside. ' +

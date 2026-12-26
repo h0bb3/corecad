@@ -94,7 +94,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -106,6 +106,10 @@ export const TOOLS = [
       from: { description: 'A face or an edge: "this", "selected" or "pointed" (the person\'s); a side name such as "top"; or { "face": index } or { "edge": index } from list_faces and list_edges, each of which may say whose with "part" or "body".' },
       to: { description: 'The other one, given the same way.' },
     }
+  ),
+  tool(
+    'check_interference',
+    'Checks whether any visible solids overlap each other at their true assembled placements (including current joint positions, independent of Explode). Returns every colliding pair with part ids, names, body ids, overlap volume in mm³ and world bounding box; ignores pure surface contact below 0.001 mm³. Never modifies the model.'
   ),
   tool('get_document', 'The whole project as JSON: exactly what Save writes to a .corecad file.'),
   tool('load_document', 'Replaces the open project with a document in the .corecad format (as get_document returns). The history of undo steps starts over.', { document: { type: 'object', description: 'The project.' } }, ['document']),
@@ -1679,6 +1683,30 @@ export function createCommands(app) {
       return {
         of: picks.map(row),
         ...(picks.length === 2 ? { between: betweenRow(between(picks[0], picks[1])) } : picks.length > 2 ? { together: total(picks).text } : {}),
+      };
+    },
+    async check_interference() {
+      await settled();
+      const res = await store.kernel.checkInterference(doc(), { mesh: false });
+      return {
+        count: res.pairs.length,
+        total_volume: round(res.totalVolume, 4),
+        checked_solids: res.checkedSolids,
+        checked_pairs: res.checkedPairs,
+        threshold_mm3: res.threshold,
+        interferences: res.pairs.map((p) => ({
+          parts: [p.partA, p.partB],
+          names: [p.nameA, p.nameB],
+          bodies: [p.bodyA, p.bodyB],
+          volume: round(p.volume, 4),
+          bbox: round(p.bbox, 4),
+        })),
+        unchecked: (res.unchecked ?? []).map((u) => ({
+          parts: [u.partA, u.partB],
+          names: [u.nameA, u.nameB],
+          bodies: [u.bodyA, u.bodyB],
+          error: u.error,
+        })),
       };
     },
     async add_drawing(a) {

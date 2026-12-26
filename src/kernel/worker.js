@@ -26,6 +26,9 @@ async function drain() {
         } else if (job.type === 'views') {
           const views = await engine.views(job);
           postMessage({ type: 'viewed', seq: job.seq, views }, transfers(views));
+        } else if (job.type === 'interference') {
+          const interference = await engine.checkInterference(job);
+          postMessage({ type: 'interference', seq: job.seq, interference }, transfers(interference));
         }
       } catch (e) {
         if (e.during) {
@@ -53,7 +56,15 @@ onmessage = ({ data: m }) => {
     engine.setLatest(m.seq);
     for (const old of queue.filter((j) => j.type === 'rebuild'))
       postMessage({ type: 'result', seq: old.seq, status: 'superseded' });
-    queue = queue.filter((j) => j.type !== 'rebuild');
+    for (const old of queue.filter((j) => j.type === 'interference' && j.cancellable))
+      postMessage({ type: 'interference', seq: old.seq, interference: { status: 'superseded', seq: old.seq } });
+    queue = queue.filter((j) => j.type !== 'rebuild' && !(j.type === 'interference' && j.cancellable));
+  }
+  if (m.type === 'interference' && m.cancellable) {
+    engine.setLatestInterference(m.seq);
+    for (const old of queue.filter((j) => j.type === 'interference' && j.cancellable))
+      postMessage({ type: 'interference', seq: old.seq, interference: { status: 'superseded', seq: old.seq } });
+    queue = queue.filter((j) => !(j.type === 'interference' && j.cancellable));
   }
   queue.push(m);
   drain();

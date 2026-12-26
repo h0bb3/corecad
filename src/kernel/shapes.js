@@ -901,3 +901,58 @@ export function lofted(fid, sections, ruled = false) {
     own.end();
   }
 }
+
+/**
+ * Exact solid intersection of two shapes already placed in world space, for interference checks.
+ * Returns null when the shapes have no solid overlap above `minVolume` (ignoring surface/edge contact).
+ */
+export function intersectSolids(shapeA, shapeB, { minVolume = 1e-3, mesh = true } = {}) {
+  const { OC, r } = kernel();
+  let builder = null,
+    shape = null;
+  try {
+    // OC.BRepAlgoAPI_Common(a, b) already performs Build() in its constructor; only build if not done.
+    builder = new OC.BRepAlgoAPI_Common(shapeA.wrapped, shapeB.wrapped);
+    if (!builder.IsDone()) builder.Build();
+    if (!builder.IsDone() || builder.HasErrors()) {
+      return { status: 'error', message: 'The kernel boolean intersection failed for this pair.' };
+    }
+    shape = r.cast(builder.Shape());
+    const solids = shape.solids;
+    if (!solids.length) return { status: 'none' };
+    let target = null;
+    try {
+      // Keep only genuine solids so coplanar touching faces elsewhere never enter bounds or mesh.
+      target = solids.length === 1 ? solids[0].clone() : r.makeCompound(solids.map((s) => s.clone()));
+      const vol = Math.abs(volume(target));
+      if (!Number.isFinite(vol)) {
+        return { status: 'error', message: 'The intersection volume could not be measured.' };
+      }
+      if (!(vol > minVolume)) return { status: 'none' };
+      const bbox = bounds(target);
+      if (!mesh) return { status: 'hit', volume: vol, bbox };
+      const m = target.mesh({ tolerance: 0.03, angularTolerance: 0.3 }),
+        e = target.meshEdges({ tolerance: 0.03, angularTolerance: 0.3 });
+      return {
+        status: 'hit',
+        volume: vol,
+        bbox,
+        mesh: {
+          positions: new Float32Array(m.vertices),
+          normals: new Float32Array(m.normals),
+          indices: new Uint32Array(m.triangles),
+          edgeLines: new Float32Array(e.lines),
+        },
+      };
+    } finally {
+      target?.delete();
+      solids.forEach((s) => s.delete());
+    }
+  } catch (e) {
+    if (isFatal(e)) throw e;
+    return { status: 'error', message: errorText(e) || 'The kernel could not check this pair.' };
+  } finally {
+    shape?.delete();
+    builder?.delete();
+  }
+}

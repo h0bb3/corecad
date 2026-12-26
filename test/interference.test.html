@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<meta charset="utf-8" />
+<title>interference tests</title>
+<script type="module">
+  import { test, ok, eq, near, run } from './harness.js';
+  import {
+    MIN_INTERFERENCE_VOLUME,
+    boxesOverlap,
+    canCheckInterference,
+    formatInterferenceVolume,
+    pairLabel,
+    sortInterferences,
+    padFocusBox,
+  } from '../src/view/interference.js';
+  import { createKernel } from '../src/kernel/client.js';
+  import { createDocument, makeFeature, addFeature } from '../src/doc/model.js';
+  import { makePart, addPart, updatePart, copyPart } from '../src/doc/parts.js';
+
+  const kernel = createKernel();
+
+  function boxDoc(specs) {
+    let doc = createDocument('Interference test');
+    const ids = {};
+    for (const s of specs) {
+      if (s.link) {
+        const c = copyPart(doc, ids[s.link], { linked: true });
+        doc = c.doc;
+        doc = updatePart(doc, c.id, { name: s.name, pos: s.pos ?? [0, 0, 0], rot: s.rot ?? [0, 0, 0] });
+        ids[s.name] = c.id;
+        continue;
+      }
+      const m = makePart(doc, { name: s.name, pos: s.pos ?? [0, 0, 0], rot: s.rot ?? [0, 0, 0], parent: s.parent ?? null });
+      doc = addPart(m.doc, m.part);
+      if (s.hidden) doc = updatePart(doc, m.part.id, { hidden: true });
+      if (s.joint) doc = updatePart(doc, m.part.id, { joint: s.joint });
+      const f = makeFeature(doc, 'box', { part: m.part.id, size: s.size, origin: s.origin ?? 'center' });
+      doc = addFeature(f.doc, f.feature);
+      ids[s.name] = m.part.id;
+    }
+    return { doc, ids };
+  }
+
+  test('boxesOverlap distinguishes separated, face-touching, overlapping and nested boxes', () => {
+    const a = [[0, 0, 0], [10, 10, 10]];
+    eq(boxesOverlap(a, [[12, 0, 0], [22, 10, 10]]), false, 'separated');
+    eq(boxesOverlap(a, [[10, 0, 0], [20, 10, 10]]), false, 'touching on X face');
+    eq(boxesOverlap(a, [[10, 10, 0], [20, 20, 10]]), false, 'touching on edge');
+    eq(boxesOverlap(a, [[9.5, 0, 0], [19.5, 10, 10]]), true, 'overlapping by 0.5 mm');
+    eq(boxesOverlap(a, [[2, 2, 2], [8, 8, 8]]), true, 'nested');
+  });
+
+  test('canCheckInterference requires at least two visible solids', () => {
+    eq(canCheckInterference([]), false);
+    eq(canCheckInterference([{}]), false);
+    eq(canCheckInterference([{}, {}]), true);
+  });
+
+  test('formatInterferenceVolume keeps tiny overlaps visible and formats large ones cleanly', () => {
+    eq(formatInterferenceVolume(0), '0 mm³');
+    eq(formatInterferenceVolume(0.004), '0.004 mm³');
+    eq(formatInterferenceVolume(1.25), '1.25 mm³');
+    eq(formatInterferenceVolume(14.24), '14.2 mm³');
+    eq(formatInterferenceVolume(1000), '1000 mm³');
+  });
+
+  test('pairLabel, sortInterferences and padFocusBox behave deterministically', () => {
+    eq(pairLabel({ partA: 'o1', partB: 'o2', nameA: 'Housing', nameB: 'Shaft' }), 'Housing ↔ Shaft');
+    eq(pairLabel({ partA: 'o1', partB: 'o1', nameA: 'Bracket', bodyNameA: 'Rib', bodyNameB: 'Wall' }), 'Bracket (Rib ↔ Wall)');
+    eq(pairLabel({ partA: 'o1', partB: 'o1', nameA: 'Bracket' }), 'Bracket (bodies)');
+
+    const sorted = sortInterferences([
+      { nameA: 'B', nameB: 'C', bodyA: 'f2', bodyB: 'f3', volume: 5 },
+      { nameA: 'A', nameB: 'B', bodyA: 'f1', bodyB: 'f2', volume: 25 },
+      { nameA: 'A', nameB: 'C', bodyA: 'f1', bodyB: 'f3', volume: 5 },
+    ]);
+    eq(sorted.map((x) => `${x.nameA}-${x.nameB}`), ['A-B', 'A-C', 'B-C']);
+
+    const padded = padFocusBox([[4, 4, 4], [6, 6, 6]], 8, 1.6);
+    eq(padded, [[-3, -3, -3], [13, 13, 13]], 'tiny overlap expands to minimum context radius');
+  });
+
+  test('kernel checkInterference returns 0 hits for separated and flush face-touching solids', async () => {
+    const { doc } = boxDoc([
+      { name: 'Base', size: [20, 20, 10], pos: [0, 0, 0] },
+      { name: 'Neighbor', size: [20, 20, 10], pos: [20, 0, 0] }, // flush at x = 10
+      { name: 'Far', size: [10, 10, 10], pos: [60, 0, 0] },
+    ]);
+    const res = await kernel.checkInterference(doc, { mesh: true });
+    eq(res.pairs.length, 0, 'touching and separated parts have no volumetric interference');
+    eq(res.unchecked, [], 'no unchecked pairs');
+    eq(res.totalVolume, 0);
+    eq(res.checkedSolids, 3);
+    eq(res.checkedPairs, 3);
+    eq(res.threshold, MIN_INTERFERENCE_VOLUME);
+  });
+
+  test('kernel checkInterference returns exact volume, world bbox and 3D mesh for overlapping solids', async () => {
+    const { doc, ids } = boxDoc([
+      { name: 'Part A', size: [20, 20, 10], pos: [0, 0, 0] },      // x: -10..10, y: -10..10, z: -5..5
+      { name: 'Part B', size: [20, 20, 10], pos: [15, 0, 0] },     // x: 5..25 -> overlap 5 x 20 x 10 = 1000 mm³
+      { name: 'Part C', size: [10, 10, 10], pos: [-12, 0, 0] },    // x: -17..-7 -> overlap 3 x 10 x 10 = 300 mm³
+    ]);
+    const res = await kernel.checkInterference(doc, { mesh: true });
+    eq(res.pairs.length, 2, 'two colliding pairs found');
+    near(res.totalVolume, 1300, 0.05, 'total overlap volume');
+
+    const [first, second] = res.pairs;
+    near(first.volume, 1000, 0.05, 'largest overlap sorted first');
+    eq(new Set([first.partA, first.partB]), new Set([ids['Part A'], ids['Part B']]));
+    near(first.bbox[0][0], 5, 1e-3);
+    near(first.bbox[1][0], 10, 1e-3);
+    near(first.bbox[0][1], -10, 1e-3);
+    near(first.bbox[1][1], 10, 1e-3);
+    near(first.bbox[0][2], -5, 1e-3);
+    near(first.bbox[1][2], 5, 1e-3);
+    ok(first.mesh && first.mesh.positions.length > 0 && first.mesh.indices.length > 0, 'overlap mesh populated');
+    ok(first.mesh.edgeLines && first.mesh.edgeLines.length > 0, 'overlap edge lines populated');
+
+    near(second.volume, 300, 0.05, 'smaller overlap second');
+    eq(new Set([second.partA, second.partB]), new Set([ids['Part A'], ids['Part C']]));
+  });
+
+  test('kernel checkInterference ignores sub-threshold surface noise and hidden parts, respects joints and linked copies', async () => {
+    // Sub-threshold overlap: 10 x 10 x 0.000005 = 0.0005 mm³ < 1e-3 mm³
+    const tiny = boxDoc([
+      { name: 'A', size: [10, 10, 10], pos: [0, 0, 0] },
+      { name: 'B', size: [10, 10, 10], pos: [9.999995, 0, 0] },
+    ]);
+    const tinyRes = await kernel.checkInterference(tiny.doc, { mesh: false });
+    eq(tinyRes.pairs.length, 0, 'overlap below 1e-3 mm³ ignored');
+
+    // Hidden part ignored
+    const hid = boxDoc([
+      { name: 'A', size: [10, 10, 10], pos: [0, 0, 0] },
+      { name: 'Hidden', size: [10, 10, 10], pos: [2, 0, 0], hidden: true },
+    ]);
+    const hidRes = await kernel.checkInterference(hid.doc, { mesh: false });
+    eq(hidRes.pairs.length, 0, 'hidden part excluded');
+    eq(hidRes.checkedSolids, 1);
+
+    // Joint position drives interference
+    const slider = boxDoc([
+      { name: 'Rail', size: [10, 10, 10], pos: [0, 0, 0] },
+      {
+        name: 'Carriage',
+        size: [10, 10, 10],
+        pos: [12, 0, 0],
+        joint: { type: 'slider', at: [0, 0, 0], axis: [1, 0, 0], value: 0, min: -10, max: 10 },
+      },
+    ]);
+    const clearJoint = await kernel.checkInterference(slider.doc, { mesh: false });
+    eq(clearJoint.pairs.length, 0, 'joint at 0 is clear (2 mm gap)');
+
+    const hitDoc = updatePart(slider.doc, slider.ids['Carriage'], (p) => ({
+      ...p,
+      joint: { ...p.joint, value: -5 }, // moves to x=7 -> 3 mm overlap -> 3 x 10 x 10 = 300 mm³
+    }));
+    const hitJoint = await kernel.checkInterference(hitDoc, { mesh: false });
+    eq(hitJoint.pairs.length, 1, 'joint at -5 collides');
+    near(hitJoint.pairs[0].volume, 300, 0.05, 'slider joint overlap volume');
+
+    // Linked copy overlap
+    const linked = boxDoc([
+      { name: 'Orig', size: [10, 10, 10], pos: [0, 0, 0] },
+      { name: 'Copy', link: 'Orig', pos: [6, 0, 0] }, // 4 x 10 x 10 = 400 mm³
+    ]);
+    const linkRes = await kernel.checkInterference(linked.doc, { mesh: false });
+    eq(linkRes.pairs.length, 1, 'linked copy collision detected');
+    near(linkRes.pairs[0].volume, 400, 0.05, 'linked copy overlap volume');
+  });
+
+  run().finally(() => kernel.dispose());
+</script>

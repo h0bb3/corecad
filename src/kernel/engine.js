@@ -6,7 +6,8 @@ import { evaluate, emptyState } from './features.js';
 import { packBody, topoOf } from './topo.js';
 import { weld, package3mf } from './threemf.js';
 import { zip } from '../core/zip.js';
-import { dispose, movedShape } from './shapes.js';
+import { dispose, movedShape, bounds, intersectSolids } from './shapes.js';
+import { MIN_INTERFERENCE_VOLUME, boxesOverlap, sortInterferences } from '../view/interference.js';
 import { kernel, heapBytes, errorText, isFatal, scope } from './occ.js';
 import { gunzipText } from '../core/pack.js';
 
@@ -38,6 +39,7 @@ export function createEngine(post) {
     owned = new Set();
   let pinned = new Set(),
     latest = 0,
+    latestInterference = 0,
     delay = 0,
     lastBodies = [];
   const channel = new MessageChannel(),
@@ -265,6 +267,9 @@ export function createEngine(post) {
   return {
     setLatest: (seq) => {
       latest = seq;
+    },
+    setLatestInterference: (seq) => {
+      latestInterference = seq;
     },
     debug: (ms) => {
       delay = Math.max(0, Math.min(ms, 2000));
@@ -499,6 +504,98 @@ export function createEngine(post) {
         s.end();
       }
       return out;
+    },
+    /**
+     * Checks all visible solids in the assembled model (true world matrices including current joint
+     * positions, independent of Explode) for volumetric overlap above `minVolume` (default 1e-3 mm³).
+     */
+    async checkInterference(job) {
+      const { doc, bodies, used } = await rebuild({ ...job, count: undefined, roll: null }, true),
+        minVolume = Number.isFinite(job.minVolume) && job.minVolume >= 0 ? job.minVolume : MIN_INTERFERENCE_VOLUME,
+        includeMesh = job.mesh !== false,
+        cancellable = !!job.cancellable,
+        superseded = () => cancellable && (latest > job.seq || latestInterference > job.seq),
+        items = sceneOf(doc, bodies.map(({ body, part }) => ({ id: body.id, part, body })), used),
+        n = items.length,
+        totalPairs = (n * (n - 1)) / 2;
+      if (superseded()) return { status: 'superseded', seq: job.seq };
+      if (n < 2) {
+        return { pairs: [], unchecked: [], totalVolume: 0, checkedSolids: n, checkedPairs: 0, threshold: minVolume };
+      }
+      const boxes = items.map((it) => {
+        const local = it.body.measures?.bbox ?? bounds(it.body.shape);
+        return Mat.isIdentity(it.matrix) ? local : Mat.box(it.matrix, local);
+      });
+      const candidates = [];
+      for (let i = 0; i < n; i++)
+        for (let j = i + 1; j < n; j++)
+          if (boxesOverlap(boxes[i], boxes[j])) candidates.push([i, j]);
+      if (!candidates.length) {
+        return { pairs: [], unchecked: [], totalVolume: 0, checkedSolids: n, checkedPairs: totalPairs, threshold: minVolume };
+      }
+      const placedShapes = new Map();
+      const shapeAt = (idx) => {
+        if (!placedShapes.has(idx)) {
+          const it = items[idx];
+          placedShapes.set(idx, Mat.isIdentity(it.matrix) ? it.body.shape.clone() : movedShape(it.body.shape, it.matrix));
+        }
+        return placedShapes.get(idx);
+      };
+      const pairs = [],
+        unchecked = [];
+      try {
+        for (const [i, j] of candidates) {
+          await yieldNow();
+          if (superseded()) return { status: 'superseded', seq: job.seq };
+          const hit = intersectSolids(shapeAt(i), shapeAt(j), { minVolume, mesh: includeMesh });
+          if (hit.status === 'none') continue;
+          const a = items[i],
+            b = items[j],
+            nameA = partById(doc, a.part)?.name ?? a.part,
+            nameB = partById(doc, b.part)?.name ?? b.part,
+            bodyNameA = (!a.instance && doc.bodies?.[a.id]?.name) || null,
+            bodyNameB = (!b.instance && doc.bodies?.[b.id]?.name) || null,
+            meta = {
+              partA: a.part,
+              partB: b.part,
+              nameA,
+              nameB,
+              bodyA: a.id,
+              bodyB: b.id,
+              ...(bodyNameA ? { bodyNameA } : {}),
+              ...(bodyNameB ? { bodyNameB } : {}),
+            };
+          if (hit.status === 'error') {
+            unchecked.push({ ...meta, error: hit.message });
+            continue;
+          }
+          pairs.push({
+            ...meta,
+            volume: hit.volume,
+            bbox: hit.bbox,
+            ...(hit.mesh ? { mesh: hit.mesh } : {}),
+          });
+        }
+      } finally {
+        for (const s of placedShapes.values()) {
+          try {
+            s.delete();
+          } catch {
+            /* already deleted */
+          }
+        }
+      }
+      if (superseded()) return { status: 'superseded', seq: job.seq };
+      const sorted = sortInterferences(pairs),
+        totalVolume = sorted.reduce((sum, p) => sum + p.volume, 0);
+      return {
+        pairs: sorted,
+        unchecked,
+        totalVolume,
+        checkedSolids: n,
+        checkedPairs: totalPairs,
+        threshold: minVolume,
+      };
     },
     clear() {
       cache.clear();

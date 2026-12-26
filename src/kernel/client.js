@@ -76,7 +76,7 @@ export function createKernel() {
     for (const p of pending.values())
       p.type === 'rebuild'
         ? p.resolve({ status: 'superseded' })
-        : p.reject(new Error('The kernel was restarted. Please export again.'));
+        : p.reject(new Error(p.type === 'export' ? 'The kernel was restarted. Please export again.' : 'The kernel was restarted. Please try again.'));
     pending.clear();
     lastProgress = null;
     spawn();
@@ -91,6 +91,8 @@ export function createKernel() {
     export: (doc, opts) => request('export', { doc, ...opts }),
     /** The lines of views of parts (engine.views): resolves with { [look]: { visible, smooth, hidden } }. */
     views: (doc, opts) => request('views', { doc, ...opts }).then((m) => m.views),
+    /** Checks visible assembled solids for volumetric interference (engine.checkInterference). */
+    checkInterference: (doc, opts = {}) => request('interference', { doc, ...opts }).then((m) => m.interference),
     on(topic, fn) {
       if (!listeners.has(topic)) listeners.set(topic, new Set());
       listeners.get(topic).add(fn);

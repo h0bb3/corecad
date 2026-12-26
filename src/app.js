@@ -63,6 +63,7 @@ import {
   analyzeOverhangs,
   formatOverhangSummary,
 } from './view/overhang.js';
+import { canCheckInterference, formatInterferenceVolume, pairLabel, padFocusBox } from './view/interference.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
@@ -222,7 +223,9 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   explode = null, // exploded view amount 0..100 (null when off; never in document, Undo or CAD exports)
   explodeMap = new Map(), // partId -> [dx, dy, dz] world translation for the current scene
   overhang = null, // 3D print overhang analysis: { angle: 30..70, axis: '+Z'|'-Z'|'+Y'|'+X' } or null
-  overhangResult = null; // last analyzeOverhangs() result for the visible un-exploded scene
+  overhangResult = null, // last analyzeOverhangs() result for the visible un-exploded scene
+  interference = null, // interference inspection mode (null when off; never in document, Undo or CAD exports)
+  interferenceSeq = 0; // monotonic run id so superseded async kernel replies are ignored
 const REST_MS = 300; // how long the mouse must stay on something for it to be what the person points at
 const collapsed = new Set(); // the parts whose history is folded away in the browser
 /** The parts with something to fold away: a history, or what is in a group. */
@@ -316,7 +319,10 @@ $('.browser').addEventListener('scroll', (e) => {
   if (next <= 0) room.remove();
   else room.style.height = next + 'px';
 });
-window.addEventListener('resize', () => $('.browser')?.querySelector(':scope > .browser-room')?.remove());
+window.addEventListener('resize', () => {
+  $('.browser')?.querySelector(':scope > .browser-room')?.remove();
+  if (interference) renderInterferenceBar();
+});
 function toast(message) {
   id('toast').textContent = message;
   id('toast').hidden = false;
@@ -846,6 +852,7 @@ function renderToggles() {
   id('xray').classList.toggle('on', xray);
   id('explode').classList.toggle('on', explode !== null);
   id('overhangs').classList.toggle('on', !!overhang);
+  id('interference').classList.toggle('on', !!interference);
   id('joints').classList.toggle('on', jointsAll);
   // the same switches on the plate under the model in a headset (view/xr.js); Joints where there are joints
   view.xr.menu([
@@ -923,6 +930,7 @@ function setExplode(next, { fit = false } = {}) {
   const d = viewDoc(),
     raw = shownScene(store.state.build?.bodies ?? [], d);
   if (alone || editor || !canExplode(d, raw)) return null;
+  clearInterferenceState();
   const was = explode;
   explode = Math.round(clampExplode(next));
   renderToggles();
@@ -1019,6 +1027,166 @@ id('overhangbar').addEventListener('input', (e) => {
 id('overhangbar').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-overhang-axis]');
   if (btn && overhang) setOverhang({ ...overhang, axis: btn.dataset.overhangAxis });
+});
+/** Clears interference inspection mode without refreshing the scene (caller refreshes if needed). */
+function clearInterferenceState() {
+  if (!interference) return false;
+  interferenceSeq++;
+  interference = null;
+  view.interference(null);
+  renderToggles();
+  renderInterferenceBar();
+  return true;
+}
+/** Drops stale 3D interference meshes during live drags/edits until the model settles. */
+function markInterferenceStale() {
+  if (!interference) return;
+  interferenceSeq++;
+  interference = { ...interference, status: 'stale', pairs: [], unchecked: [], activeIndex: null, error: '' };
+  view.interference(null);
+  renderInterferenceBar();
+}
+/** Runs an exact assembled-solid interference check in the kernel worker and highlights overlaps in 3D. */
+async function runInterferenceCheck() {
+  if (anim?.playing) pauseAnimation();
+  const d = viewDoc(),
+    raw = shownScene(store.state.build?.bodies ?? [], d);
+  if (alone || editor || draft || openSheet || !canCheckInterference(raw)) {
+    clearInterferenceState();
+    return null;
+  }
+  const exploded = clearExplodeState();
+  const seq = ++interferenceSeq;
+  interference = {
+    status: 'checking',
+    pairs: [],
+    unchecked: [],
+    totalVolume: 0,
+    checkedSolids: raw.length,
+    checkedPairs: 0,
+    activeIndex: null,
+    error: '',
+    doc: d,
+  };
+  view.interference(null);
+  renderToggles();
+  renderInterferenceBar();
+  if (exploded) refreshScene();
+  try {
+    const res = await store.kernel.checkInterference(d, { mesh: true, cancellable: true });
+    if (seq !== interferenceSeq || !interference) return null;
+    if (res?.status === 'superseded') {
+      markInterferenceStale();
+      return null;
+    }
+    const dNow = viewDoc(),
+      rawNow = shownScene(store.state.build?.bodies ?? [], dNow);
+    if (alone || editor || draft || openSheet || !canCheckInterference(rawNow)) {
+      clearInterferenceState();
+      return null;
+    }
+    interference = {
+      status: 'ready',
+      pairs: res.pairs,
+      unchecked: res.unchecked ?? [],
+      totalVolume: res.totalVolume,
+      checkedSolids: res.checkedSolids,
+      checkedPairs: res.checkedPairs,
+      activeIndex: null,
+      error: '',
+      doc: dNow,
+    };
+    view.interference(res.pairs, null);
+    renderToggles();
+    renderInterferenceBar();
+    return res;
+  } catch (e) {
+    if (seq !== interferenceSeq || !interference) return null;
+    interference = {
+      status: 'error',
+      pairs: [],
+      unchecked: [],
+      totalVolume: 0,
+      checkedSolids: 0,
+      checkedPairs: 0,
+      activeIndex: null,
+      error: e?.message || 'Interference check failed.',
+      doc: d,
+    };
+    view.interference(null);
+    renderToggles();
+    renderInterferenceBar();
+    return null;
+  }
+}
+/** Focuses a specific interference pair in the 3D view and frames its overlap volume. */
+function focusInterference(idx) {
+  if (!interference || interference.status !== 'ready') return;
+  const hit = interference.pairs[idx];
+  if (!hit) return;
+  interference = { ...interference, activeIndex: idx };
+  view.interference(interference.pairs, idx);
+  view.fit([padFocusBox(hit.bbox)]);
+  renderInterferenceBar();
+}
+/** Compact result card under the view bar (or under the cut/overhang bars) while Interference is open. */
+function renderInterferenceBar() {
+  const bar = id('interferencebar'),
+    on = !!interference && !editor && !alone && !draft && !openSheet;
+  id('viewport').classList.toggle('interfering', on);
+  bar.hidden = !on;
+  if (!on) {
+    id('viewport').style.setProperty('--interference', '0px');
+    return;
+  }
+  const activeEl = bar.contains(document.activeElement) ? document.activeElement : null,
+    focusIdx = activeEl?.dataset?.interferenceIdx,
+    focusAction = activeEl?.dataset?.action;
+  const unchecked = interference.unchecked ?? [];
+  let html;
+  if (interference.status === 'checking') {
+    html = `<div class="interference-head"><span class="interference-dot checking" aria-hidden="true"></span><span class="interference-title">Checking interference…</span><button class="interference-done" data-action="interference-off" title="Close interference check">Done</button></div>`;
+  } else if (interference.status === 'stale') {
+    const busyMove = !!(mover || jointDrag || anim?.playing);
+    html = `<div class="interference-head"><span class="interference-dot checking" aria-hidden="true"></span><span class="interference-title">${busyMove ? 'Moving part…' : 'Model changed'}</span>${busyMove ? '' : '<button data-action="interference-recheck" title="Run interference check again">Re-check</button>'}<button class="interference-done" data-action="interference-off" title="Close interference check">Done</button></div>`;
+  } else if (interference.status === 'error') {
+    html = `<div class="interference-head"><span class="interference-dot hit" aria-hidden="true"></span><span class="interference-title">${esc(interference.error)}</span><button data-action="interference-recheck" title="Try interference check again">Retry</button><button class="interference-done" data-action="interference-off" title="Close interference check">Done</button></div>`;
+  } else if (!interference.pairs.length && !unchecked.length) {
+    html = `<div class="interference-head"><span class="interference-dot clear" aria-hidden="true"></span><span class="interference-title">No interferences found</span><button class="interference-done" data-action="interference-off" title="Close interference check">Done</button></div>`;
+  } else if (!interference.pairs.length) {
+    const u = unchecked.length,
+      rows = unchecked
+        .map((p) => `<div class="interference-warn-row"><span class="interference-pair">${esc(pairLabel(p))}</span><span class="interference-warn-tag">not checked</span></div>`)
+        .join('');
+    html = `<div class="interference-head"><span class="interference-dot checking" aria-hidden="true"></span><span class="interference-title">${u} ${u === 1 ? 'pair' : 'pairs'} could not be checked</span><button class="interference-done" data-action="interference-off" title="Close interference check">Done</button></div><div class="interference-list">${rows}</div>`;
+  } else {
+    const n = interference.pairs.length,
+      u = unchecked.length,
+      rows = interference.pairs
+        .map((p, i) => {
+          const active = interference.activeIndex === i;
+          return `<button type="button" class="interference-row${active ? ' active' : ''}" data-interference-idx="${i}" aria-pressed="${active ? 'true' : 'false'}" title="Focus this interference in the 3D view"><span class="interference-pair">${esc(pairLabel(p))}</span><span class="interference-vol">${formatInterferenceVolume(p.volume)}</span></button>`;
+        })
+        .join(''),
+      warn = u
+        ? `<div class="interference-warn-note">${u} ${u === 1 ? 'pair' : 'pairs'} could not be checked</div>`
+        : '';
+    html = `<div class="interference-head"><span class="interference-dot hit" aria-hidden="true"></span><span class="interference-title"><b>${n} ${n === 1 ? 'interference' : 'interferences'}</b> · ${formatInterferenceVolume(interference.totalVolume)}</span><button class="interference-done" data-action="interference-off" title="Close interference check">Done</button></div><div class="interference-list">${rows}${warn}</div>`;
+  }
+  setHTML('interferencebar', html);
+  if (activeEl) {
+    const nextFocus =
+      (focusIdx !== undefined && bar.querySelector(`[data-interference-idx="${CSS.escape(focusIdx)}"]`)) ||
+      (focusAction && bar.querySelector(`[data-action="${CSS.escape(focusAction)}"]`)) ||
+      bar.querySelector('.interference-done');
+    nextFocus?.focus({ preventScroll: true });
+  }
+  const h = bar.offsetHeight;
+  id('viewport').style.setProperty('--interference', h > 0 ? `${h + 8}px` : '0px');
+}
+id('interferencebar').addEventListener('click', (e) => {
+  const row = e.target.closest('[data-interference-idx]');
+  if (row) focusInterference(+row.dataset.interferenceIdx);
 });
 /** The half that is nearer the eye is the one to take away: the cut then faces the person. */
 function flipFor(plane) {
@@ -1154,6 +1322,7 @@ function setAlone(pid) {
   clearExplodeState();
   if (anim && !canAnimateJoint(d, anim.partId)) stopAnimation(false);
   else if (anim && !new Set([pid, ...descendantsOf(d, pid)]).has(anim.partId)) stopAnimation(false);
+  clearInterferenceState();
   aloneChanged = true;
   view.hover(null);
   refreshScene();
@@ -1401,6 +1570,7 @@ function playAnimation(targetId = animTargetId()) {
     anim = { ...anim, speed };
   }
   anim = { ...anim, playing: true, stalls: 0, problem: null };
+  markInterferenceStale();
   animLast = 0;
   if (!animRaf) animRaf = requestAnimationFrame(animTick);
   updateJointBarControls(anim.partId, anim.doc);
@@ -1413,6 +1583,7 @@ function pauseAnimation() {
   animLast = 0;
   anim = { ...anim, playing: false };
   updateJointBarControls(anim.partId, anim.doc);
+  if (interference) renderInterferenceBar();
   return true;
 }
 
@@ -1430,6 +1601,7 @@ function stopAnimation(refresh = true) {
     if (had) refreshScene();
     else renderJointBar();
     view.dirty();
+    if (had && interference && !store.state.busy) runInterferenceCheck();
   }
   return had;
 }
@@ -1559,6 +1731,7 @@ function jointTo(value) {
     g.value = v;
     g.doc = driveJoint(g.base, g.id, g.value); // what is on screen until it is let go
   }
+  markInterferenceStale();
   refreshScene();
   view.dirty();
   // the kernel is asked only when a combine depends on where parts stand
@@ -1594,6 +1767,7 @@ function dropJoint() {
   refreshScene();
   renderBrowser();
   view.dirty();
+  if (interference && !store.state.busy) runInterferenceCheck();
 }
 function cancelJoint() {
   jointDrag = null;
@@ -1603,6 +1777,7 @@ function cancelJoint() {
   refreshScene();
   renderBrowser();
   view.dirty();
+  if (interference && !store.state.busy) runInterferenceCheck();
   return true;
 }
 /** Where a joint stands, and how far it may go, as its handle says it. */
@@ -1886,12 +2061,15 @@ function refreshScene({ animating = false } = {}) {
   const changed = aloneChanged;
   const raw = shownScene(b?.bodies ?? [], d),
     can = !alone && !editor && canExplode(d, raw),
-    canOverhang = !editor && !openSheet && raw.length > 0;
+    canOverhang = !editor && !openSheet && raw.length > 0,
+    canInterfere = !alone && !editor && !draft && !openSheet && canCheckInterference(raw);
   if (explode !== null && !can) clearExplodeState();
   if (overhang && !canOverhang) clearOverhangState();
+  if (interference && !canInterfere) clearInterferenceState();
   explodeMap = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map();
   if (id('explode').hidden !== !can) id('explode').hidden = !can;
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
+  if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
   const shown = sceneFor(b?.bodies, d),
     type = draft?.feature.type,
     originM = selectedPart && !editor ? worldOf(d).get(selectedPart) : null;
@@ -1913,6 +2091,7 @@ function refreshScene({ animating = false } = {}) {
   renderExplodeBar();
   renderJointBar();
   renderOverhangBar();
+  renderInterferenceBar();
   renderMetrics();
   if (changed) dropUnseen();
 }
@@ -3020,6 +3199,7 @@ store.subscribe((state) => {
     if (modal?.note) closeModal();
     if (clearExplodeState()) refreshScene();
     if (clearOverhangState()) refreshScene();
+    clearInterferenceState();
     jointHot = null;
     animChoice = null;
     if (anim) stopAnimation(true);
@@ -3083,6 +3263,7 @@ store.subscribe((state) => {
       );
     else view.select(selection);
     refreshFeatureLists();
+    if (interference && !state.busy && !editor && !alone && !jointDrag && !mover && !draft) runInterferenceCheck();
   }
   renderBrowser();
   renderTools();
@@ -3096,6 +3277,8 @@ function enterSketch(plane, existing = null) {
   if (explode !== null) setExplode(null);
   if (overhang) setOverhang(null);
   id('overhangs').hidden = true;
+  clearInterferenceState();
+  id('interference').hidden = true;
   if (anim) stopAnimation(true);
   let doc = store.state.doc,
     feature,
@@ -3497,6 +3680,7 @@ function beginFeature(type, existing = null) {
   if (editor || draft || mover) return;
   colouring = false;
   if (anim) stopAnimation(true);
+  clearInterferenceState();
   if (rolled) {
     store.cancelPreview();
     rolled = false;
@@ -4203,6 +4387,7 @@ function startMove(pid) {
   colouring = false;
   clearExplodeState();
   if (anim) stopAnimation(false);
+  markInterferenceStale();
   const d = store.state.doc,
     p = partById(d, pid);
   if (!p) {
@@ -4450,6 +4635,7 @@ function endMove(apply) {
   refreshScene();
   view.dirty();
   renderBrowser();
+  if (interference && !store.state.busy) runInterferenceCheck();
 }
 function duplicatePart(linked) {
   const p = partById(store.state.doc, selectedPart);
@@ -4610,6 +4796,22 @@ const actions = {
   },
   'overhang-off': () => {
     setOverhang(null);
+    view.canvas.focus({ preventScroll: true });
+  },
+  interference: () => {
+    if (interference) {
+      clearInterferenceState();
+      view.canvas.focus({ preventScroll: true });
+    } else {
+      if (openSheet) showSheet(null);
+      runInterferenceCheck();
+    }
+  },
+  'interference-recheck': () => {
+    if (interference) runInterferenceCheck();
+  },
+  'interference-off': () => {
+    clearInterferenceState();
     view.canvas.focus({ preventScroll: true });
   },
   xr: () => {
@@ -5299,7 +5501,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'interference-off'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -5656,6 +5858,7 @@ function showSheet(drawingId) {
   const next = drawingId && drawingById(store.state.doc, drawingId) ? drawingId : null;
   if (next && anim) stopAnimation(false);
   if (next && overhang) clearOverhangState();
+  if (next && interference) clearInterferenceState();
   if (next !== openSheet) {
     sheetMode = null;
     sheetPick = null;
@@ -5664,8 +5867,11 @@ function showSheet(drawingId) {
   }
   openSheet = next;
   sheetSeen = null;
-  const canOverhang = !editor && !openSheet && shownScene(store.state.build?.bodies ?? [], viewDoc()).length > 0;
+  const rawSheet = shownScene(store.state.build?.bodies ?? [], viewDoc()),
+    canOverhang = !editor && !openSheet && rawSheet.length > 0,
+    canInterfere = !alone && !editor && !draft && !openSheet && canCheckInterference(rawSheet);
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
+  if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
   renderSheet();
   renderJointBar();
   renderOverhangBar();
@@ -7219,6 +7425,20 @@ window.corecad = {
   },
   get looking() {
     return structuredClone(looking());
+  },
+  /** Current interference inspection state (null when off). */
+  get interference() {
+    if (!interference) return null;
+    return {
+      status: interference.status,
+      count: interference.pairs.length,
+      unchecked: structuredClone(interference.unchecked ?? []),
+      totalVolume: interference.totalVolume,
+      checkedSolids: interference.checkedSolids,
+      checkedPairs: interference.checkedPairs,
+      activeIndex: interference.activeIndex,
+      pairs: interference.pairs.map(({ mesh, ...p }) => structuredClone(p)),
+    };
   },
   /** The arrow on the cut, in page coordinates: { a, b }; null when the model is whole. */
   get sectionArrow() {
