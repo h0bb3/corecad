@@ -142,7 +142,8 @@ def run(p, base=None):
     assert p.js('document.querySelector("#thicknessbar [data-thickness-preset=\\"1.2\\"]").classList.contains("on")')
     assert p.js('corecad.looking.thickness') == {'min_mm': 1.2}
     t12 = p.js('corecad.thickness')
-    assert t12 and t12['thinnestMm'] is not None and t12['thinnestMm'] > 0, t12
+    assert t12 and t12['thinnestMm'] is not None and t12['thinnestMm'] > 0 and t12['coarse'] is False, t12
+    assert text('#thickness-text').startswith('OK · min '), text('#thickness-text')
     assert kept() == doc0 and p.js('document.getElementById("undo").disabled')
 
     # Preset buttons (0.8, 1.2, 1.6, 2.0) and slider (0.4 -> 5.0)
@@ -403,8 +404,8 @@ def run(p, base=None):
     lg = call('check_thickness', min_mm=1.2)
     assert lg['has_thin_walls'] is True and abs(lg['thinnest_mm'] - 0.4) < 0.03 and lg['coarse'] is False, lg
 
-    # 4. Exact-threshold OpenCascade hollow tubes (R5/0.8, R10/1.2, R30/2.0) have zero false alarms
-    for r_out, wall in ((5, 0.8), (10, 1.2), (30, 2.0)):
+    # 4. Exact-threshold OpenCascade hollow tubes (R5/0.8, R10/1.2, R30/2.0) and solid rod R2: zero false alarms & coarse=False
+    for r_out, wall, h in ((5, 0.8, 20), (10, 1.2, 20), (30, 2.0, 50)):
         call('new_document', name=f'Tube_{r_out}_{wall}')
         pt = call('add_part')['part']['id']
         st = call('add_sketch', plane='XY', part=pt)
@@ -412,11 +413,38 @@ def run(p, base=None):
             dict(type='circle', center=[0, 0], radius=r_out),
             dict(type='circle', center=[0, 0], radius=r_out - wall),
         ])
-        call('extrude', sketch=st['id'], distance=20)
+        call('extrude', sketch=st['id'], distance=h)
         settle()
         rt = call('check_thickness', min_mm=wall)
-        assert rt['has_thin_walls'] is False and rt['thin_triangles'] == 0, (r_out, wall, rt)
-    step('Real OpenCascade regressions: 60x60 & 300x300+25-hole 0.4 mm webs detected, 6x6 pocket localized, exact-threshold tubes zero false alarms')
+        assert rt['has_thin_walls'] is False and rt['thin_triangles'] == 0 and rt['coarse'] is False, (r_out, wall, rt)
+
+    # Solid rod R2 H=20: coarse=False
+    call('new_document', name='SolidRod')
+    pr = call('add_part')['part']['id']
+    sr = call('add_sketch', plane='XY', part=pr)
+    call('add_to_sketch', sketch=sr['id'], shapes=[dict(type='circle', center=[0, 0], radius=2)])
+    call('extrude', sketch=sr['id'], distance=20)
+    settle()
+    rr = call('check_thickness', min_mm=1.2)
+    assert rr['has_thin_walls'] is False and rr['coarse'] is False, rr
+
+    # 5. Hollow tube (R10, 2.0 mm wall, H=30) with a flat notch cut leaving a 0.5 mm thin spot in the middle -> detected!
+    call('new_document', name='NotchedTube')
+    pn = call('add_part')['part']['id']
+    sn = call('add_sketch', plane='XY', part=pn)
+    call('add_to_sketch', sketch=sn['id'], shapes=[
+        dict(type='circle', center=[0, 0], radius=10),
+        dict(type='circle', center=[0, 0], radius=8),
+    ])
+    call('extrude', sketch=sn['id'], distance=30)
+    # Cut a 4 mm tall notch from the side at z=13..17 down to x=8.5 (leaving 0.5 mm wall to inner R8)
+    snc = call('add_sketch', plane='XZ', part=pn, offset=12)
+    call('add_to_sketch', sketch=snc['id'], shapes=[dict(type='rectangle', corner=[8.5, 13], width=4, height=4)])
+    call('extrude', sketch=snc['id'], operation='cut', distance=24, flip=True)
+    settle()
+    rn = call('check_thickness', min_mm=1.2)
+    assert rn['has_thin_walls'] is True and rn['thinnest_mm'] <= 0.65 and rn['coarse'] is False, rn
+    step('Real OpenCascade regressions: 60x60 & 300x300+25-hole webs, 6x6 pocket, exact tubes & rod (coarse=False), notched tube detected')
 
 
 def main():

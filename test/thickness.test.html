@@ -342,6 +342,7 @@ test('Curved hollow tubes modelled at exact threshold have zero false alarms whi
     const exact = makeTubeMesh(rOut - wall, rOut, 20, segs);
     const rExact = analyzeThickness([{ id: 't', part: 'p', mesh: exact, matrix: Mat.IDENTITY }], { minMm: wall });
     eq(rExact.thinTriangles, 0, `tube R${rOut} wall ${wall} mm must not false-alarm at ${wall} mm`);
+    eq(rExact.coarse, false, `tube R${rOut} wall ${wall} mm must not hit coarse fallback`);
 
     const thinner = makeTubeMesh(rOut - (wall - 0.1), rOut, 20, segs);
     const rThin = analyzeThickness([{ id: 't2', part: 'p', mesh: thinner, matrix: Mat.IDENTITY }], { minMm: wall });
