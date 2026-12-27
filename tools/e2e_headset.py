@@ -140,6 +140,7 @@ def run(p):
     # ---- the headset: the button is offered, and the model stands in the room with the plate under it
     p.wait('!document.getElementById("xr").hidden')
     assert not p.js('corecad.headset.on') and p.js('corecad.headset.switches') == []
+    p.js('document.getElementById("xr").scrollIntoView({ inline: "center" })')  # the bar scrolls sideways at this width
     p.click('#xr')
     p.wait('corecad.headset.on && document.getElementById("xr").classList.contains("active")', timeout=20)
     h.start()

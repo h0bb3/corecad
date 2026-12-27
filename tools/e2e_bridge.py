@@ -373,6 +373,9 @@ def run(p, relay_port=None):
         assert com['balanced'] and com['margin_mm'] > 40 and com['support_z'] == -55 and not com['shown'], com
         bom = ok(agent.call('get_bom'))
         assert bom['total']['part_count'] == 8 and abs(bom['total']['mass_g'] - com['total_mass_g']) < 1e-6
+        near = ok(agent.call('check_clearance', min_mm=0.5))
+        assert near['checked_solids'] == 8 and near['unchecked'] == [], near
+        assert [x['distance_mm'] for x in near['pairs'] if sorted(x['names']) == ['Cylinder', 'Piston']] == [0.4], near
         for _ in range(5):
             item = ok(agent.call('export', format='step', download=True))
             if item['bytes'] > 1048576:

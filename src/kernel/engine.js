@@ -3,13 +3,15 @@ import * as Mat from '../core/mat.js';
 import { upgrade } from '../doc/schema.js';
 import { partById, worldOf, contentOf, consumedIn, buildOrder, sceneOf, appearanceOf, descendantsOf } from '../doc/parts.js';
 import { evaluate, emptyState } from './features.js';
-import { packBody, topoOf } from './topo.js';
+import { packBody, meshOf, topoOf } from './topo.js';
 import { weld, package3mf } from './threemf.js';
 import { zip } from '../core/zip.js';
-import { dispose, movedShape, bounds, intersectSolids, faceContours } from './shapes.js';
+import { dispose, movedShape, bounds, intersectSolids, facesDistance, faceContours } from './shapes.js';
 import { MIN_INTERFERENCE_VOLUME, boxesOverlap, sortInterferences } from '../view/interference.js';
+import { DEFAULT_CLEARANCE_MM, MESH_DEVIATION, boxesWithin, classifyClearance, indexMesh, meshDistance, nearFaces, sortClearances } from '../view/clearance.js';
 import { kernel, heapBytes, errorText, isFatal, scope } from './occ.js';
 import { gunzipText } from '../core/pack.js';
+import { BBOX_GROW } from '../core/tol.js';
 
 /** A colour as the kernel must be given it for a STEP file to hold the colour that was meant: the kernel
  *  takes the numbers as linear light and writes them out encoded, so they are decoded first. */
@@ -40,6 +42,7 @@ export function createEngine(post) {
   let pinned = new Set(),
     latest = 0,
     latestInterference = 0,
+    latestClearance = 0,
     delay = 0,
     lastBodies = [];
   const channel = new MessageChannel(),
@@ -270,6 +273,9 @@ export function createEngine(post) {
     },
     setLatestInterference: (seq) => {
       latestInterference = seq;
+    },
+    setLatestClearance: (seq) => {
+      latestClearance = seq;
     },
     debug: (ms) => {
       delay = Math.max(0, Math.min(ms, 2000));
@@ -596,6 +602,86 @@ export function createEngine(post) {
         checkedPairs: totalPairs,
         threshold: minVolume,
       };
+    },
+    /**
+     * The pairs of solids nearer to each other than `minMm`, tightest first, each with its least distance and
+     * the two points it lies between. `job.solids` ([{ id, source?, part, matrix }]) are the solids to compare and
+     * where they stand, as the page shows them (Show alone, a joint being moved); left out: the visible ones.
+     *
+     * The display meshes say which pairs and which of their faces are near. The kernel then measures those faces,
+     * as the gap of a round fit is no larger than what a mesh leaves out. Solid in solid is asked of the same
+     * boolean as in checkInterference, so that the two never disagree.
+     */
+    async checkClearance(job) {
+      const { doc, bodies, used } = await rebuild({ ...job, count: undefined, roll: job.roll ?? null }, true),
+        minMm = job.minMm ?? DEFAULT_CLEARANCE_MM,
+        superseded = () => !!job.cancellable && (latest > job.seq || latestClearance > job.seq),
+        built = new Map(bodies.map(({ body, part }) => [body.id, { body, part }])),
+        items = job.solids
+          ? job.solids.map((s) => ({ ...s, body: built.get(s.source ?? s.id)?.body }))
+          : sceneOf(doc, bodies.map(({ body, part }) => ({ id: body.id, part, body })), used),
+        n = items.length,
+        out = { minMm, checkedSolids: n, checkedPairs: (n * (n - 1)) / 2 },
+        pairs = [],
+        unchecked = [],
+        boxes = items.map((it) => it.body && Mat.box(it.matrix, it.body.measures?.bbox ?? bounds(it.body.shape))),
+        indexed = [],
+        placedShapes = [],
+        indexAt = (i) => (indexed[i] ??= indexMesh(meshOf(items[i].body), items[i].matrix)),
+        // a mesh has single precision: far from the origin of its part it is off by more than its chords
+        coarse = (it) => 2 ** -22 * Math.max(...(it.body.measures?.bbox ?? bounds(it.body.shape)).flat().map(Math.abs)),
+        shapeAt = (i) => (placedShapes[i] ??= movedShape(items[i].body.shape, items[i].matrix));
+      if (items.some((it) => !it.body)) throw Error('A visible solid could not be found in the model. Try again when it has been built.');
+      try {
+        for (let i = 0; i < n; i++)
+          for (let j = i + 1; j < n; j++) {
+            if (!boxesWithin(boxes[i], boxes[j], minMm + BBOX_GROW)) continue;
+            await yieldNow();
+            if (superseded()) return { status: 'superseded', seq: job.seq };
+            const [a, b] = [items[i], items[j]],
+              name = (x) => (!x.instance && doc.bodies?.[x.id]?.name) || null,
+              row = {
+                partA: a.part,
+                partB: b.part,
+                nameA: partById(doc, a.part)?.name ?? a.part,
+                nameB: partById(doc, b.part)?.name ?? b.part,
+                bodyA: a.id,
+                bodyB: b.id,
+                ...(name(a) ? { bodyNameA: name(a) } : {}),
+                ...(name(b) ? { bodyNameB: name(b) } : {}),
+              },
+              A = indexAt(i),
+              B = indexAt(j),
+              slack = MESH_DEVIATION + coarse(a) + coarse(b),
+              mesh = meshDistance(A, B, minMm + slack);
+            if (boxesOverlap(boxes[i], boxes[j])) {
+              const both = intersectSolids(shapeAt(i), shapeAt(j), { minVolume: MIN_INTERFERENCE_VOLUME, mesh: false });
+              if (both.status === 'error') {
+                unchecked.push({ ...row, error: both.message });
+                continue;
+              }
+              if (both.status === 'hit') {
+                // a point that is in both: the middle of what they share may be in the hole of a ring
+                const at = both.point ?? [0, 1, 2].map((k) => (both.bbox[0][k] + both.bbox[1][k]) / 2);
+                pairs.push({ ...row, status: 'overlap', distance: 0, volume: both.volume, pointA: at, pointB: [...at] });
+                continue;
+              }
+            }
+            if (!mesh) continue; // farther apart than the limit, whatever the meshes leave out
+            const near = nearFaces(A, B, mesh.distance + slack),
+              facesOf = (it, set) => [...set].filter((f) => f >= 0).map((f) => it.body.faces[f]),
+              exact = facesDistance(facesOf(a, near.a), a.matrix, facesOf(b, near.b), b.matrix),
+              // its points lie on the surfaces, so it is never too short; longer than the meshes allow, it missed the nearest place
+              sure = exact && exact.distance <= mesh.distance + slack,
+              gap = sure ? exact : { ...mesh, approximate: true },
+              status = classifyClearance(gap, minMm);
+            if (status !== 'clear') pairs.push({ ...row, ...gap, status });
+          }
+      } finally {
+        placedShapes.forEach((s) => s?.delete());
+      }
+      if (superseded()) return { status: 'superseded', seq: job.seq };
+      return { ...out, pairs: sortClearances(pairs), unchecked };
     },
     clear() {
       cache.clear();

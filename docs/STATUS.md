@@ -80,12 +80,15 @@ What it does:
 - **Center of mass** shows the balance of visible solids, the plumb line
   and the support polygon. **Properties & mass** gives the coordinates.
   An agent can check the same assembly with [`center_of_mass`](COMMANDS.md#center-of-mass-and-balance).
+- **Clearance** lists the visible parts closer to each other than a printing
+  gap (0.2 mm unless chosen), and shows where. An agent asks with
+  [`check_clearance`](COMMANDS.md#the-commands).
 - **Parts list / BOM** under **Export** gives the visible parts, local
   dimensions, colours, volume, area and mass. Each material has a subtotal.
   The list is available as CSV and through [`get_bom`](COMMANDS.md#parts-list-and-materials).
-- **For an agent**: 75 commands behind `window.corecad.run`, 83 where the page has a store
+- **For an agent**: 76 commands behind `window.corecad.run`, 84 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 84 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 85 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -2654,3 +2657,20 @@ use those densities and 100% infill.
 `tools/e2e_bom.py` exercises the Engine in both themes, reads back real
 downloads and checks selection, camera focus, keyboard use and Undo.
 The API and bridge tests cover `get_bom` including the cloud tab.
+
+## Clearance between parts (2026-12-27)
+
+**Clearance** beside Interference lists the pairs of visible solids that are
+closer than a limit: 0.15, 0.2 (from the start), 0.3 or 0.5 mm, or a typed
+number. The tightest pair is first, as `Touching`, `Overlap` or its gap in mm.
+A row frames the pair, colours its two parts and draws a line between their
+nearest points. `check_clearance` gives an agent the same.
+
+The gap is measured on the true surfaces, so a shaft in a bore gives its real
+radial gap. In the Engine the piston is 0.4 mm from its cylinder; the parts
+that carry each other touch.
+
+Verification: `test/clearance.test.html` (known gaps, contact, shafts in
+bores, a turned part, the Engine), `tools/e2e_clearance.py` (the page at
+1440 × 900, 844 × 390 and 390 × 844 in both themes), and the API and bridge
+tests, including the cloud tab.

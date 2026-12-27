@@ -39,6 +39,7 @@ import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
 import { sectionText } from '../view/section.js';
 import { MIN_WALL_MM, MAX_WALL_MM, DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
+import { DEFAULT_CLEARANCE_MM, MIN_CLEARANCE_MM, MAX_CLEARANCE_MM, validClearance } from '../view/clearance.js';
 import { analyzeBalance } from '../view/com.js';
 import { billOfMaterials } from '../doc/bom.js';
 import { MATERIALS, materialFor, setPartMaterial } from '../doc/properties.js';
@@ -99,7 +100,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_thickness', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -115,6 +116,11 @@ export const TOOLS = [
   tool(
     'check_interference',
     'Checks whether any visible solids overlap each other at their true assembled placements (including current joint positions, independent of Explode). Returns every colliding pair with part ids, names, body ids, overlap volume in mm³ and world bounding box; ignores pure surface contact below 0.001 mm³. Never modifies the model.'
+  ),
+  tool(
+    'check_clearance',
+    'Finds visible solids closer to each other than min_mm, which fuse when 3D printed in place (hinges, lids, gears, shafts). Measures the least surface-to-surface distance at the assembled placements, on the true curved surfaces. Returns the pairs under the limit, tightest first, each with status "overlap" (solids intersect, with overlap_mm3), "touching" (contact) or "tight" (a gap), distance_mm, and the nearest points point_a and point_b in world mm. Never modifies the model.',
+    { min_mm: numb(`Minimum clearance in mm (default ${DEFAULT_CLEARANCE_MM}; common for printing: 0.15, 0.2, 0.3 or 0.5; ${MIN_CLEARANCE_MM}–${MAX_CLEARANCE_MM}). Pairs at or above it are left out.`) }
   ),
   tool(
     'check_thickness',
@@ -1732,6 +1738,31 @@ export function createCommands(app) {
           bodies: [u.bodyA, u.bodyB],
           error: u.error,
         })),
+      };
+    },
+    async check_clearance(a) {
+      const minMm = a.min_mm ?? DEFAULT_CLEARANCE_MM;
+      if (!validClearance(minMm)) throw Error(`"min_mm" is a number from ${MIN_CLEARANCE_MM} to ${MAX_CLEARANCE_MM}.`);
+      const state = await settled(),
+        roll = state.roll ?? null,
+        solids = app.clearanceSolids?.(),
+        res = await store.kernel.checkClearance(doc(), { minMm, ...(solids ? { solids } : {}), ...(roll ? { roll } : {}) }),
+        row = (p) => ({ parts: [p.partA, p.partB], names: [p.nameA, p.nameB], bodies: [p.bodyA, p.bodyB] });
+      return {
+        min_mm: minMm,
+        count: res.pairs.length,
+        checked_solids: res.checkedSolids,
+        checked_pairs: res.checkedPairs,
+        pairs: res.pairs.map((p) => ({
+          ...row(p),
+          status: p.status,
+          distance_mm: round(p.distance, 6),
+          point_a: round(p.pointA, 4),
+          point_b: round(p.pointB, 4),
+          ...(p.status === 'overlap' ? { overlap_mm3: round(p.volume, 4) } : {}),
+          ...(p.approximate ? { approximate: true } : {}),
+        })),
+        unchecked: res.unchecked.map((u) => ({ ...row(u), error: u.error })),
       };
     },
     async get_bom() {

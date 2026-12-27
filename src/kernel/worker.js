@@ -10,6 +10,13 @@ function transfers(value, out = new Set()) {
     Object.values(value).forEach((v) => transfers(v, out));
   return [...out];
 }
+// The page's own checks of how the parts fit: a newer one, or a rebuild, takes the place of one that waits.
+const CHECKS = ['interference', 'clearance'];
+function dropChecks(types) {
+  const old = queue.filter((j) => types.includes(j.type) && j.cancellable);
+  for (const j of old) postMessage({ type: j.type, seq: j.seq, [j.type]: { status: 'superseded', seq: j.seq } });
+  queue = queue.filter((j) => !old.includes(j));
+}
 async function drain() {
   if (running || !loaded) return;
   running = true;
@@ -29,6 +36,8 @@ async function drain() {
         } else if (job.type === 'interference') {
           const interference = await engine.checkInterference(job);
           postMessage({ type: 'interference', seq: job.seq, interference }, transfers(interference));
+        } else if (job.type === 'clearance') {
+          postMessage({ type: 'clearance', seq: job.seq, clearance: await engine.checkClearance(job) });
         } else if (job.type === 'faceContours') {
           const contours = await engine.faceContours(job);
           postMessage({ type: 'faceContours', seq: job.seq, contours });
@@ -59,15 +68,13 @@ onmessage = ({ data: m }) => {
     engine.setLatest(m.seq);
     for (const old of queue.filter((j) => j.type === 'rebuild'))
       postMessage({ type: 'result', seq: old.seq, status: 'superseded' });
-    for (const old of queue.filter((j) => j.type === 'interference' && j.cancellable))
-      postMessage({ type: 'interference', seq: old.seq, interference: { status: 'superseded', seq: old.seq } });
-    queue = queue.filter((j) => j.type !== 'rebuild' && !(j.type === 'interference' && j.cancellable));
+    dropChecks(CHECKS);
+    queue = queue.filter((j) => j.type !== 'rebuild');
   }
-  if (m.type === 'interference' && m.cancellable) {
-    engine.setLatestInterference(m.seq);
-    for (const old of queue.filter((j) => j.type === 'interference' && j.cancellable))
-      postMessage({ type: 'interference', seq: old.seq, interference: { status: 'superseded', seq: old.seq } });
-    queue = queue.filter((j) => !(j.type === 'interference' && j.cancellable));
+  if (CHECKS.includes(m.type) && m.cancellable) {
+    if (m.type === 'clearance') engine.setLatestClearance(m.seq);
+    else engine.setLatestInterference(m.seq);
+    dropChecks([m.type]);
   }
   queue.push(m);
   drain();

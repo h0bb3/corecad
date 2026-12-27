@@ -93,10 +93,10 @@ export function describe(body) {
   };
   return { id: body.id, key: body.key, ...body.measures };
 }
-export function packBody(body) {
-  const topo = topoOf(body),
-    data = describe(body);
+/** The display mesh of a body, made once. It is the worker's own: what is sent away is a copy (packBody). */
+export function meshOf(body) {
   if (!body.mesh) {
+    const topo = topoOf(body);
     const m = body.shape.mesh({ tolerance: 0.025, angularTolerance: 0.25 }),
       e = body.shape.meshEdges({ tolerance: 0.025, angularTolerance: 0.25 });
     const fg = new Map(m.faceGroups.map((g) => [g.faceId, g])),
@@ -120,6 +120,10 @@ export function packBody(body) {
       edges: topo.edges,
     };
   }
+  return body.mesh;
+}
+export function packBody(body) {
+  const data = describe(body);
   // The worker retains its cached mesh; sending a cloned buffer avoids detached cache entries.
-  return { ...data, mesh: structuredClone(body.mesh) };
+  return { ...data, mesh: structuredClone(meshOf(body)) };
 }

@@ -83,6 +83,8 @@ import { analyzeBalance } from './view/com.js';
 import { billOfMaterials, bomCSV } from './doc/bom.js';
 import { bomTable } from './view/bom.js';
 import { canCheckInterference, formatInterferenceVolume, pairLabel, padFocusBox } from './view/interference.js';
+import { CLEARANCE_PRESETS, DEFAULT_CLEARANCE_MM, MIN_CLEARANCE_MM, MAX_CLEARANCE_MM, clearanceFocusBox, clearanceText, validClearance } from './view/clearance.js';
+import { lookAcross } from './view/clearance-line.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
@@ -254,6 +256,8 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   thicknessHover = null, // local thickness readout under cursor while Thin walls is active, or null
   interference = null, // interference inspection mode (null when off; never in document, Undo or CAD exports)
   interferenceSeq = 0, // monotonic run id so superseded async kernel replies are ignored
+  clearance = null, // clearance analysis: { minMm, status, pairs, unchecked, solids, activeIndex, error } (null when off; never in document, Undo or CAD exports)
+  clearanceSeq = 0, // as interferenceSeq
   balance = null, // center of mass and support of the assembled visible solids, or null when off
   printbed = null, // print bed shown: what printbedFor() says of the visible scene (null when off; never in document, Undo or CAD exports)
   printbedPref = loadPrintbedPref(), // the printer it is for, { id, custom: [x, y, z] }: remembered in this browser
@@ -361,6 +365,7 @@ $('.browser').addEventListener('scroll', (e) => {
 window.addEventListener('resize', () => {
   $('.browser')?.querySelector(':scope > .browser-room')?.remove();
   if (interference) renderInterferenceBar();
+  if (clearance) renderClearanceBar();
 });
 function toast(message) {
   id('toast').textContent = message;
@@ -921,6 +926,7 @@ function renderToggles() {
   id('overhangs').classList.toggle('on', !!overhang);
   id('thickness').classList.toggle('on', !!thickness);
   id('interference').classList.toggle('on', !!interference);
+  id('clearance').classList.toggle('on', !!clearance);
   id('printbed').classList.toggle('on', !!printbed);
   id('joints').classList.toggle('on', jointsAll);
   // the same switches on the plate under the model in a headset (view/xr.js); Joints where there are joints
@@ -999,7 +1005,7 @@ function setExplode(next, { fit = false } = {}) {
   const d = viewDoc(),
     raw = shownScene(store.state.build?.bodies ?? [], d);
   if (alone || editor || !canExplode(d, raw)) return null;
-  clearInterferenceState();
+  clearFitChecks();
   const was = explode;
   explode = Math.round(clampExplode(next));
   renderToggles();
@@ -1263,6 +1269,7 @@ async function runInterferenceCheck() {
     return null;
   }
   const exploded = clearExplodeState();
+  clearClearanceState();
   const seq = ++interferenceSeq;
   interference = {
     status: 'checking',
@@ -1394,6 +1401,186 @@ function renderInterferenceBar() {
 id('interferencebar').addEventListener('click', (e) => {
   const row = e.target.closest('[data-interference-idx]');
   if (row) focusInterference(+row.dataset.interferenceIdx);
+});
+// Clearance: which of the visible solids are nearer to each other than a printer can keep apart, and where.
+// A way of looking, like Interference, whose card it shares: only one of the two is open. Unlike it, it also
+// looks at one part alone, and is offered for a single solid, to say that there is nothing to compare.
+const canClearance = (raw) => !editor && !draft && !openSheet && raw.length > 0;
+/** The solids for the kernel: which they are and where they stand; it has their shapes. */
+const solidsToCompare = (raw) => raw.map(({ id, source, part, instance, matrix }) => ({ id, part, matrix, ...(instance ? { source, instance } : {}) }));
+/** Closes Clearance without making the picture again (the caller does that where it is needed). */
+function clearClearanceState() {
+  if (!clearance) return false;
+  clearanceSeq++;
+  clearance = null;
+  view.clearance(null);
+  renderToggles();
+  renderClearanceBar();
+  return true;
+}
+/** Measures what is in the picture against the limit, and lists the pairs under it. */
+async function runClearanceCheck(minMm = clearance?.minMm ?? DEFAULT_CLEARANCE_MM) {
+  if (clearance && (mover || jointDrag)) {
+    // another limit while a part is in the hand: kept, and measured when the part is let go of (recheckFit)
+    clearance = { ...clearance, minMm };
+    markClearanceStale();
+    return;
+  }
+  if (anim?.playing) pauseAnimation();
+  const d = viewDoc(),
+    raw = shownScene(store.state.build?.bodies ?? [], d);
+  if (!canClearance(raw)) {
+    clearClearanceState();
+    return;
+  }
+  const exploded = clearExplodeState();
+  clearInterferenceState();
+  const seq = ++clearanceSeq,
+    show = (next) => {
+      clearance = { minMm, pairs: [], unchecked: [], solids: raw.length, activeIndex: null, error: '', ...next };
+      view.clearance(null);
+      renderToggles();
+      renderClearanceBar();
+    };
+  show({ status: raw.length < 2 ? 'ready' : 'checking' });
+  if (exploded) refreshScene();
+  if (raw.length < 2) return;
+  try {
+    const roll = store.state.roll ?? null,
+      res = await store.kernel.checkClearance(d, { minMm, solids: solidsToCompare(raw), cancellable: true, ...(roll ? { roll } : {}) });
+    if (seq !== clearanceSeq) return;
+    if (res.status === 'superseded') show({ status: 'stale' });
+    else show({ status: 'ready', pairs: res.pairs, unchecked: res.unchecked });
+  } catch (e) {
+    if (seq === clearanceSeq) show({ status: 'error', error: e?.message || 'The clearances could not be measured.' });
+  }
+}
+/** What was measured no longer holds: a part is being moved, or the model is being built again. */
+function markClearanceStale() {
+  if (!clearance) return;
+  clearanceSeq++;
+  clearance = { ...clearance, status: 'stale', pairs: [], unchecked: [], activeIndex: null, error: '' };
+  view.clearance(null);
+  renderClearanceBar();
+}
+/** Interference and Clearance follow the model together: closed, out of date, or measured again. */
+function clearFitChecks() {
+  clearInterferenceState();
+  clearClearanceState();
+}
+function markFitStale() {
+  markInterferenceStale();
+  markClearanceStale();
+}
+function recheckFit() {
+  if (store.state.busy || editor || draft) return;
+  if (interference && !alone) runInterferenceCheck();
+  if (clearance) runClearanceCheck();
+}
+/** Shows a pair of the list: the two parts coloured, the line between their nearest points, seen from the side. */
+function focusClearance(index) {
+  const hit = clearance?.pairs[index];
+  if (!hit) return;
+  clearance = { ...clearance, activeIndex: index };
+  view.clearance(hit);
+  renderClearanceBar();
+  view.view = { ...view.view, quat: lookAcross(view.view.quat, hit) };
+  view.fit([clearanceFocusBox(hit)]);
+  // Where the card lies over or close to the middle, the pair is framed in the larger room under it or beside it.
+  const bar = id('clearancebar'),
+    { w, h } = view.vp,
+    right = bar.offsetLeft + bar.offsetWidth,
+    under = bar.offsetTop + bar.offsetHeight;
+  if (right + 70 > w / 2 && under + 70 > h / 2) {
+    if (w - right > 200) view.view = VM.pan(view.view, view.vp, right / 2, 0);
+    else if (h - under > 100) view.view = VM.pan(view.view, view.vp, 0, under / 2);
+  }
+}
+/** The card of Clearance: the limit, and the pairs under it, tightest first. The field is never replaced while it is typed in. */
+function renderClearanceBar() {
+  const bar = id('clearancebar'),
+    on = !!clearance && !editor && !draft && !openSheet;
+  bar.hidden = !on;
+  if (!on) {
+    id('viewport').style.setProperty('--clearance', '0px');
+    return;
+  }
+  const { status, pairs, unchecked, solids, minMm, activeIndex } = clearance,
+    n = pairs.length,
+    u = unchecked.length,
+    moving = !!(mover || jointDrag || anim?.playing),
+    limit = `${fmt(minMm, 3)} mm`,
+    uncheckedText = `${u} ${u === 1 ? 'pair' : 'pairs'} could not be measured`,
+    title =
+      status === 'checking'
+        ? 'Measuring clearances…'
+        : status === 'stale'
+        ? moving
+          ? 'Moving part…'
+          : 'Model changed'
+        : status === 'error'
+        ? esc(clearance.error)
+        : solids < 2
+        ? 'Only one visible solid'
+        : n
+        ? `<b>${n} ${n === 1 ? 'pair' : 'pairs'}</b> under ${limit}`
+        : u
+        ? uncheckedText
+        : `All parts clear ${limit}`;
+  setHTML('clearance-title', title);
+  id('clearance-title').title = id('clearance-title').textContent;
+  id('clearance-dot').className = `interference-dot ${status === 'error' || n ? 'hit' : status === 'ready' && !u && solids > 1 ? 'clear' : 'checking'}`;
+  id('clearance-recheck').hidden = !(status === 'error' || (status === 'stale' && !moving));
+  setHTML('clearance-presets', CLEARANCE_PRESETS.map((v) => `<button data-clearance="${v}" title="Parts should be at least ${v} mm apart">${v}</button>`).join(''));
+  for (const b of bar.querySelectorAll('[data-clearance]')) {
+    b.classList.toggle('on', +b.dataset.clearance === minMm);
+    b.setAttribute('aria-pressed', String(+b.dataset.clearance === minMm));
+  }
+  const field = id('clearance-mm');
+  if (document.activeElement !== field) {
+    field.value = fmt(minMm, 3);
+    field.classList.remove('bad');
+  }
+  const list = id('clearance-list'),
+    focused = list.contains(document.activeElement) ? document.activeElement.dataset.clearanceIdx : undefined,
+    row = (p, i) => {
+      const names = pairLabel(p).split(' ↔ '),
+        label = names.length === 2 && p.partA !== p.partB ? `<span class="side-a">${esc(names[0])}</span> ↔ <span class="side-b">${esc(names[1])}</span>` : esc(pairLabel(p));
+      return `<button type="button" class="interference-row clearance-row${i === activeIndex ? ' active' : ''}" data-clearance-idx="${i}" aria-pressed="${i === activeIndex}" title="Show where ${esc(pairLabel(p))} are nearest"><span class="interference-pair">${label}</span><span class="clearance-gap${p.status === 'tight' ? '' : ' contact'}">${clearanceText(p)}</span></button>`;
+    };
+  setHTML(
+    'clearance-list',
+    status !== 'ready'
+      ? ''
+      : solids < 2
+      ? '<div class="clearance-note">Clearance compares parts with each other. Show at least two.</div>'
+      : pairs.map(row).join('') +
+        unchecked.map((p) => `<div class="interference-warn-row"><span class="interference-pair">${esc(pairLabel(p))}</span><span class="interference-warn-tag">not measured</span></div>`).join('')
+  );
+  list.hidden = !list.childElementCount;
+  if (focused !== undefined) (list.querySelector(`[data-clearance-idx="${focused}"]`) ?? bar.querySelector('.interference-done')).focus({ preventScroll: true });
+  id('viewport').style.setProperty('--clearance', `${bar.offsetHeight + 8}px`);
+}
+id('clearancebar').addEventListener('click', (e) => {
+  const preset = e.target.closest('[data-clearance]'),
+    row = e.target.closest('[data-clearance-idx]');
+  if (preset && clearance) runClearanceCheck(+preset.dataset.clearance);
+  else if (row) focusClearance(+row.dataset.clearanceIdx);
+});
+id('clearance-mm').addEventListener('input', (e) => e.target.classList.toggle('bad', !validClearance(parseNumber(e.target.value))));
+id('clearance-mm').addEventListener('change', (e) => {
+  const v = Math.round(parseNumber(e.target.value) * 1000) / 1000; // as it is written in the card
+  if (!clearance) return;
+  if (validClearance(v)) {
+    if (v !== clearance.minMm) runClearanceCheck(v);
+  } else {
+    toast(`Enter a clearance from ${MIN_CLEARANCE_MM} to ${MAX_CLEARANCE_MM} mm.`);
+    e.target.value = fmt(clearance.minMm, 3);
+    e.target.classList.remove('bad');
+  }
+});
+id('clearance-mm').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') e.target.blur();
 });
 /** The half that is nearer the eye is the one to take away: the cut then faces the person. */
 function flipFor(plane) {
@@ -1737,7 +1924,7 @@ id('printbedbar').addEventListener('keydown', (e) => {
   if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
 });
 // These bars are as high as their content and the room make them: what stands under them follows.
-for (const name of ['thickness', 'com', 'interference', 'printbed'])
+for (const name of ['thickness', 'com', 'interference', 'clearance', 'printbed'])
   new ResizeObserver(() => {
     const h = id(name + 'bar').offsetHeight;
     id('viewport').style.setProperty('--' + name, h ? `${h + 8}px` : '0px');
@@ -1766,6 +1953,7 @@ function looking() {
     ...(explode !== null && !editor ? { explode } : {}),
     ...(overhang && !editor && !openSheet ? { overhang: { angle: overhang.angle, axis: overhang.axis } } : {}),
     ...(thickness && !editor && !openSheet ? { thickness: { min_mm: thickness.minMm } } : {}),
+    ...(clearance ? { clearance: { min_mm: clearance.minMm } } : {}),
     ...(balance ? { center_of_mass: true } : {}),
     ...(printbed && !editor && !openSheet ? { printbed: { volume: printbed.volume, model: printbed.model, fits: printbed.fits, over: printbed.over } } : {}),
   };
@@ -1923,7 +2111,7 @@ function playAnimation(targetId = animTargetId()) {
     anim = { ...anim, speed };
   }
   anim = { ...anim, playing: true, stalls: 0, problem: null };
-  markInterferenceStale();
+  markFitStale();
   animLast = 0;
   if (!animRaf) animRaf = requestAnimationFrame(animTick);
   updateJointBarControls(anim.partId, anim.doc);
@@ -1937,6 +2125,7 @@ function pauseAnimation() {
   anim = { ...anim, playing: false };
   updateJointBarControls(anim.partId, anim.doc);
   if (interference) renderInterferenceBar();
+  if (clearance) renderClearanceBar();
   return true;
 }
 
@@ -1954,7 +2143,7 @@ function stopAnimation(refresh = true) {
     if (had) refreshScene();
     else renderJointBar();
     view.dirty();
-    if (had && interference && !store.state.busy) runInterferenceCheck();
+    if (had) recheckFit();
   }
   return had;
 }
@@ -2084,7 +2273,7 @@ function jointTo(value) {
     g.value = v;
     g.doc = driveJoint(g.base, g.id, g.value); // what is on screen until it is let go
   }
-  markInterferenceStale();
+  markFitStale();
   refreshScene();
   view.dirty();
   // the kernel is asked only when a combine depends on where parts stand
@@ -2120,7 +2309,7 @@ function dropJoint() {
   refreshScene();
   renderBrowser();
   view.dirty();
-  if (interference && !store.state.busy) runInterferenceCheck();
+  recheckFit();
 }
 function cancelJoint() {
   jointDrag = null;
@@ -2130,7 +2319,7 @@ function cancelJoint() {
   refreshScene();
   renderBrowser();
   view.dirty();
-  if (interference && !store.state.busy) runInterferenceCheck();
+  recheckFit();
   return true;
 }
 /** Where a joint stands, and how far it may go, as its handle says it. */
@@ -2422,12 +2611,14 @@ function refreshScene({ animating = false } = {}) {
   if (overhang && !canOverhang) clearOverhangState();
   if (thickness && !canThickness) clearThicknessState();
   if (interference && !canInterfere) clearInterferenceState();
+  if (clearance && !canClearance(raw)) clearClearanceState();
   if (printbed && !canPrintbed(raw)) clearPrintbedState();
   explodeMap = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map();
   if (id('explode').hidden !== !can) id('explode').hidden = !can;
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
   if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
+  id('clearance').hidden = !canClearance(raw);
   if (id('printbed').hidden !== !canPrintbed(raw)) id('printbed').hidden = !canPrintbed(raw);
   id('com').hidden = !canPrintbed(raw);
   const shown = sceneFor(b?.bodies, d),
@@ -2466,9 +2657,13 @@ function refreshScene({ animating = false } = {}) {
   renderThicknessBar();
   if (balance) setBalance(canPrintbed(raw) ? measureBalance() : null);
   renderInterferenceBar();
+  if (clearance) renderClearanceBar();
   if (printbed) updatePrintbed();
   renderMetrics();
-  if (changed) dropUnseen();
+  if (changed) {
+    dropUnseen();
+    if (clearance) recheckFit(); // other solids are in the picture
+  }
 }
 /** The part a new sketch goes into: the selected one, else the newest with a history; null when one must be made. */
 function homePart(d = store.state.doc) {
@@ -3842,7 +4037,7 @@ store.subscribe((state) => {
     if (clearThicknessState()) refreshScene();
     setBalance(null);
     clearPrintbedState();
-    clearInterferenceState();
+    clearFitChecks();
     jointHot = null;
     animChoice = null;
     if (anim) stopAnimation(true);
@@ -3907,7 +4102,7 @@ store.subscribe((state) => {
       );
     else view.select(selection);
     refreshFeatureLists();
-    if (interference && !state.busy && !editor && !alone && !jointDrag && !mover && !draft) runInterferenceCheck();
+    if (!jointDrag && !mover) recheckFit();
   }
   renderBrowser();
   renderTools();
@@ -3923,8 +4118,8 @@ function enterSketch(plane, existing = null) {
   id('overhangs').hidden = true;
   if (thickness) setThickness(null);
   id('thickness').hidden = true;
-  clearInterferenceState();
-  id('interference').hidden = true;
+  clearFitChecks();
+  id('interference').hidden = id('clearance').hidden = true;
   clearPrintbedState();
   id('printbed').hidden = true;
   setBalance(null);
@@ -4330,7 +4525,7 @@ function beginFeature(type, existing = null) {
   if (editor || draft || mover) return;
   colouring = false;
   if (anim) stopAnimation(true);
-  clearInterferenceState();
+  clearFitChecks();
   if (rolled) {
     store.cancelPreview();
     rolled = false;
@@ -5069,7 +5264,7 @@ function startMove(pid) {
   colouring = false;
   clearExplodeState();
   if (anim) stopAnimation(false);
-  markInterferenceStale();
+  markFitStale();
   const d = store.state.doc,
     p = partById(d, pid);
   if (!p) {
@@ -5317,7 +5512,7 @@ function endMove(apply) {
   refreshScene();
   view.dirty();
   renderBrowser();
-  if (interference && !store.state.busy) runInterferenceCheck();
+  recheckFit();
 }
 function duplicatePart(linked) {
   const p = partById(store.state.doc, selectedPart);
@@ -5529,6 +5724,22 @@ const actions = {
   },
   'interference-off': () => {
     clearInterferenceState();
+    view.canvas.focus({ preventScroll: true });
+  },
+  clearance: () => {
+    if (clearance) {
+      clearClearanceState();
+      view.canvas.focus({ preventScroll: true });
+    } else {
+      if (openSheet) showSheet(null);
+      runClearanceCheck();
+    }
+  },
+  'clearance-recheck': () => {
+    if (clearance) runClearanceCheck();
+  },
+  'clearance-off': () => {
+    clearClearanceState();
     view.canvas.focus({ preventScroll: true });
   },
   xr: () => {
@@ -6349,7 +6560,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'thickness', 'thickness-off', 'interference-off', 'printbed', 'printbed-off', 'com', 'com-off'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'thickness', 'thickness-off', 'interference-off', 'clearance-off', 'printbed', 'printbed-off', 'com', 'com-off'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -6709,7 +6920,7 @@ function showSheet(drawingId) {
   if (next && anim) stopAnimation(false);
   if (next && overhang) clearOverhangState();
   if (next && thickness) clearThicknessState();
-  if (next && interference) clearInterferenceState();
+  if (next) clearFitChecks();
   if (next) clearPrintbedState();
   if (next) setBalance(null);
   if (next !== openSheet) {
@@ -6727,6 +6938,7 @@ function showSheet(drawingId) {
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
   if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
+  id('clearance').hidden = !canClearance(rawSheet);
   if (id('printbed').hidden !== !canPrintbed(rawSheet)) id('printbed').hidden = !canPrintbed(rawSheet);
   id('com').hidden = !canPrintbed(rawSheet);
   renderSheet();
@@ -7537,6 +7749,9 @@ const api = createCommands({
   setSection,
   setXray,
   setThickness,
+  /** The solids in the picture where the project has them, for check_clearance. With a dialog open the picture is of
+   *  what is not made yet: then none, and the kernel takes the visible ones of the project. */
+  clearanceSolids: () => (draft || sketchSession ? undefined : solidsToCompare(printedScene())),
   getBom,
   measureBalance,
   setBalance,
@@ -8302,6 +8517,10 @@ window.corecad = {
       activeIndex: interference.activeIndex,
       pairs: interference.pairs.map(({ mesh, ...p }) => structuredClone(p)),
     };
+  },
+  /** Current clearance analysis state (null when off). */
+  get clearance() {
+    return clearance && structuredClone({ ...clearance, count: clearance.pairs.length });
   },
   /** The arrow on the cut, in page coordinates: { a, b }; null when the model is whole. */
   get sectionArrow() {

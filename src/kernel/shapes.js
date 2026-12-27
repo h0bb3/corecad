@@ -932,7 +932,7 @@ export function intersectSolids(shapeA, shapeB, { minVolume = 1e-3, mesh = true 
       }
       if (!(vol > minVolume)) return { status: 'none' };
       const bbox = bounds(target);
-      if (!mesh) return { status: 'hit', volume: vol, bbox };
+      if (!mesh) return { status: 'hit', volume: vol, bbox, point: cornerOf(target, bbox) };
       const m = target.mesh({ tolerance: 0.03, angularTolerance: 0.3 }),
         e = target.meshEdges({ tolerance: 0.03, angularTolerance: 0.3 });
       return {
@@ -957,6 +957,97 @@ export function intersectSolids(shapeA, shapeB, { minVolume = 1e-3, mesh = true 
     shape?.delete();
     builder?.delete();
   }
+}
+
+/**
+ * The least distance between two sets of faces, each set where its matrix puts it, on the true surfaces:
+ * { distance, pointA, pointB }, or null when the kernel finds none. It is a distance of surfaces: that
+ * one solid is inside the other is not noticed here (intersectSolids).
+ *
+ * The kernel can miss the nearest place of two cylinders that are almost parallel, and give one farther along
+ * them. Their axes say where it is, so that place is tried too. Everything raw is made and let go of here:
+ * makeCompound and cast each leave a shape behind that holds on to the faces.
+ */
+export function facesDistance(facesA, matrixA, facesB, matrixB) {
+  const { OC, r } = kernel(),
+    own = scope(),
+    xyz = (p) => [own(p).X(), p.Y(), p.Z()],
+    set = (faces, m) => {
+      const t = own(new OC.gp_Trsf()),
+        whole = own(new OC.TopoDS_Compound()),
+        builder = own(new OC.TopoDS_Builder());
+      t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+      const loc = own(new OC.TopLoc_Location(t));
+      builder.MakeCompound(whole);
+      const raw = faces.map((f) => own(f.wrapped.Moved(loc, false)));
+      raw.forEach((f) => builder.Add(whole, f));
+      return { whole, raw, cylinders: faces.flatMap((f, i) => (f.geomType === 'CYLINDRE' ? [cylinder(f, m, raw[i])] : [])) };
+    },
+    cylinder = (f, m, raw) => {
+      const c = own(own(new OC.BRepAdaptor_Surface(f.wrapped, true)).Cylinder()),
+        axis = own(c.Axis());
+      return { raw, r: c.Radius(), p: Mat.point(m, xyz(axis.Location())), dir: Mat.dir(m, xyz(axis.Direction())) };
+    },
+    lies = (point, raw) => {
+      const d = own(new OC.BRepExtrema_DistShapeShape(own(r.makeVertex(point)).wrapped, raw));
+      return d.IsDone() && d.NbSolution() > 0 && d.Value() < 1e-6;
+    };
+  try {
+    const A = set(facesA, matrixA),
+      B = set(facesB, matrixB),
+      d = own(new OC.BRepExtrema_DistShapeShape(A.whole, B.whole));
+    let best = null;
+    if (d.IsDone() && d.NbSolution() && Number.isFinite(d.Value()))
+      best = { distance: d.Value(), pointA: xyz(d.PointOnShape1(1)), pointB: xyz(d.PointOnShape2(1)) };
+    for (const a of A.cylinders)
+      for (const b of B.cylinders)
+        for (const near of cylinderPoints(a, b))
+          if (near.distance < (best?.distance ?? Infinity) - 1e-9 && lies(near.pointA, a.raw) && lies(near.pointB, b.raw)) best = near;
+    return best;
+  } catch (e) {
+    if (isFatal(e)) throw e;
+    return null;
+  } finally {
+    own.end();
+  }
+}
+/** The points of two cylinders straight between their axes where those are nearest, on either side of each. None when they are parallel. */
+function cylinderPoints(a, b) {
+  const w = sub(b.p, a.p),
+    k = dot(a.dir, b.dir),
+    den = 1 - k * k;
+  if (den < 1e-12) return [];
+  const s = (dot(w, a.dir) - k * dot(w, b.dir)) / den,
+    t = (k * dot(w, a.dir) - dot(w, b.dir)) / den,
+    p = add(a.p, mul(a.dir, s)),
+    q = add(b.p, mul(b.dir, t)),
+    between = sub(q, p),
+    l = len(between);
+  if (l < 1e-9) return [];
+  const u = mul(between, 1 / l);
+  return [1, -1].flatMap((i) =>
+    [1, -1].map((j) => {
+      const pointA = add(p, mul(u, i * a.r)),
+        pointB = add(q, mul(u, j * b.r));
+      return { distance: len(sub(pointB, pointA)), pointA, pointB };
+    })
+  );
+}
+/** A corner of a shape, the one nearest the middle of its box: a point that is in it, as the middle need not be. */
+function cornerOf(shape, bbox) {
+  const mid = [0, 1, 2].map((k) => (bbox[0][k] + bbox[1][k]) / 2),
+    own = scope();
+  let best = null;
+  try {
+    for (const e of shape.edges.map(own)) {
+      const p = own(e.startPoint).toTuple(),
+        d = len(sub(p, mid));
+      if (!best || d < best.d) best = { p, d };
+    }
+  } finally {
+    own.end();
+  }
+  return best?.p ?? null;
 }
 
 /**

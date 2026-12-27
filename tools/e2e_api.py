@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
-COMMANDS = ('get_state get_selection measure check_interference check_thickness center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
+COMMANDS = ('get_state get_selection measure check_interference check_clearance check_thickness center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
@@ -1314,6 +1314,20 @@ def run(p, url='index.html?test=1'):
     near(ic_hit['interferences'][0]['volume'], 1000.0, 0.05, 'pair volume')
     assert set(ic_hit['interferences'][0]['parts']) == {pa, pb}, ic_hit
     assert set(ic_hit['interferences'][0]['names']) == {'Part A', 'Part B'}, ic_hit
+    cl_hit = call('check_clearance')
+    assert [(x['status'], x['overlap_mm3'], x['distance_mm']) for x in cl_hit['pairs']] == [('overlap', 1000, 0)], cl_hit
+    call('move_part', part=pb, position=[20.1, 0, 0])
+    cl = call('check_clearance')
+    assert (cl['min_mm'], cl['count'], cl['checked_solids'], cl['checked_pairs'], cl['unchecked']) == (0.2, 1, 2, 1, []), cl
+    row = cl['pairs'][0]
+    assert row['parts'] == [pa, pb] and row['names'] == ['Part A', 'Part B'] and row['status'] == 'tight' and row['distance_mm'] == 0.1, cl
+    assert (row['point_a'][0], row['point_b'][0]) == (10, 10.1) and row['point_a'][1:] == row['point_b'][1:], cl
+    assert call('check_clearance', min_mm=0.1)['pairs'] == []
+    call('move_part', part=pb, position=[20, 0, 0])
+    assert call('check_clearance')['pairs'][0]['status'] == 'touching'
+    fails('check_clearance', 'min_mm', min_mm=0)
+    fails('check_clearance', 'min_mm', min_mm=11)
+    step('check_clearance: a 0.1 mm gap with its nearest points, contact, overlap and the limit')
     call('load_document', document=ic_before)
     step('check_interference: free touching parts give 0 hits, overlapping parts give exact volume and bounds')
 

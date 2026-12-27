@@ -8,6 +8,7 @@ import { createXR, xrMode } from './xr.js';
 import { shade, onTheme } from '../theme.js';
 import { bedLines } from './printbed.js';
 import { drawBalance } from './com.js';
+import { PAIR_COLORS, drawClearance } from './clearance-line.js';
 
 const GRID = () => shade('#dce4e5', '#2a3738'); // the squares under a sketch
 
@@ -52,6 +53,7 @@ export function createViewport(host, callbacks = {}) {
     balance = null, // center of mass, plumb line and support in world coordinates
     interferenceItems = [], // red overlap solids from checkInterference (empty when off or 0 hits)
     interferenceFocus = null, // index of the focused interference pair, or null for all equal
+    clearance = null, // the pair of solids that is looked at in Clearance: { bodyA, bodyB, pointA, pointB, ... }
     geometries = [], // of the bodies as they are drawn, for their cut surfaces
     marked = [], // numbers and lines in space (labels()), for a headset and for a page that only shows
     markedText = '[]',
@@ -66,6 +68,7 @@ export function createViewport(host, callbacks = {}) {
   const active = () => (frame ? null : cut),
     through = () => seeThrough && !frame,
     interferenceDim = () => !frame && interferenceItems.length > 0,
+    clearancePair = () => (frame || !clearance ? '' : `${clearance.bodyA} ${clearance.bodyB}`),
     clips = () => (active() ? [clipPlane] : null);
   function aim() {
     // three.js draws where normal.p + constant >= 0; the plane is asked for in the scene's space, and in a
@@ -170,6 +173,7 @@ export function createViewport(host, callbacks = {}) {
       !ghosts.length &&
       solidMeta.xr === through() &&
       solidMeta.dimmed === interferenceDim() &&
+      solidMeta.pair === clearancePair() &&
       solidMeta.cut === !!active() &&
       solidMeta.list.length === bs.length &&
       solids.children.length === bs.length * 2 &&
@@ -185,12 +189,14 @@ export function createViewport(host, callbacks = {}) {
     geometries = [];
     const xr = through(),
       dimmed = interferenceDim(),
-      translucent = xr || dimmed;
+      pair = clearancePair(),
+      translucent = xr || dimmed || !!pair;
     solidMeta =
       !preview && !ghosts.length
         ? {
             xr,
             dimmed,
+            pair,
             cut: !!active(),
             list: bodies.map((b) => ({ key: b.key, mesh: b.mesh, color: b.color ?? null, chosen: !!b.chosen, instance: !!b.instance, faces: faceSig(b.faceColors) })),
           }
@@ -202,7 +208,9 @@ export function createViewport(host, callbacks = {}) {
       const g0 = geometry(b.mesh),
         tint = (c) => (b.chosen ? c.lerp(new T.Color(0x35b89f), 0.18) : c),
         base = b.color ? tint(new T.Color(b.color)) : new T.Color(b.chosen ? 0xa8d2c8 : b.instance ? 0xb9c4d6 : 0xbac8ca),
-        painted = b.faceColors?.size > 0;
+        // the two parts of a clearance have a colour each, and the others stand back
+        side = pair ? [clearance.bodyA, clearance.bodyB].indexOf(b.id) : -1,
+        painted = b.faceColors?.size > 0 && side < 0;
       if (painted) {
         const colors = new Float32Array(b.mesh.positions.length),
           I = b.mesh.indices;
@@ -219,7 +227,7 @@ export function createViewport(host, callbacks = {}) {
         g0,
         sharp(
           new T.MeshStandardMaterial({
-            color: painted ? 0xffffff : base,
+            color: painted ? 0xffffff : side >= 0 ? PAIR_COLORS[side] : base,
             vertexColors: painted,
             metalness: 0.15,
             roughness: 0.55,
@@ -229,7 +237,7 @@ export function createViewport(host, callbacks = {}) {
             polygonOffsetUnits: 1,
             clippingPlanes: clips(),
             transparent: translucent,
-            opacity: xr ? 0.3 : dimmed ? 0.34 : 1,
+            opacity: side >= 0 ? 0.5 : pair ? 0.1 : xr ? 0.3 : dimmed ? 0.34 : 1,
             depthWrite: !translucent,
           }),
           'solid'
@@ -251,7 +259,7 @@ export function createViewport(host, callbacks = {}) {
         place(
           new T.LineSegments(
             g,
-            sharp(new T.LineBasicMaterial({ color: b.chosen ? 0x0b7f6e : xr ? shade(0x41585d, 0x9fb5ba) : dimmed ? shade(0x4b6267, 0x8ea3a8) : 0x41585d, transparent: true, opacity: b.chosen || xr ? 0.95 : dimmed ? 0.42 : 0.72, clippingPlanes: clips() }), 'gone')
+            sharp(new T.LineBasicMaterial({ color: b.chosen ? 0x0b7f6e : xr ? shade(0x41585d, 0x9fb5ba) : dimmed ? shade(0x4b6267, 0x8ea3a8) : 0x41585d, transparent: true, opacity: pair ? (side >= 0 ? 0.8 : 0.15) : b.chosen || xr ? 0.95 : dimmed ? 0.42 : 0.72, clippingPlanes: clips() }), 'gone')
           ),
           b.matrix
         )
@@ -853,6 +861,7 @@ export function createViewport(host, callbacks = {}) {
       }
     }
     if (balance && !frame) drawBalance(ctx, api, balance);
+    if (clearance && !frame) drawClearance(ctx, api, clearance);
     drawOverlay?.(ctx, api);
     if (callbacks.marks) drawMarks();
     const start = [vp.w - 52, vp.h - 49],
@@ -1236,6 +1245,13 @@ export function createViewport(host, callbacks = {}) {
       balance = next;
       dirty();
     },
+    /** Shows one pair of solids and the line between their nearest points (clearance.js), or (null) all as they are. */
+    clearance(next) {
+      const was = clearancePair();
+      clearance = next ?? null;
+      if (was !== clearancePair()) buildSolids();
+      dirty();
+    },
     /** The body whose cut surface is under a pixel (its id), or null. */
     cutAt(x, y, cam = null) {
       const f = first(M.ray(cam?.view ?? view, cam?.vp ?? vp, x, y));
@@ -1313,7 +1329,7 @@ export function createViewport(host, callbacks = {}) {
         view = { ...M.lookAtFrame(view, f), ortho: true };
         if (box) view = M.fitInPlane(view, vp, f, box);
       }
-      if (cut || seeThrough || interferenceItems.length) {
+      if (cut || seeThrough || interferenceItems.length || clearance) {
         // neither is shown while a sketch is drawn
         buildSolids();
         highlightsNow();

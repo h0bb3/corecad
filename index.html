@@ -195,6 +195,14 @@
             Interference
           </button
           ><button
+            id="clearance"
+            data-action="clearance"
+            title="Find visible parts closer to each other than a minimum gap, which fuse when printed in place; never changes the model or exports"
+            hidden
+          >
+            Clearance
+          </button
+          ><button
             id="printbed"
             data-action="printbed"
             title="Show a 3D printer's build plate and build volume under the model, and whether it fits; never changes the model or exports"
@@ -241,6 +249,21 @@
           <button data-action="com-off" title="Hide center of mass and balance">Off</button>
         </div>
         <div id="interferencebar" class="sectionbar interferencebar" role="region" aria-label="Interference check" hidden></div>
+        <div id="clearancebar" class="sectionbar interferencebar clearancebar" role="region" aria-label="Clearance analysis" hidden>
+          <div class="interference-head">
+            <span id="clearance-dot" class="interference-dot" aria-hidden="true"></span
+            ><span id="clearance-title" class="interference-title" role="status"></span
+            ><button id="clearance-recheck" data-action="clearance-recheck" title="Measure the clearances again" hidden>Re-check</button
+            ><button class="interference-done" data-action="clearance-off" title="Close clearance analysis">Done</button>
+          </div>
+          <div class="clearance-limit" role="group" aria-label="Minimum clearance">
+            <span class="bar-label">Min gap</span><span id="clearance-presets" class="clearance-presets"></span
+            ><label class="bar-field" title="Minimum clearance in mm, 0.01 to 10"
+              ><input id="clearance-mm" inputmode="decimal" aria-label="Minimum clearance in mm" title="Minimum clearance in mm, 0.01 to 10" /><span>mm</span></label
+            >
+          </div>
+          <div id="clearance-list" class="interference-list" hidden></div>
+        </div>
         <div id="printbedbar" class="sectionbar printbedbar" role="group" aria-label="Print bed" hidden></div>
         <button id="agent" class="agent" data-action="connect" title="An agent is at work in this model. Click for the connection." hidden><i></i><span></span></button>
         <div id="welcome" class="welcome">
