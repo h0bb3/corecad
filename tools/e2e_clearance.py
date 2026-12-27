@@ -47,6 +47,12 @@ def run(p, page, only=None):
         p.js(f'document.querySelector({json.dumps(selector)}).scrollIntoView({{inline: "nearest", block: "nearest"}})')
         p.click(selector)
 
+    def theme():
+        """The other theme; on a phone its button is scrolled out of the header, where a click would miss it."""
+        was = p.js('getComputedStyle(document.body).colorScheme + getComputedStyle(document.body).backgroundColor')
+        press('#theme-button')
+        p.wait(f'getComputedStyle(document.body).colorScheme + getComputedStyle(document.body).backgroundColor !== {json.dumps(was)}')
+
     shown = lambda sel: p.js(f'!document.querySelector({json.dumps(sel)}).hidden')
     title = lambda: p.js('document.getElementById("clearance-title").textContent')
     rows = lambda: p.js('[...document.querySelectorAll(".clearance-row")].map(r => r.textContent)')
@@ -193,10 +199,10 @@ def run(p, page, only=None):
         assert p.js('corecad.clearance.activeIndex') == 0 and p.js('document.activeElement.dataset.clearanceIdx') == '0'
         p.screenshot(SCRATCH / 'e2e_clearance_touching.png')
         p.click(f'[data-clearance-idx="{index}"]')
-        p.click('#theme-button')
+        theme()
         time.sleep(0.3)
         p.screenshot(SCRATCH / 'e2e_clearance_pair_dark.png')
-        p.click('#theme-button')
+        theme()
         # nothing of all this is a step of Undo: that takes back the last move made before it, and Redo makes it again
         assert kept() == before and files() == stl
         call('undo')
@@ -320,7 +326,7 @@ def run(p, page, only=None):
                 seen = line_length()
                 assert seen['free'] and seen['px'] > 8, (w, h, seen)
                 p.screenshot(SCRATCH / f'e2e_clearance_engine_{w}x{h}_{"dark" if dark else "light"}.png')
-                p.click('#theme-button')
+                theme()
                 time.sleep(0.2)
         # a low window with more bars open than it has room for: the limit, a row and Done can still be reached
         size(568, 320)
