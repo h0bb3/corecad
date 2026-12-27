@@ -552,7 +552,8 @@ away from the direction a part is pulled out of its mould: `axis`, one of
 Check each half of a two-part mould with its own `axis`: what is an undercut
 from above is often positive from below. `show: true` colours the parts in
 the 3D view, for 0.5° to 10°; `show: false` hides that. `shown` says which,
-always false without a 3D view.
+always false without a 3D view. The answer is for the parts where the
+project has them; the view follows a mechanism that Animate has moved.
 
 ## Named numbers: sizes that follow each other
 

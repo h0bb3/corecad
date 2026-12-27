@@ -156,8 +156,9 @@ def run(p, base=None, part=None):
         time.sleep(.6)
         turning = state()
         assert turning and turning != up, 'the angles follow the crank while it turns'
-        if p.js('!!corecad.anim?.playing'):
-            p.js('document.querySelector("#jointbar button").click()')
+        assert p.js('corecad.animation.playing')
+        p.js('document.querySelector("#jointbar button").click()')
+        p.wait('!corecad.animation.playing', timeout=5)
         step('X-ray and Animate; one check at a time beside Overhangs, Thin walls, Clearance and Interference')
 
         # ---- put away by a sketch, a drawing and another project
@@ -279,6 +280,43 @@ def run(p, base=None, part=None):
         p.screenshot(SHOTS / 'e2e_draft_finger.png')
         size(1440, 900)
         step('green, amber and red in the picture; the angle where the mouse and a finger point; hidden parts left out')
+
+        # ---- the colours follow the triangles: seen close, after the other pull direction moved them elsewhere
+        mould = call('get_document')
+        call('new_document', name='Slab')
+        s = call('add_sketch', plane='XZ', part=call('add_part')['part']['id'])['id']
+        call('add_to_sketch', sketch=s, shapes=ring([[-100, 0], [100, 0], [102, 30], [-98, 30]]))
+        call('extrude', sketch=s, distance=24)
+        settle()
+        call('set_view', view='home')
+        press('#draft')
+        p.click('[data-draft-axis="+Z"]')
+        p.click('[data-draft-axis="-Z"]')
+        time.sleep(.2)
+        x, y_ = p.js('corecad.screen([101, -12, 15])')[:2]
+        p.move(x, y_)
+        for _ in range(5):
+            p.wheel(x, y_, -240)
+        p.move(5, 5)
+        time.sleep(.3)
+        p.screenshot(SHOTS / 'e2e_draft_close.png')
+        close = colours()
+        assert close['green'] > 20000, ('close to the end that leans the right way', close)
+        # A limit from an agent is shown as it is, and a reading goes when the cut takes its surface away.
+        call('check_draft', min_angle_deg=1.97, show=True)
+        assert text('#draft-deg') == '1.97°'
+        call('set_view', view='front')
+        time.sleep(.2)
+        x, y_ = p.js('corecad.screen([0, -24, 15])')[:2]
+        p.move(x, y_)
+        time.sleep(.2)
+        assert p.js('corecad.draftHover')
+        call('set_section', plane='XY', at=10)
+        assert p.js('corecad.draftHover') is None
+        call('set_section', plane=None)
+        call('load_document', document=mould)
+        settle()
+        press('#draft')
 
         # ---- one part alone
         p.js(f'document.querySelector(\'[data-part="{wedge}"]\').click()')

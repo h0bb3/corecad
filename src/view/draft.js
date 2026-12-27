@@ -37,9 +37,12 @@ export function clampDraftAngle(angle) {
   return Number.isFinite(n) ? Math.max(MIN_DRAFT_ANGLE, Math.min(MAX_DRAFT_ANGLE, n)) : DEFAULT_DRAFT_ANGLE;
 }
 
+/** From which angle a wall passes. The tolerance never takes away the whole of a very small limit. */
+const passesFrom = (minAngle) => minAngle - Math.min(DRAFT_TOL, minAngle / 2);
+
 /** What a draft angle means against the least one: positive, insufficient (too steep, vertical) or undercut. */
 export function classifyDraft(deg, minAngle = DEFAULT_DRAFT_ANGLE) {
-  return deg < -DRAFT_TOL ? 'undercut' : deg < minAngle - DRAFT_TOL ? 'insufficient' : 'positive';
+  return deg < -DRAFT_TOL ? 'undercut' : deg < passesFrom(minAngle) ? 'insufficient' : 'positive';
 }
 
 const angleOf = (dot) => Math.asin(Math.max(-1, Math.min(1, dot))) * DEG;
@@ -126,7 +129,7 @@ function sortMesh(mesh, l, minAngle) {
     bins = DRAFT_TIERS.map(() => ({ pos: [], nor: [], area: 0 })),
     tri = { n: new Float64Array(9), d: [0, 0, 0], area: 0 },
     lowSide = -DRAFT_TOL,
-    passes = minAngle - DRAFT_TOL,
+    passes = passesFrom(minAngle),
     bands = [
       [passes, Infinity],
       [lowSide, passes],
@@ -255,10 +258,11 @@ export function probeDraftAt(mesh, matrix, point, tri, { minAngle = DEFAULT_DRAF
   const l = localPull(matrix, axis),
     t = { n: new Float64Array(9), d: [0, 0, 0], area: 0 };
   if (!mesh?.indices || !(tri >= 0) || 3 * tri + 2 >= mesh.indices.length || !readTriangle(mesh, 3 * tri, l, t)) return null;
+  const ang = t.d.map(angleOf);
   let deg;
-  if (Math.max(...t.d) - Math.min(...t.d) < 1e-6) deg = angleOf((t.d[0] + t.d[1] + t.d[2]) / 3); // flat, or a cone: the same all over
+  if (Math.max(...ang) - Math.min(...ang) < 1e-4) deg = ang[0]; // flat, or a cone: the same all over
   else {
-    // The normal between the corners' own, by how near the point is to each.
+    // Between the corners' own, by how near the point is to each.
     const P = mesh.positions,
       [a, b, c] = [0, 1, 2].map((i) => {
         const v = mesh.indices[3 * tri + i] * 3;
@@ -278,9 +282,14 @@ export function probeDraftAt(mesh, matrix, point, tri, { minAngle = DEFAULT_DRAF
       clamp = (v) => Math.max(0, Math.min(1, v)),
       wb = clamp((ww * ru - uw * rw) / det),
       wc = Math.min(1 - wb, clamp((uu * rw - uw * ru) / det)),
-      wa = 1 - wb - wc,
-      n = [0, 1, 2].map((j) => wa * t.n[j] + wb * t.n[3 + j] + wc * t.n[6 + j]);
-    deg = angleOf(dot(n, l) / Math.hypot(...n));
+      wa = 1 - wb - wc;
+    // As the colours are cut (sortMesh), so that the two agree at a limit. Over the top of a round thing the angle
+    // turns back between the corners: there the normal is what lies between them.
+    if (Math.max(...ang.map(Math.abs)) < 60) deg = wa * ang[0] + wb * ang[1] + wc * ang[2];
+    else {
+      const n = [0, 1, 2].map((j) => wa * t.n[j] + wb * t.n[3 + j] + wc * t.n[6 + j]);
+      deg = angleOf(dot(n, l) / Math.hypot(...n));
+    }
   }
   return { deg, tier: isNeutral(t.d) ? 'neutral' : classifyDraft(deg, minAngle) };
 }
@@ -295,7 +304,7 @@ export function formatDraftDeg(deg, minAngle = null) {
   return `${at(crosses ? 2 : 1)}°`;
 }
 /** The least angle as the bar says it: 2°, 0.5°. */
-export const formatDraftLimit = (deg) => `${formatNumber(deg, 1)}°`;
+export const formatDraftLimit = (deg) => `${formatNumber(deg, 2)}°`;
 
 /** A share as whole per cent that never rounds something away, nor up to everything. */
 export function formatDraftShare(share) {

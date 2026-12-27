@@ -72,6 +72,7 @@ test('limits, directions and tiers', () => {
   eq([clampDraftAngle(0), clampDraftAngle(3), clampDraftAngle(40), clampDraftAngle('x')], [0.5, 3, 10, 2]);
   eq([normalizeDraftAxis('−z'), normalizeDraftAxis('+x'), normalizeDraftAxis('toString')], ['-Z', '+X', '+Z']);
   eq([isDraftAxis('-Z'), isDraftAxis('-Y'), isDraftAxis(3)], [true, false, false]);
+  eq([classifyDraft(0, 0.01), classifyDraft(0.01, 0.01)], ['insufficient', 'positive']); // the tolerance does not eat a tiny limit
   eq([2, 1.9999, 1.9, 0, -0.005, -0.1].map((d) => classifyDraft(d, 2)), ['positive', 'positive', 'insufficient', 'insufficient', 'insufficient', 'undercut']);
 });
 
@@ -139,6 +140,10 @@ test('the probe gives the angle where it points', () => {
     a = 20 * RAD,
     r = (10 * Math.cos(15 * RAD)) / Math.cos(a - 15 * RAD);
   near(probeDraftAt(c, null, [10, r * Math.cos(a), r * Math.sin(a)], 0).deg, 20, 0.3);
+  // Where the colour changes the reading changes too, however coarse the mesh.
+  const { positions: P } = analyzeDraft([solid(c)], { minAngle: 5 }).byBody.get('b1').positive;
+  const limit = Math.min(...Array.from({ length: P.length / 3 }, (_, i) => i).filter((i) => P[3 * i + 1] > 0 && P[3 * i + 2] > 0).map((i) => P[3 * i + 2]));
+  near(probeDraftAt(c, null, [0, 10 - (limit * (10 - 10 * Math.cos(30 * RAD))) / 5, limit], 0, { minAngle: 5 }).deg, 4.99, 0.01);
 });
 
 test('a normal that belongs to no surface (the tip of a cone) does not count', () => {

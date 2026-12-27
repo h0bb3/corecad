@@ -491,7 +491,9 @@ export function createViewport(host, callbacks = {}) {
         entry.mesh.visible = vertCount > 0;
         if (vertCount > 0) {
           if (entry.srcRef !== pos) {
+            entry.geo.boundingSphere = null; // else it is left out of the picture by where the old triangles were
             if (pos.length > entry.posBuf.length) {
+              entry.geo.dispose(); // the smaller buffers on the graphics card
               entry.posBuf = new Float32Array(pos.length);
               entry.norBuf = new Float32Array(nor.length);
               entry.posBuf.set(pos);

@@ -125,6 +125,8 @@ This describes the existing routine. It grants no permission of its own, and an 
 - Thin walls and Draft are two layers of the same builder in `viewport.js` (`tierLayer`, `buildTiers`): a new analysis with coloured tiers is a new layer. `sortedMesh` keeps the last answers per mesh and direction, so parts that stand still cost nothing in Animate and their buffers are not sent again.
 - `#draftbar` uses the styles of `.thicknessbar` and is measured into `--draft`. It is one row at 844×390, which is why the middle answer reads `Steep`. `.viewbar` scrolls sideways from 1540 px down.
 - `enterSketch` stops Animate before it hides the buttons of the checks: stopping draws the scene again, which offers them.
+- The probe interpolates angles as the cut does, so the reading changes where the colour does; only over the top of a round thing (60° and up) does it use the normal. The bar measures the pose in the picture (also a paused Animate), `check_draft` the document's, as `check_clearance` does.
+- A tier's buffers are written over in place: `boundingSphere` must be cleared then, or three.js leaves the new triangles out by where the old ones were, and a buffer that grows is disposed first.
 - Test with `test/draft.test.html` and `tools/e2e_draft.py` (`--part engine` and `--part solids` can run at the same time).
 
 ## Interference check (t1224)

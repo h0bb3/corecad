@@ -682,7 +682,12 @@ function drawNumbers(ctx) {
     const s = view.project(world),
       w = pillWidth(ctx, text),
       x = Math.max(w / 2 + 8, Math.min(view.vp.w - w / 2 - 8, s[0])),
-      y = Math.max(24, Math.min(view.vp.h - 24, s[1] - 24));
+      note = id('context-note'), // what a tap says of the face stands in the same place: under it then
+      words = note.textContent ? note.getBoundingClientRect() : null,
+      top = view.canvas.getBoundingClientRect();
+    let y = Math.max(24, Math.min(view.vp.h - 24, s[1] - 24));
+    if (words && x - w / 2 < words.right - top.left && x + w / 2 > words.left - top.left && y + 12 > words.top - top.top && y - 12 < words.bottom - top.top)
+      y = Math.min(view.vp.h - 24, words.bottom - top.top + 14);
     measured.unshift({ text, at: [x, y], style, kindOverride });
   };
   if (thickness && thicknessHover && !editor) {
@@ -975,6 +980,7 @@ function setSection(next) {
     section = checkSection({ ...next, at: next.at ?? Math.round((reach[0] + reach[1]) * 5) / 10 });
   } else section = null;
   sectionDrag = null;
+  clearSurfaceHover(); // the surface it was read on may be the side that is cut away
   view.section(section ? halfSpace(section) : null);
   renderToggles();
   renderSectionBar();
