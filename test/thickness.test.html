@@ -349,5 +349,50 @@ test('Curved hollow tubes modelled at exact threshold have zero false alarms whi
   }
 });
 
+test('Hover thickness inside curved tube triangles is accurate all the way around the circumference', () => {
+  // Verifies barycentric normal interpolation (x, y, z components) at interior points of every outer triangle.
+  const rOut = 10, wall = 1.2, segs = 36;
+  const tube = makeTubeMesh(rOut - wall, rOut, 20, segs);
+  let maxErr = 0;
+  for (let i = 0; i < segs; i++) {
+    // Each segment emits 4 quads (8 tris): tri 0 & 1 of each group are the outer cylinder wall.
+    const triIdx = i * 8;
+    const k = triIdx * 3,
+      v0 = tube.indices[k] * 3,
+      v1 = tube.indices[k + 1] * 3,
+      v2 = tube.indices[k + 2] * 3;
+    // Asymmetric interior point (0.25, 0.5, 0.25) so w1 dominates and any N[v1+1]/N[v1+2] bug jumps out immediately.
+    const pt = [
+      tube.positions[v0] * 0.25 + tube.positions[v1] * 0.5 + tube.positions[v2] * 0.25,
+      tube.positions[v0 + 1] * 0.25 + tube.positions[v1 + 1] * 0.5 + tube.positions[v2 + 1] * 0.25,
+      tube.positions[v0 + 2] * 0.25 + tube.positions[v1 + 2] * 0.5 + tube.positions[v2 + 2] * 0.25,
+    ];
+    const measured = measureThicknessAt(tube, pt, triIdx);
+    const err = Math.abs(measured - wall);
+    if (err > maxErr) maxErr = err;
+  }
+  ok(maxErr < 0.03, `interior tube hover max error around 360 deg should be < 0.03 mm, got ${maxErr.toFixed(4)} mm`);
+});
+
+test('Large 300x300 plate with 3x3 crossed grooves detects 0.4 mm center web without coarse fallback', () => {
+  const pos = [], nor = [], idx = [];
+  const quad = (a, b, c, d, n) => {
+    const base = pos.length / 3;
+    for (const p of [a, b, c, d]) { pos.push(...p); nor.push(...n); }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  // 300x300x10 outer faces (thick 10 mm -> pruned by BVH!)
+  quad([-150, -150, 0], [-150, 150, 0], [150, 150, 0], [150, -150, 0], [0, 0, -1]);
+  quad([-150, -150, 10], [150, -150, 10], [150, 150, 10], [-150, 150, 10], [0, 0, 1]);
+  // 300x3 top groove floor (z=5.2, +Z) and 3x300 bottom groove roof (z=4.8, -Z) -> 0.4 mm web on 3x3 mm
+  quad([-1.5, -150, 5.2], [1.5, -150, 5.2], [1.5, 150, 5.2], [-1.5, 150, 5.2], [0, 0, 1]);
+  quad([-150, -1.5, 4.8], [-150, 1.5, 4.8], [150, 1.5, 4.8], [150, -1.5, 4.8], [0, 0, -1]);
+  const mesh = { positions: new Float32Array(pos), normals: new Float32Array(nor), indices: new Uint32Array(idx) };
+  const res = analyzeThickness([{ id: 'big', part: 'big', name: 'BigPlate', mesh, matrix: Mat.IDENTITY }], { minMm: 1.2 });
+  near(res.thinnestMm, 0.4, 0.02, '0.4 mm 3x3 web on 300x300 plate detected');
+  eq(res.coarse, false, 'BVH-pruned subdivision stays exact without exhausting budget');
+  ok(res.criticalTriangles > 0 && res.thinAreaMm2 >= 12 && res.thinAreaMm2 <= 30, `3x3 web area ~18 mm², got ${res.thinAreaMm2.toFixed(1)} mm²`);
+});
+
 run();
 </script>

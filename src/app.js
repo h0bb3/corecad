@@ -1213,8 +1213,10 @@ function renderThicknessBar() {
     .map((p) => `${p.name} (${formatWallMm(p.thinnestMm)})`)
     .join(', ');
   summaryEl.title = hasThin
-    ? `Walls under ${formatWallMm(thickness.minMm)} (critical < ${formatWallMm(thickness.minMm * CRITICAL_RATIO)}). Thinnest: ${formatWallMm(res.thinnestMm)}. Affected: ${affectedList}. Hover over the model for local wall thickness.`
-    : `All measured walls are at least ${formatWallMm(thickness.minMm)} (thinnest: ${formatWallMm(res?.thinnestMm)}). Hover over the model for local wall thickness.`;
+    ? `Walls under ${formatWallMm(thickness.minMm)} (critical < ${formatWallMm(thickness.minMm * CRITICAL_RATIO)}). Thinnest: ${formatWallMm(res.thinnestMm)}. Affected: ${affectedList}.${res?.coarse ? ` Sampling capped at ~${fmt(res.sampleMm, 1)} mm on large thin faces.` : ''} Hover or tap over the model for local wall thickness.`
+    : res?.coarse
+    ? `No walls under ${formatWallMm(thickness.minMm)} found at ~${fmt(res.sampleMm, 1)} mm sampling pitch (thinnest measured: ${formatWallMm(res?.thinnestMm)}). Smaller thin features may exist; hover or tap to probe exact local thickness.`
+    : `All measured walls are at least ${formatWallMm(thickness.minMm)} (thinnest: ${formatWallMm(res?.thinnestMm)}). Hover or tap over the model for local wall thickness.`;
   id('viewport').style.setProperty('--thickness', `${bar.offsetHeight + 8}px`);
 }
 id('thicknessbar').addEventListener('input', (e) => {

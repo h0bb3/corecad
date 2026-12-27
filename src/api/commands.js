@@ -1752,6 +1752,8 @@ export function createCommands(app) {
         warning_triangles: res.warningTriangles,
         checked_solids: visible.length,
         affected_parts: res.affectedCount,
+        coarse: res.coarse,
+        sample_mm: round(res.sampleMm, 2),
         ...(a.show !== undefined ? { shown } : {}),
         parts: res.parts.map((p) => ({
           part: p.part,
@@ -1766,6 +1768,8 @@ export function createCommands(app) {
           thin_triangles: p.thinTriangles,
           critical_triangles: p.criticalTriangles,
           warning_triangles: p.warningTriangles,
+          coarse: p.coarse,
+          sample_mm: round(p.sampleMm, 2),
         })),
       };
     },

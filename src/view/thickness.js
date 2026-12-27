@@ -1,6 +1,6 @@
 // Wall thickness analysis (Thin walls) for 3D printing: pure display-only local thickness measurement
-// via inward ray casting and opposing-wall angle probes accelerated by a per-mesh BVH, with adaptive
-// longest-edge triangle subdivision for large flat CAD faces and exact curved-surface sagitta tolerance.
+// via inward ray casting and opposing-wall angle probes accelerated by a per-mesh BVH, with BVH-pruned
+// adaptive longest-edge triangle subdivision for large flat CAD faces and exact curved-surface sagitta tolerance.
 // Never mutates the document, placements, Undo history or CAD exports.
 import { formatNumber as fmt } from '../core/num.js';
 import { formatAreaCm2 } from '../doc/properties.js';
@@ -21,13 +21,13 @@ const PROBE_RAD = (12 * Math.PI) / 180;
 const PROBE_COS = Math.cos(PROBE_RAD);
 const PROBE_SIN = Math.sin(PROBE_RAD);
 const MIN_OPPOSE_DOT = -0.5; // >= 120 deg between outward normals: rejects 90 deg side walls and chamfers
-const MIN_SUB_EDGE = 1.5; // mm: floor for adaptive triangle subdivision target edge length
-const MAX_SUB_EDGE = 2.5; // mm: ceiling before per-body sample budget scaling
-const MAX_BISECT_DEPTH = 10; // at most 2^10 = 1024 sub-triangles per single original triangle
-const EXTRA_SUB_BUDGET = 6000; // target cap for extra subdivided samples per body
+const FINE_SUB_EDGE = 1.5; // mm: target edge length where opposing geometry lies within search depth
+const MAX_BISECT_DEPTH = 16; // allows zooming into a 3 mm feature on a 300+ mm plate via BVH pruning
+const EXTRA_SUB_BUDGET = 8000; // per-body cap on extra subdivided samples (smaller faces prioritized first)
+const DEFAULT_SEARCH_DEPTH = MAX_WALL_MM + 0.1; // covers the full 0.4-5.0 mm UI slider in one cache bucket
 
-// WeakMap cache keyed by mesh object: rigid body placements preserve all intra-solid distances,
-// so Animate, Explode, threshold drags and linked copies reuse the exact cached BVH and samples.
+// WeakMap<mesh, { bvh, byDepth: Map<number, SampleData> }> cache: rigid body placements preserve
+// all intra-solid distances, so Animate, Explode, threshold drags and linked copies reuse cached data.
 const meshCache = new WeakMap();
 
 /** Clamps a UI wall-thickness threshold (mm) to [0.4, 5.0], rounded to 0.01 mm. */
@@ -297,6 +297,7 @@ function buildMeshBVH(mesh) {
     triArea,
     triNorm,
     triCenter,
+    triBox,
     triSagitta,
     triOrder,
     nodeBox,
@@ -305,6 +306,16 @@ function buildMeshBVH(mesh) {
     nodeCount,
     stack: new Int32Array(64),
   };
+}
+
+/** Retrieves or builds the cached BVH container for `mesh`. */
+function getMeshEntry(mesh) {
+  let entry = meshCache.get(mesh);
+  if (!entry) {
+    entry = { bvh: buildMeshBVH(mesh), byDepth: new Map() };
+    meshCache.set(mesh, entry);
+  }
+  return entry;
 }
 
 /** NaN-safe ray vs AABB slab test; returns entry distance (>= 0) or Infinity when missed/beyond best. */
@@ -359,6 +370,141 @@ function hitNode(nodeBox, ni, ox, oy, oz, dx, dy, dz, ix, iy, iz, ax0, ay0, az0,
   }
 
   return near;
+}
+
+/**
+ * Fast BVH query: inspects all opposing mesh triangles (`dot(gn, triNorm) < -1e-4`) inside the
+ * inward-extruded volume behind sub-triangle `(a, b, c)` within `searchDepth` mm.
+ * Writes `{ kind: 0|1|2, depth }` into `opposeOut`:
+ *   0 = none within searchDepth (guaranteed thick > searchDepth -> stop splitting)
+ *   1 = all opposing faces within searchDepth lie at one constant depth `depth` (within 0.02 mm)
+ *   2 = opposing faces exist at multiple depths (e.g. pocket + back face, curved/sloped wall)
+ */
+const opposeOut = { kind: 0, depth: Infinity };
+
+function inspectOpposingWithin(bvh, ax, ay, az, bx, by, bz, cx, cy, cz, gnx, gny, gnz, searchDepth, origTri) {
+  opposeOut.kind = 0;
+  opposeOut.depth = Infinity;
+  if (!bvh.nodeCount) return opposeOut;
+  const x0 = ax < bx ? (ax < cx ? ax : cx) : bx < cx ? bx : cx,
+    y0 = ay < by ? (ay < cy ? ay : cy) : by < cy ? by : cy,
+    z0 = az < bz ? (az < cz ? az : cz) : bz < cz ? bz : cz,
+    x1 = ax > bx ? (ax > cx ? ax : cx) : bx > cx ? bx : cx,
+    y1 = ay > by ? (ay > cy ? ay : cy) : by > cy ? by : cy,
+    z1 = az > bz ? (az > cz ? az : cz) : bz > cz ? bz : cz;
+
+  const ex = -gnx * searchDepth,
+    ey = -gny * searchDepth,
+    ez = -gnz * searchDepth;
+  const lx = searchDepth * PROBE_SIN * Math.sqrt(Math.max(0, 1 - gnx * gnx)) + 0.02,
+    ly = searchDepth * PROBE_SIN * Math.sqrt(Math.max(0, 1 - gny * gny)) + 0.02,
+    lz = searchDepth * PROBE_SIN * Math.sqrt(Math.max(0, 1 - gnz * gnz)) + 0.02;
+
+  const qx0 = (ex < 0 ? x0 + ex : x0) - lx,
+    qx1 = (ex > 0 ? x1 + ex : x1) + lx,
+    qy0 = (ey < 0 ? y0 + ey : y0) - ly,
+    qy1 = (ey > 0 ? y1 + ey : y1) + ly,
+    qz0 = (ez < 0 ? z0 + ez : z0) - lz,
+    qz1 = (ez > 0 ? z1 + ez : z1) + lz;
+
+  const planeD = ax * gnx + ay * gny + az * gnz,
+    maxDepth = searchDepth + 0.02;
+
+  const { P, I, triNorm, triBox, triOrder, nodeBox, nodeLeft, nodeRight, stack } = bvh;
+  if (
+    nodeBox[0] > qx1 ||
+    nodeBox[3] < qx0 ||
+    nodeBox[1] > qy1 ||
+    nodeBox[4] < qy0 ||
+    nodeBox[2] > qz1 ||
+    nodeBox[5] < qz0
+  ) {
+    return opposeOut;
+  }
+
+  let any = false,
+    allMin = Infinity,
+    allMax = -Infinity;
+
+  let sp = 0;
+  stack[sp++] = 0;
+  while (sp > 0) {
+    const ni = stack[--sp],
+      left = nodeLeft[ni];
+    if (left < 0) {
+      const start = ~left,
+        end = start + nodeRight[ni];
+      for (let idx = start; idx < end; idx++) {
+        const tri = triOrder[idx];
+        if (tri === origTri) continue;
+        const tb = tri * 6;
+        if (
+          triBox[tb] > qx1 ||
+          triBox[tb + 3] < qx0 ||
+          triBox[tb + 1] > qy1 ||
+          triBox[tb + 4] < qy0 ||
+          triBox[tb + 2] > qz1 ||
+          triBox[tb + 5] < qz0
+        ) {
+          continue;
+        }
+        const k = tri * 3;
+        if (gnx * triNorm[k] + gny * triNorm[k + 1] + gnz * triNorm[k + 2] >= -1e-4) continue;
+        const v0 = I[k] * 3,
+          v1 = I[k + 1] * 3,
+          v2 = I[k + 2] * 3;
+        const d0 = planeD - (P[v0] * gnx + P[v0 + 1] * gny + P[v0 + 2] * gnz),
+          d1 = planeD - (P[v1] * gnx + P[v1 + 1] * gny + P[v1 + 2] * gnz),
+          d2 = planeD - (P[v2] * gnx + P[v2 + 1] * gny + P[v2 + 2] * gnz);
+        const dMin = d0 < d1 ? (d0 < d2 ? d0 : d2) : d1 < d2 ? d1 : d2,
+          dMax = d0 > d1 ? (d0 > d2 ? d0 : d2) : d1 > d2 ? d1 : d2;
+        if (dMin <= maxDepth && dMax > 1e-4) {
+          any = true;
+          if (dMin < allMin) allMin = dMin;
+          if (dMax > allMax) allMax = dMax;
+          if (allMax - allMin > 0.02) {
+            opposeOut.kind = 2;
+            opposeOut.depth = allMin;
+            return opposeOut;
+          }
+        }
+      }
+      continue;
+    }
+
+    const right = nodeRight[ni],
+      lb = left * 6,
+      rb = right * 6;
+    if (
+      !(
+        nodeBox[rb] > qx1 ||
+        nodeBox[rb + 3] < qx0 ||
+        nodeBox[rb + 1] > qy1 ||
+        nodeBox[rb + 4] < qy0 ||
+        nodeBox[rb + 2] > qz1 ||
+        nodeBox[rb + 5] < qz0
+      )
+    ) {
+      stack[sp++] = right;
+    }
+    if (
+      !(
+        nodeBox[lb] > qx1 ||
+        nodeBox[lb + 3] < qx0 ||
+        nodeBox[lb + 1] > qy1 ||
+        nodeBox[lb + 4] < qy0 ||
+        nodeBox[lb + 2] > qz1 ||
+        nodeBox[lb + 5] < qz0
+      )
+    ) {
+      stack[sp++] = left;
+    }
+  }
+  if (any) {
+    opposeOut.kind = 1;
+    opposeOut.depth = (allMin + allMax) * 0.5;
+  }
+  return opposeOut;
 }
 
 // Reusable result object for castExitRay to avoid per-ray heap allocations.
@@ -527,99 +673,41 @@ function sampleThickness(bvh, px, py, pz, gnx, gny, gnz, snx, sny, snz, selfTri)
   return sampleOut;
 }
 
-/** Counts how many sub-triangles longest-edge bisection produces for triangle (a, b, c) at target edge `targetSq`. */
-function countBisect(ax, ay, az, bx, by, bz, cx, cy, cz, targetSq, depth) {
-  const ab = (bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az),
-    bc = (cx - bx) * (cx - bx) + (cy - by) * (cy - by) + (cz - bz) * (cz - bz),
-    ca = (ax - cx) * (ax - cx) + (ay - cy) * (ay - cy) + (az - cz) * (az - cz);
-  const maxL2 = ab >= bc ? (ab >= ca ? ab : ca) : bc >= ca ? bc : ca;
-  if (maxL2 <= targetSq || depth >= MAX_BISECT_DEPTH) return 1;
-  if (ab >= bc && ab >= ca) {
-    const mx = (ax + bx) * 0.5,
-      my = (ay + by) * 0.5,
-      mz = (az + bz) * 0.5;
-    return (
-      countBisect(ax, ay, az, mx, my, mz, cx, cy, cz, targetSq, depth + 1) +
-      countBisect(mx, my, mz, bx, by, bz, cx, cy, cz, targetSq, depth + 1)
-    );
-  }
-  if (bc >= ca) {
-    const mx = (bx + cx) * 0.5,
-      my = (by + cy) * 0.5,
-      mz = (bz + cz) * 0.5;
-    return (
-      countBisect(ax, ay, az, bx, by, bz, mx, my, mz, targetSq, depth + 1) +
-      countBisect(ax, ay, az, mx, my, mz, cx, cy, cz, targetSq, depth + 1)
-    );
-  }
-  const mx = (cx + ax) * 0.5,
-    my = (cy + ay) * 0.5,
-    mz = (cz + az) * 0.5;
-  return (
-    countBisect(ax, ay, az, bx, by, bz, mx, my, mz, targetSq, depth + 1) +
-    countBisect(mx, my, mz, bx, by, bz, cx, cy, cz, targetSq, depth + 1)
-  );
-}
-
-/** Chooses an adaptive subdivision edge length so large flat CAD faces are finely sampled within budget. */
-function chooseSubTarget(bvh) {
-  const { P, I, nTri, triArea, diag } = bvh;
-  let target = Math.max(MIN_SUB_EDGE, Math.min(MAX_SUB_EDGE, diag * 0.03));
-
-  for (let pass = 0; pass < 2; pass++) {
-    const targetSq = target * target;
-    let extra = 0;
-    for (let t = 0; t < nTri; t++) {
-      if (!(triArea[t] > 0)) continue;
-      const k = t * 3,
-        v0 = I[k] * 3,
-        v1 = I[k + 1] * 3,
-        v2 = I[k + 2] * 3;
-      extra += countBisect(P[v0], P[v0 + 1], P[v0 + 2], P[v1], P[v1 + 1], P[v1 + 2], P[v2], P[v2 + 1], P[v2 + 2], targetSq, 0) - 1;
-    }
-    if (extra <= EXTRA_SUB_BUDGET) break;
-    target *= Math.sqrt(extra / EXTRA_SUB_BUDGET) * 1.08;
-  }
-  return target;
-}
-
 /**
- * Computes or retrieves the cached BVH and adaptively subdivided sample triangles for `mesh`.
- * Each sample stores its exact 3D triangle (positions + vertex normals), area, measured thickness (mm),
- * and surface sagitta tolerance so threshold slider drags and Animate frames incur zero re-raycasting.
+ * Computes or retrieves cached adaptively subdivided sample triangles for `mesh` at `searchDepth`.
+ * Smaller / narrower triangles are processed first so grooves and ribs always get full resolution
+ * before large sheets can consume `EXTRA_SUB_BUDGET`; thick regions (> searchDepth) are pruned via
+ * `hasOpposingWithin()` in microseconds without splitting.
  */
-function meshThicknessData(mesh) {
-  let cached = meshCache.get(mesh);
+function meshThicknessData(mesh, searchDepth = DEFAULT_SEARCH_DEPTH) {
+  const entry = getMeshEntry(mesh),
+    bucket = searchDepth <= DEFAULT_SEARCH_DEPTH ? DEFAULT_SEARCH_DEPTH : Math.ceil(searchDepth) + 0.1;
+  let cached = entry.byDepth.get(bucket);
   if (cached) return cached;
 
-  const bvh = buildMeshBVH(mesh);
+  const { bvh } = entry;
   const { P, N, I, hasNormals, nTri, triArea, triNorm } = bvh;
-  const target = chooseSubTarget(bvh),
-    targetSq = target * target;
+  const targetSq = FINE_SUB_EDGE * FINE_SUB_EDGE;
 
-  // Pass 1: count exact total sample triangles so we can allocate flat typed arrays once.
-  let totalSamples = 0;
-  for (let t = 0; t < nTri; t++) {
-    if (!(triArea[t] > 0)) continue;
-    const k = t * 3,
-      v0 = I[k] * 3,
-      v1 = I[k + 1] * 3,
-      v2 = I[k + 2] * 3;
-    totalSamples += countBisect(P[v0], P[v0 + 1], P[v0 + 2], P[v1], P[v1 + 1], P[v1 + 2], P[v2], P[v2 + 1], P[v2 + 2], targetSq, 0);
-  }
+  // Sort original triangles smallest-area-first so narrow strips (groove floors, ribs, slots)
+  // always receive full resolution before huge thin plates can exhaust EXTRA_SUB_BUDGET.
+  const order = new Uint32Array(nTri);
+  for (let t = 0; t < nTri; t++) order[t] = t;
+  order.sort((a, b) => triArea[a] - triArea[b]);
 
-  const subPos = new Float32Array(totalSamples * 9),
-    subNor = new Float32Array(totalSamples * 9),
-    subArea = new Float32Array(totalSamples),
-    subThickness = new Float32Array(totalSamples),
-    subTol = new Float32Array(totalSamples),
-    origTriThickness = new Float32Array(nTri),
+  const posList = [],
+    norList = [],
+    areaList = [],
+    thickList = [],
+    tolList = [];
+  const origTriThickness = new Float32Array(nTri),
     origTriTol = new Float32Array(nTri);
-
   origTriThickness.fill(Infinity);
   origTriTol.fill(THIN_TOL);
 
-  let writeIdx = 0,
+  let extraUsed = 0,
+    coarse = false,
+    sampleMm = FINE_SUB_EDGE,
     totalAreaMm2 = 0;
 
   function emitSub(
@@ -653,36 +741,88 @@ function meshThicknessData(mesh) {
       ca = (ax - cx) * (ax - cx) + (ay - cy) * (ay - cy) + (az - cz) * (az - cz);
     const maxL2 = ab >= bc ? (ab >= ca ? ab : ca) : bc >= ca ? bc : ca;
 
+    let needSplit = false;
     if (maxL2 > targetSq && depth < MAX_BISECT_DEPTH) {
-      const halfArea = area * 0.5;
-      if (ab >= bc && ab >= ca) {
-        const mx = (ax + bx) * 0.5,
-          my = (ay + by) * 0.5,
-          mz = (az + bz) * 0.5;
-        let mnx = nax + nbx,
-          mny = nay + nby,
-          mnz = naz + nbz;
-        const ml = Math.hypot(mnx, mny, mnz);
-        if (ml > 1e-9) {
-          mnx /= ml;
-          mny /= ml;
-          mnz /= ml;
-        } else {
-          mnx = gnx;
-          mny = gny;
-          mnz = gnz;
-        }
-        emitSub(origTri, gnx, gny, gnz, ax, ay, az, mx, my, mz, cx, cy, cz, nax, nay, naz, mnx, mny, mnz, ncx, ncy, ncz, halfArea, depth + 1);
-        emitSub(origTri, gnx, gny, gnz, mx, my, mz, bx, by, bz, cx, cy, cz, mnx, mny, mnz, nbx, nby, nbz, ncx, ncy, ncz, halfArea, depth + 1);
-        return;
+      inspectOpposingWithin(bvh, ax, ay, az, bx, by, bz, cx, cy, cz, gnx, gny, gnz, bucket, origTri);
+      if (opposeOut.kind === 2) {
+        needSplit = true;
+      } else if (opposeOut.kind === 1) {
+        // All opposing faces within searchDepth lie at one constant depth `d0`:
+        // verify whether the entire sub-triangle uniformly faces that plane (no boundary/edge crossing).
+        const d0 = opposeOut.depth,
+          mx = (ax + bx + cx) / 3,
+          my = (ay + by + cy) / 3,
+          mz = (az + bz + cz) / 3;
+        const uniform =
+          Math.abs(sampleThickness(bvh, mx, my, mz, gnx, gny, gnz, gnx, gny, gnz, origTri).mm - d0) <= 0.02 &&
+          Math.abs(
+            sampleThickness(bvh, ax * 0.94 + mx * 0.06, ay * 0.94 + my * 0.06, az * 0.94 + mz * 0.06, gnx, gny, gnz, gnx, gny, gnz, origTri).mm -
+              d0
+          ) <= 0.02 &&
+          Math.abs(
+            sampleThickness(bvh, bx * 0.94 + mx * 0.06, by * 0.94 + my * 0.06, bz * 0.94 + mz * 0.06, gnx, gny, gnz, gnx, gny, gnz, origTri).mm -
+              d0
+          ) <= 0.02 &&
+          Math.abs(
+            sampleThickness(bvh, cx * 0.94 + mx * 0.06, cy * 0.94 + my * 0.06, cz * 0.94 + mz * 0.06, gnx, gny, gnz, gnx, gny, gnz, origTri).mm -
+              d0
+          ) <= 0.02;
+        if (!uniform) needSplit = true;
       }
-      if (bc >= ca) {
-        const mx = (bx + cx) * 0.5,
-          my = (by + cy) * 0.5,
-          mz = (bz + cz) * 0.5;
-        let mnx = nbx + ncx,
-          mny = nby + ncy,
-          mnz = nbz + ncz;
+    }
+
+    if (needSplit) {
+      if (extraUsed < EXTRA_SUB_BUDGET) {
+        extraUsed++;
+        const halfArea = area * 0.5;
+        if (ab >= bc && ab >= ca) {
+          const mx = (ax + bx) * 0.5,
+            my = (ay + by) * 0.5,
+            mz = (az + bz) * 0.5;
+          let mnx = nax + nbx,
+            mny = nay + nby,
+            mnz = naz + nbz;
+          const ml = Math.hypot(mnx, mny, mnz);
+          if (ml > 1e-9) {
+            mnx /= ml;
+            mny /= ml;
+            mnz /= ml;
+          } else {
+            mnx = gnx;
+            mny = gny;
+            mnz = gnz;
+          }
+          emitSub(origTri, gnx, gny, gnz, ax, ay, az, mx, my, mz, cx, cy, cz, nax, nay, naz, mnx, mny, mnz, ncx, ncy, ncz, halfArea, depth + 1);
+          emitSub(origTri, gnx, gny, gnz, mx, my, mz, bx, by, bz, cx, cy, cz, mnx, mny, mnz, nbx, nby, nbz, ncx, ncy, ncz, halfArea, depth + 1);
+          return;
+        }
+        if (bc >= ca) {
+          const mx = (bx + cx) * 0.5,
+            my = (by + cy) * 0.5,
+            mz = (bz + cz) * 0.5;
+          let mnx = nbx + ncx,
+            mny = nby + ncy,
+            mnz = nbz + ncz;
+          const ml = Math.hypot(mnx, mny, mnz);
+          if (ml > 1e-9) {
+            mnx /= ml;
+            mny /= ml;
+            mnz /= ml;
+          } else {
+            mnx = gnx;
+            mny = gny;
+            mnz = gnz;
+          }
+          emitSub(origTri, gnx, gny, gnz, ax, ay, az, bx, by, bz, mx, my, mz, nax, nay, naz, nbx, nby, nbz, mnx, mny, mnz, halfArea, depth + 1);
+          emitSub(origTri, gnx, gny, gnz, ax, ay, az, mx, my, mz, cx, cy, cz, nax, nay, naz, mnx, mny, mnz, ncx, ncy, ncz, halfArea, depth + 1);
+          return;
+        }
+        const mx = (cx + ax) * 0.5,
+          my = (cy + ay) * 0.5,
+          mz = (cz + az) * 0.5;
+        let mnx = ncx + nax,
+          mny = ncy + nay,
+          mnz = ncz + naz;
         const ml = Math.hypot(mnx, mny, mnz);
         if (ml > 1e-9) {
           mnx /= ml;
@@ -694,53 +834,17 @@ function meshThicknessData(mesh) {
           mnz = gnz;
         }
         emitSub(origTri, gnx, gny, gnz, ax, ay, az, bx, by, bz, mx, my, mz, nax, nay, naz, nbx, nby, nbz, mnx, mny, mnz, halfArea, depth + 1);
-        emitSub(origTri, gnx, gny, gnz, ax, ay, az, mx, my, mz, cx, cy, cz, nax, nay, naz, mnx, mny, mnz, ncx, ncy, ncz, halfArea, depth + 1);
+        emitSub(origTri, gnx, gny, gnz, mx, my, mz, bx, by, bz, cx, cy, cz, mnx, mny, mnz, nbx, nby, nbz, ncx, ncy, ncz, halfArea, depth + 1);
         return;
       }
-      const mx = (cx + ax) * 0.5,
-        my = (cy + ay) * 0.5,
-        mz = (cz + az) * 0.5;
-      let mnx = ncx + nax,
-        mny = ncy + nay,
-        mnz = ncz + naz;
-      const ml = Math.hypot(mnx, mny, mnz);
-      if (ml > 1e-9) {
-        mnx /= ml;
-        mny /= ml;
-        mnz /= ml;
-      } else {
-        mnx = gnx;
-        mny = gny;
-        mnz = gnz;
-      }
-      emitSub(origTri, gnx, gny, gnz, ax, ay, az, bx, by, bz, mx, my, mz, nax, nay, naz, nbx, nby, nbz, mnx, mny, mnz, halfArea, depth + 1);
-      emitSub(origTri, gnx, gny, gnz, mx, my, mz, bx, by, bz, cx, cy, cz, mnx, mny, mnz, nbx, nby, nbz, ncx, ncy, ncz, halfArea, depth + 1);
-      return;
+      coarse = true;
+      const edgeLen = Math.sqrt(maxL2);
+      if (edgeLen > sampleMm) sampleMm = edgeLen;
     }
 
-    const s = writeIdx++,
-      o = s * 9;
-    subPos[o] = ax;
-    subPos[o + 1] = ay;
-    subPos[o + 2] = az;
-    subPos[o + 3] = bx;
-    subPos[o + 4] = by;
-    subPos[o + 5] = bz;
-    subPos[o + 6] = cx;
-    subPos[o + 7] = cy;
-    subPos[o + 8] = cz;
-
-    subNor[o] = nax;
-    subNor[o + 1] = nay;
-    subNor[o + 2] = naz;
-    subNor[o + 3] = nbx;
-    subNor[o + 4] = nby;
-    subNor[o + 5] = nbz;
-    subNor[o + 6] = ncx;
-    subNor[o + 7] = ncy;
-    subNor[o + 8] = ncz;
-
-    subArea[s] = area;
+    posList.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    norList.push(nax, nay, naz, nbx, nby, nbz, ncx, ncy, ncz);
+    areaList.push(area);
     totalAreaMm2 += area;
 
     let snx = nax + nbx + ncx,
@@ -775,16 +879,17 @@ function meshThicknessData(mesh) {
       snz,
       origTri
     );
-    subThickness[s] = sampleOut.mm;
-    subTol[s] = sampleOut.tol;
+    thickList.push(sampleOut.mm);
+    tolList.push(sampleOut.tol);
     if (sampleOut.mm < origTriThickness[origTri]) {
       origTriThickness[origTri] = sampleOut.mm;
       origTriTol[origTri] = sampleOut.tol;
     }
   }
 
-  for (let t = 0; t < nTri; t++) {
-    const area = triArea[t];
+  for (let idx = 0; idx < nTri; idx++) {
+    const t = order[idx],
+      area = triArea[t];
     if (!(area > 0)) continue;
     const k = t * 3,
       v0 = I[k] * 3,
@@ -855,17 +960,19 @@ function meshThicknessData(mesh) {
 
   cached = {
     bvh,
-    sampleCount: writeIdx,
-    subPos,
-    subNor,
-    subArea,
-    subThickness,
-    subTol,
+    sampleCount: areaList.length,
+    subPos: new Float32Array(posList),
+    subNor: new Float32Array(norList),
+    subArea: new Float32Array(areaList),
+    subThickness: new Float32Array(thickList),
+    subTol: new Float32Array(tolList),
     origTriThickness,
     origTriTol,
     totalAreaMm2,
+    coarse,
+    sampleMm,
   };
-  meshCache.set(mesh, cached);
+  entry.byDepth.set(bucket, cached);
   return cached;
 }
 
@@ -875,8 +982,7 @@ function meshThicknessData(mesh) {
  */
 export function probeThicknessAt(mesh, point, triIndex = -1) {
   if (!mesh?.positions?.length || !mesh?.indices?.length || !point) return null;
-  const data = meshThicknessData(mesh);
-  const { bvh, origTriThickness, origTriTol } = data;
+  const { bvh } = getMeshEntry(mesh);
   const { P, N, I, hasNormals, triNorm, nTri } = bvh;
 
   if (triIndex >= 0 && triIndex < nTri) {
@@ -885,8 +991,9 @@ export function probeThicknessAt(mesh, point, triIndex = -1) {
       gny = triNorm[k + 1],
       gnz = triNorm[k + 2];
     if (gnx === 0 && gny === 0 && gnz === 0) {
-      const fallback = origTriThickness[triIndex];
-      return Number.isFinite(fallback) ? { mm: fallback, tol: origTriTol[triIndex] } : null;
+      const data = meshThicknessData(mesh);
+      const fallback = data.origTriThickness[triIndex];
+      return Number.isFinite(fallback) ? { mm: fallback, tol: data.origTriTol[triIndex] } : null;
     }
 
     let snx = gnx,
@@ -923,8 +1030,8 @@ export function probeThicknessAt(mesh, point, triIndex = -1) {
         w0 = Math.max(0, 1 - w1 - w2);
       }
       const nx = N[v0] * w0 + N[v1] * w1 + N[v2] * w2,
-        ny = N[v0 + 1] * w0 + N[v1] * w1 + N[v2 + 1] * w2,
-        nz = N[v0 + 2] * w0 + N[v1] * w1 + N[v2 + 2] * w2,
+        ny = N[v0 + 1] * w0 + N[v1 + 1] * w1 + N[v2 + 1] * w2,
+        nz = N[v0 + 2] * w0 + N[v1 + 2] * w1 + N[v2 + 2] * w2,
         len = Math.hypot(nx, ny, nz);
       if (len > 1e-9) {
         const ux = nx / len,
@@ -940,8 +1047,9 @@ export function probeThicknessAt(mesh, point, triIndex = -1) {
 
     sampleThickness(bvh, point[0], point[1], point[2], gnx, gny, gnz, snx, sny, snz, triIndex);
     if (Number.isFinite(sampleOut.mm)) return { mm: sampleOut.mm, tol: sampleOut.tol };
-    const fallback = origTriThickness[triIndex];
-    return Number.isFinite(fallback) ? { mm: fallback, tol: origTriTol[triIndex] } : null;
+    const data = meshThicknessData(mesh);
+    const fallback = data.origTriThickness[triIndex];
+    return Number.isFinite(fallback) ? { mm: fallback, tol: data.origTriTol[triIndex] } : null;
   }
 
   return null;
@@ -963,6 +1071,7 @@ export function measureThicknessAt(mesh, point, triIndex = -1) {
 export function analyzeThickness(solids, { minMm = DEFAULT_WALL_MM, partName = null } = {}) {
   const threshold = Number.isFinite(Number(minMm)) && Number(minMm) > 0 ? Number(minMm) : DEFAULT_WALL_MM,
     criticalMm = threshold * CRITICAL_RATIO,
+    searchDepth = Math.max(DEFAULT_SEARCH_DEPTH, threshold + 0.1),
     list = (solids ?? []).filter((b) => b?.mesh?.positions?.length && b?.mesh?.indices?.length),
     byBody = new Map(),
     partMap = new Map();
@@ -973,11 +1082,17 @@ export function analyzeThickness(solids, { minMm = DEFAULT_WALL_MM, partName = n
     warningAreaMm2 = 0,
     totalAreaMm2 = 0,
     criticalTriangles = 0,
-    warningTriangles = 0;
+    warningTriangles = 0,
+    coarse = false,
+    sampleMm = FINE_SUB_EDGE;
 
   for (const b of list) {
-    const data = meshThicknessData(b.mesh),
+    const data = meshThicknessData(b.mesh, searchDepth),
       { sampleCount, subPos, subNor, subArea, subThickness, subTol } = data;
+    if (data.coarse) {
+      coarse = true;
+      if (data.sampleMm > sampleMm) sampleMm = data.sampleMm;
+    }
 
     const pid = b.part ?? b.id;
     let pRec = partMap.get(pid);
@@ -994,11 +1109,16 @@ export function analyzeThickness(solids, { minMm = DEFAULT_WALL_MM, partName = n
         thinTriangles: 0,
         criticalTriangles: 0,
         warningTriangles: 0,
+        coarse: false,
+        sampleMm: FINE_SUB_EDGE,
       };
       partMap.set(pid, pRec);
     }
+    if (data.coarse) {
+      pRec.coarse = true;
+      if (data.sampleMm > pRec.sampleMm) pRec.sampleMm = data.sampleMm;
+    }
 
-    // Pass 1: count flagged samples per tier for exact Float32Array allocation.
     let critCount = 0,
       warnCount = 0;
     for (let s = 0; s < sampleCount; s++) {
@@ -1111,6 +1231,8 @@ export function analyzeThickness(solids, { minMm = DEFAULT_WALL_MM, partName = n
     criticalTriangles,
     warningTriangles,
     affectedCount: affectedParts.length,
+    coarse,
+    sampleMm,
     parts,
     byBody,
   };
@@ -1119,8 +1241,12 @@ export function analyzeThickness(solids, { minMm = DEFAULT_WALL_MM, partName = n
 /** Compact summary string for #thicknessbar, e.g. "Min 0.8 mm · 12.4 cm² (38%)" or "OK · min 2.4 mm". */
 export function formatThicknessSummary(res) {
   if (!res || res.thinnestMm === null) return '—';
-  if (!(res.thinAreaMm2 > 0)) return `OK · min ${formatWallMm(res.thinnestMm)}`;
+  if (!(res.thinAreaMm2 > 0)) {
+    if (res.coarse) return `No hits (~${fmt(res.sampleMm, 1)} mm grid) · min ${formatWallMm(res.thinnestMm)}`;
+    return `OK · min ${formatWallMm(res.thinnestMm)}`;
+  }
   const pct = res.percent > 0 ? `${res.percent}%` : '<1%';
   const partSuffix = res.affectedCount > 1 ? ` · ${res.affectedCount} parts` : '';
-  return `Min ${formatWallMm(res.thinnestMm)} · ${formatAreaCm2(res.thinAreaMm2)} (${pct})${partSuffix}`;
+  const coarseSuffix = res.coarse ? ` · ~${fmt(res.sampleMm, 1)} mm grid` : '';
+  return `Min ${formatWallMm(res.thinnestMm)} · ${formatAreaCm2(res.thinAreaMm2)} (${pct})${partSuffix}${coarseSuffix}`;
 }

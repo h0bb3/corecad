@@ -380,7 +380,30 @@ def run(p, base=None):
     lp = call('check_thickness', min_mm=1.2)
     assert lp['has_thin_walls'] is True and abs(lp['thinnest_mm'] - 0.5) < 0.03 and 45 <= lp['thin_area_mm2'] <= 120, lp
 
-    # 3. Exact-threshold OpenCascade hollow tubes (R5/0.8, R10/1.2, R30/2.0) have zero false alarms
+    # 3. Large 300x300x10 plate with 25 through-holes and crossed 6x300/300x6 grooves (0.4 mm web)
+    call('new_document', name='LargeHoledPlate')
+    pl = call('add_part')['part']['id']
+    sl0 = call('add_sketch', plane='XY', part=pl)
+    call('add_to_sketch', sketch=sl0['id'], shapes=[dict(type='rectangle', center=[0, 0], width=300, height=300)])
+    call('extrude', sketch=sl0['id'], distance=10)
+    holes = []
+    for ix in (-100, -50, 50, 100, 125):
+        for iy in (-100, -50, 50, 100, 125):
+            holes.append(dict(type='circle', center=[ix, iy], diameter=8))
+    slh = call('add_sketch', plane='top', part=pl)
+    call('add_to_sketch', sketch=slh['id'], shapes=holes)
+    call('extrude', sketch=slh['id'], operation='cut', through_all=True)
+    sl1 = call('add_sketch', plane='bottom', part=pl)
+    call('add_to_sketch', sketch=sl1['id'], shapes=[dict(type='rectangle', center=[0, 0], width=300, height=6)])
+    call('extrude', sketch=sl1['id'], operation='cut', distance=4.8)
+    sl2 = call('add_sketch', plane='top', part=pl)
+    call('add_to_sketch', sketch=sl2['id'], shapes=[dict(type='rectangle', center=[0, 0], width=6, height=300)])
+    call('extrude', sketch=sl2['id'], operation='cut', distance=4.8)
+    settle()
+    lg = call('check_thickness', min_mm=1.2)
+    assert lg['has_thin_walls'] is True and abs(lg['thinnest_mm'] - 0.4) < 0.03 and lg['coarse'] is False, lg
+
+    # 4. Exact-threshold OpenCascade hollow tubes (R5/0.8, R10/1.2, R30/2.0) have zero false alarms
     for r_out, wall in ((5, 0.8), (10, 1.2), (30, 2.0)):
         call('new_document', name=f'Tube_{r_out}_{wall}')
         pt = call('add_part')['part']['id']
@@ -393,7 +416,7 @@ def run(p, base=None):
         settle()
         rt = call('check_thickness', min_mm=wall)
         assert rt['has_thin_walls'] is False and rt['thin_triangles'] == 0, (r_out, wall, rt)
-    step('Real OpenCascade regressions: crossed 0.4 mm web detected, 6x6 pocket localized (~0.72 cm²), exact-threshold tubes zero false alarms')
+    step('Real OpenCascade regressions: 60x60 & 300x300+25-hole 0.4 mm webs detected, 6x6 pocket localized, exact-threshold tubes zero false alarms')
 
 
 def main():

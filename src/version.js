@@ -1,6 +1,6 @@
 // Written by tools/stamp.py: do not edit. BUILD names exactly this set of files;
 // FILES is what the page is made of (src/update.js reads both from the published copy).
-export const BUILD = '04324f6abc';
+export const BUILD = '06435bf3ca';
 export const FILES = [
   "index.html",
   "view.html",
