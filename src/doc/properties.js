@@ -105,6 +105,54 @@ export function sumArea(bodies) {
 /** Estimated mass in grams from volume in mm³ and density in g/cm³ (at 100% infill). */
 export const massOf = (volumeMm3, density) => (Math.max(0, volumeMm3) / 1000) * density;
 
+// A rigid placement or a linked copy can reuse the same integral in the body's own coordinates.
+const meshCenters = new WeakMap();
+function meshCenter(mesh) {
+  if (!mesh?.indices?.length || !mesh.positions?.length) return null;
+  if (meshCenters.has(mesh)) return meshCenters.get(mesh);
+  const { positions: p, indices } = mesh,
+    origin = 3 * indices[0],
+    ox = p[origin], oy = p[origin + 1], oz = p[origin + 2];
+  // Use a nearby origin to avoid cancellation far from (0,0,0). Each oriented triangle
+  // closes a tetrahedron with it. Cavities subtract, and reversing all faces cancels out.
+  let volume6 = 0, x = 0, y = 0, z = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = 3 * indices[i], b = 3 * indices[i + 1], c = 3 * indices[i + 2],
+      ax = p[a] - ox, ay = p[a + 1] - oy, az = p[a + 2] - oz,
+      bx = p[b] - ox, by = p[b + 1] - oy, bz = p[b + 2] - oz,
+      cx = p[c] - ox, cy = p[c + 1] - oy, cz = p[c + 2] - oz,
+      v = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    volume6 += v;
+    x += v * (ax + bx + cx);
+    y += v * (ay + by + cy);
+    z += v * (az + bz + cz);
+  }
+  if (!volume6) return null;
+  const center = [ox + x / (4 * volume6), oy + y / (4 * volume6), oz + z / (4 * volume6)];
+  if (!center.every(Number.isFinite)) return null;
+  const result = { center, volume: Math.abs(volume6) / 6 };
+  meshCenters.set(mesh, result);
+  return result;
+}
+
+/** Centroid of the visible assembly in world mm and its solid mass in grams. One material
+ *  applies to every body, so density cancels out of the weighted mean. Use the kernel's
+ *  volume for the weights and mass when available, just as in Properties & mass. */
+export function centerOfMass(solids, density = resolveMaterial(DEFAULT_MATERIAL).density) {
+  let volume = 0;
+  const center = [0, 0, 0];
+  for (const b of solids) {
+    const local = meshCenter(b.mesh);
+    if (!local) return null; // never report a partial assembly
+    const v = b.volume ?? local.volume,
+      point = Mat.point(b.matrix ?? Mat.IDENTITY, local.center);
+    if (!(v > 0) || !Number.isFinite(v)) return null;
+    volume += v;
+    for (let i = 0; i < 3; i++) center[i] += (point[i] - center[i]) * (v / volume);
+  }
+  return volume && center.every(Number.isFinite) ? { center, massG: massOf(volume, density) } : null;
+}
+
 /** Combined world bounding box and outer dimensions `[dx, dy, dz]` in mm, or null when empty. */
 export function combinedBox(solids) {
   const boxes = (solids ?? []).filter((b) => b?.bbox).map((b) => bodyBox(b.matrix ?? Mat.IDENTITY, b));
@@ -206,6 +254,7 @@ export function sceneProperties(doc, solids, materialPref) {
     areaMm2,
     areaCm2,
     massG,
+    center: centerOfMass(list, material.density)?.center ?? null,
     bbox: box,
     rows,
   };
@@ -246,5 +295,7 @@ export function formatMass(grams) {
 export const formatDensity = (v) => fmt(v, 3);
 
 export const formatDimMm = (v) => fmt(v, Math.abs(v) >= 100 ? 1 : 2);
+
+export const formatCenter = (center) => center ? `X ${fmt(center[0], 2)}  Y ${fmt(center[1], 2)}  Z ${fmt(center[2], 2)} mm` : '—';
 
 export const formatBox = (size) => (size ? `${size.map(formatDimMm).join(' × ')} mm` : '—');

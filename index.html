@@ -203,6 +203,15 @@
             Print bed
           </button
           ><button
+            id="com"
+            data-action="com"
+            title="Show the center of mass and check the balance of the visible parts as one rigid assembly"
+            aria-pressed="false"
+            hidden
+          >
+            Center of mass
+          </button
+          ><button
             id="joints"
             data-action="joints"
             title="Show every joint handle and mechanism playback controls to drag or animate joints"
@@ -225,6 +234,12 @@
         <div id="jointbar" class="sectionbar jointbar" role="group" aria-label="Animate mechanism" hidden></div>
         <div id="overhangbar" class="sectionbar overhangbar" role="group" aria-label="Overhang analysis" hidden></div>
         <div id="thicknessbar" class="sectionbar thicknessbar" role="group" aria-label="Wall thickness analysis" hidden></div>
+        <div id="combar" class="sectionbar combar" role="group" aria-label="Center of mass" hidden>
+          <span id="com-coords" title="Center of mass in world coordinates"></span>
+          <span id="com-mass"></span>
+          <strong id="com-status" role="status"></strong>
+          <button data-action="com-off" title="Hide center of mass and balance">Off</button>
+        </div>
         <div id="interferencebar" class="sectionbar interferencebar" role="region" aria-label="Interference check" hidden></div>
         <div id="printbedbar" class="sectionbar printbedbar" role="group" aria-label="Print bed" hidden></div>
         <button id="agent" class="agent" data-action="connect" title="An agent is at work in this model. Click for the connection." hidden><i></i><span></span></button>

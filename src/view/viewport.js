@@ -7,6 +7,7 @@ import { INK, pill, pillWidth, line as inkLine } from './annotate.js';
 import { createXR, xrMode } from './xr.js';
 import { shade, onTheme } from '../theme.js';
 import { bedLines } from './printbed.js';
+import { drawBalance } from './com.js';
 
 const GRID = () => shade('#dce4e5', '#2a3738'); // the squares under a sketch
 
@@ -48,6 +49,7 @@ export function createViewport(host, callbacks = {}) {
     thicknessStyle = null, // { xr, cut, critColor, warnColor } matching thicknessCache materials
     bed = null, // a printer's build volume under the model: { lo, hi, over: [x, y, z] }, or null
     bedKey = '', // the bed that bedGroup holds
+    balance = null, // center of mass, plumb line and support in world coordinates
     interferenceItems = [], // red overlap solids from checkInterference (empty when off or 0 hits)
     interferenceFocus = null, // index of the focused interference pair, or null for all equal
     geometries = [], // of the bodies as they are drawn, for their cut surfaces
@@ -850,6 +852,7 @@ export function createViewport(host, callbacks = {}) {
         ctx.fillText(name, s[0] + 5, s[1]);
       }
     }
+    if (balance && !frame) drawBalance(ctx, api, balance);
     drawOverlay?.(ctx, api);
     if (callbacks.marks) drawMarks();
     const start = [vp.w - 52, vp.h - 49],
@@ -1227,6 +1230,10 @@ export function createViewport(host, callbacks = {}) {
     bed(next) {
       bed = next ?? null;
       buildBed();
+      dirty();
+    },
+    balance(next) {
+      balance = next;
       dirty();
     },
     /** The body whose cut surface is under a pixel (its id), or null. */

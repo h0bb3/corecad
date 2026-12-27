@@ -1,0 +1,82 @@
+<!doctype html><meta charset="utf-8"><title>Center of mass and balance</title><script type="module">
+import { test, eq, near, ok, run } from './harness.js';
+import { fromPlacement } from '../src/core/mat.js';
+import { centerOfMass } from '../src/doc/properties.js';
+import { analyzeBalance } from '../src/view/com.js';
+
+function box(w, d, h, pos, rot) {
+  const positions = [0,0,0, w,0,0, w,d,0, 0,d,0, 0,0,h, w,0,h, w,d,h, 0,d,h],
+    indices = [0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
+  return { mesh: { positions, indices }, matrix: fromPlacement(pos, rot) };
+}
+
+test('A placed box has its center in world space, even with reversed winding and an unused vertex', () => {
+  const b = box(40, 20, 10, [14, -20, -8], [0, 0, 90]);
+  b.mesh.positions.push(-40, 0, -1000);
+  b.mesh.indices.reverse();
+  const result = analyzeBalance([b]);
+  near(result.center, [4, 0, -3]);
+  near(result.massG, 8 * 1.24);
+  near(result.supportZ, -8);
+  near(result.marginMm, 10);
+  ok(result.balanced);
+  eq(result.footprint, [[-6, -20], [14, -20], [14, 20], [-6, 20]]);
+  const copy = { ...b, matrix: fromPlacement([10, 0, 0], [90, 0, 0]) };
+  near(analyzeBalance([copy]).center, [30, -5, 10]);
+  near(analyzeBalance([copy]).marginMm, 5);
+});
+
+test('Signed tetrahedra subtract a sealed off-center cavity far from the origin', () => {
+  const outer = box(10, 10, 10).mesh, hole = box(2, 4, 4).mesh;
+  const offset = [1e6, -2e6, 1e5];
+  const mesh = {
+    positions: outer.positions.concat(hole.positions.map((v, i) => v + [1, 3, 3][i % 3])).map((v, i) => v + offset[i % 3]),
+    indices: outer.indices.concat(hole.indices.reverse().map((i) => i + 8)),
+  };
+  const result = centerOfMass([{ mesh }], 2);
+  near(result.center, [offset[0] + (5000 - 32 * 2) / 968, offset[1] + 5, offset[2] + 5], 1e-8);
+  near(result.massG, 1.936);
+});
+
+test('An overhanging L tips, a foot under the overhang makes it stable', () => {
+  const post = box(10, 20, 20), arm = box(60, 20, 10, [0, 0, 20]);
+  const tipping = analyzeBalance([post, arm], 7.85);
+  near(tipping.center, [23.75, 10, 21.25]);
+  near(tipping.massG, 16 * 7.85);
+  near(tipping.marginMm, -13.75);
+  eq(tipping.balanced, false);
+  const otherFoot = { ...post, matrix: fromPlacement([50, 0, 0]) };
+  const stable = analyzeBalance([post, arm, otherFoot]);
+  near(stable.center, [30, 10, 19]);
+  near(stable.marginMm, 10);
+  ok(stable.balanced);
+});
+
+test('Close feet support the assembly, raised feet do not. Outside a corner the nearest point is its vertex', () => {
+  const base = box(10, 10, 10), other = box(10, 10, 10, [16, 18, 0.002]);
+  ok(analyzeBalance([base, other]).balanced);
+  other.matrix = fromPlacement([16, 18, 0.01]);
+  const outside = analyzeBalance([other, base]);
+  near(outside.center, [13, 14, 5.005]);
+  near(outside.marginMm, -5);
+  eq(outside.balanced, false);
+});
+
+test('Point, line and edge contacts have no positive reserve. Missing volume gives no reading', () => {
+  const edge = analyzeBalance([box(10, 10, 10), box(10, 10, 10, [10, 0, 10])]);
+  eq(edge.marginMm, 0);
+  eq(edge.balanced, false);
+  const line = analyzeBalance([box(10, 10, 10, [0, 0, 0], [45, 0, 0])]);
+  eq(line.footprint.length, 2);
+  eq(line.marginMm, 0);
+  eq(line.balanced, false);
+  const point = analyzeBalance([box(10, 10, 10, [0, 0, 0], [45, -30, 0])]);
+  eq(point.footprint.length, 1);
+  near(point.marginMm, -(5 * Math.cos(Math.PI / 6) - 5 * Math.SQRT2 / 2));
+  eq(analyzeBalance([]), null);
+  eq(analyzeBalance([box(10, 10, 0)]), null);
+  eq(analyzeBalance([box(10, 10, 10), {}]), null);
+});
+
+run();
+</script>

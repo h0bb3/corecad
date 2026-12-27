@@ -39,6 +39,7 @@ import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
 import { sectionText } from '../view/section.js';
 import { MIN_WALL_MM, MAX_WALL_MM, DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
+import { analyzeBalance } from '../view/com.js';
 import * as Drawing from '../drawing/model.js';
 import { measureOf, fittingScale, MARGIN, TITLE_BLOCK } from '../drawing/layout.js';
 import { createDrawings, today } from '../drawing/make.js';
@@ -96,7 +97,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_thickness', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_thickness', 'center_of_mass', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -120,6 +121,11 @@ export const TOOLS = [
       min_mm: numb(`Minimum wall thickness threshold in mm (default ${DEFAULT_WALL_MM}; common printing limits: 0.8, 1.2, 1.6 or 2.0; must be ${MIN_WALL_MM}–${MAX_WALL_MM} mm when show is true).`),
       show: bool(`true: show Thin walls highlighting in the 3D view at this threshold (requires min_mm in ${MIN_WALL_MM}–${MAX_WALL_MM} mm). false: hide it. Left out: measure without changing the view.`),
     }
+  ),
+  tool(
+    'center_of_mass',
+    'Returns the center of mass (x, y, z in world mm), total_mass_g at 100% infill in the selected material (PLA while away), and static balance of the visible solids as one rigid assembly. The XY support polygon joins the lowest contacts at support_z. A positive margin_mm means balanced, zero is the tipping limit and negative is outside.',
+    { show: bool('Show or hide the center, plumb line and support in the 3D view. Omit to measure without changing the view.') }
   ),
   tool('get_document', 'The whole project as JSON: exactly what Save writes to a .corecad file.'),
   tool('load_document', 'Replaces the open project with a document in the .corecad format (as get_document returns). The history of undo steps starts over.', { document: { type: 'object', description: 'The project.' } }, ['document']),
@@ -1719,6 +1725,24 @@ export function createCommands(app) {
           bodies: [u.bodyA, u.bodyB],
           error: u.error,
         })),
+      };
+    },
+    async center_of_mass(a) {
+      if (a.show !== undefined && typeof a.show !== 'boolean') throw Error('"show" must be true or false.');
+      await settled();
+      const result = app.measureBalance
+        ? app.measureBalance()
+        : analyzeBalance(sceneOf(doc(), store.state.build?.bodies ?? [], usedUp()));
+      if (!result) throw Error('Center of mass requires visible solids with volume.');
+      const { center, massG, balanced, marginMm, supportZ } = result,
+        [x, y, z] = round(center, 8);
+      return {
+        x, y, z,
+        total_mass_g: round(massG, 8),
+        balanced,
+        margin_mm: round(marginMm, 8),
+        support_z: round(supportZ, 8),
+        ...(a.show !== undefined ? { shown: !!app.setBalance?.(a.show ? result : null) } : {}),
       };
     },
     async check_thickness(a) {

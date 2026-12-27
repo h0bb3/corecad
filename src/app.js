@@ -79,6 +79,7 @@ import {
   formatThicknessSummary,
 } from './view/thickness.js';
 import { PRINTERS, MIN_BED, MAX_BED, AXES, validBedSize, parsePrintbedPref, serializePrintbedPref, printbedFor } from './view/printbed.js';
+import { analyzeBalance } from './view/com.js';
 import { canCheckInterference, formatInterferenceVolume, pairLabel, padFocusBox } from './view/interference.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
@@ -129,6 +130,7 @@ import {
   formatMass,
   formatDensity,
   formatBox,
+  formatCenter,
 } from './doc/properties.js';
 import { BUBBLE, excerpt, layoutBubbles, bubbleWidth, drawBubble } from './view/bubbles.js';
 
@@ -222,6 +224,7 @@ function setMaterialPref(next) {
   }
   renderMetrics();
   renderFeatureActions();
+  if (balance) setBalance(measureBalance());
   if (modal?.properties) refreshPropertiesModal();
 }
 /** The bubbles of resolved notes are shown in the view too (Notes, ✓ in the list). */
@@ -246,6 +249,7 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   thicknessHover = null, // local thickness readout under cursor while Thin walls is active, or null
   interference = null, // interference inspection mode (null when off; never in document, Undo or CAD exports)
   interferenceSeq = 0, // monotonic run id so superseded async kernel replies are ignored
+  balance = null, // center of mass and support of the assembled visible solids, or null when off
   printbed = null, // print bed shown: what printbedFor() says of the visible scene (null when off; never in document, Undo or CAD exports)
   printbedPref = loadPrintbedPref(), // the printer it is for, { id, custom: [x, y, z] }: remembered in this browser
   printbedCamera = null; // { before, after }: the camera from before the bed was framed, for Off when it has not been moved since
@@ -1589,11 +1593,39 @@ function checkAlone() {
   endAlone();
   return true;
 }
-/** Under the view bar: which part is alone, and the way back. */
 /** Whether the print bed can be shown: in the 3D view, with a solid in the picture. */
 const canPrintbed = (raw) => !editor && !openSheet && raw.length > 0;
 /** The visible solids where the project has them: as they are exported, not as Explode or a playing mechanism shows them. */
 const printedScene = () => shownScene(store.state.build?.bodies ?? [], anim ? store.state.doc : viewDoc());
+const measureBalance = () => analyzeBalance(printedScene(), currentMaterial().density);
+
+/** The support and plumb line stay in the same pose as Print bed, even during playback. */
+function setBalance(result) {
+  const next = editor || openSheet ? null : result;
+  if (!balance && !next) return false;
+  balance = next;
+  view.balance(next);
+  id('com').classList.toggle('on', !!next);
+  id('com').setAttribute('aria-pressed', String(!!next));
+  const bar = id('combar');
+  bar.hidden = !next;
+  if (next) {
+    const { center, massG, balanced, marginMm, supportZ } = next,
+      material = currentMaterial(),
+      status = id('com-status'),
+      distance = Math.abs(marginMm),
+      margin = fmt(distance, distance < 0.001 ? 8 : distance < 0.1 ? 3 : 2);
+    id('com-coords').textContent = formatCenter(center);
+    id('com-mass').textContent = formatMass(massG);
+    id('com-mass').title = `${material.name}, 100% infill. Change material in Properties & mass.`;
+    status.classList.toggle('tips', !balanced);
+    status.textContent = `${balanced ? 'Balanced' : 'Tips over'} · ${marginMm > 0 ? '+' : marginMm < 0 ? '−' : ''}${margin} mm`;
+    status.title = `Margin to the support edge at Z ${fmt(supportZ, 3)} mm. Zero is the tipping limit. Visible parts are treated as one rigid assembly in their print position.`;
+  }
+  id('viewport').style.setProperty('--com', next ? `${bar.offsetHeight + 8}px` : '0px');
+  return !!next;
+}
+
 /** Clears the print bed without refreshing the scene. */
 function clearPrintbedState() {
   if (!printbed) return false;
@@ -1695,7 +1727,7 @@ id('printbedbar').addEventListener('keydown', (e) => {
   if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
 });
 // These bars are as high as their content and the room make them: what stands under them follows.
-for (const name of ['thickness', 'interference', 'printbed'])
+for (const name of ['thickness', 'com', 'interference', 'printbed'])
   new ResizeObserver(() => {
     const h = id(name + 'bar').offsetHeight;
     id('viewport').style.setProperty('--' + name, h ? `${h + 8}px` : '0px');
@@ -1724,6 +1756,7 @@ function looking() {
     ...(explode !== null && !editor ? { explode } : {}),
     ...(overhang && !editor && !openSheet ? { overhang: { angle: overhang.angle, axis: overhang.axis } } : {}),
     ...(thickness && !editor && !openSheet ? { thickness: { min_mm: thickness.minMm } } : {}),
+    ...(balance ? { center_of_mass: true } : {}),
     ...(printbed && !editor && !openSheet ? { printbed: { volume: printbed.volume, model: printbed.model, fits: printbed.fits, over: printbed.over } } : {}),
   };
 }
@@ -2386,6 +2419,7 @@ function refreshScene({ animating = false } = {}) {
   if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
   if (id('printbed').hidden !== !canPrintbed(raw)) id('printbed').hidden = !canPrintbed(raw);
+  id('com').hidden = !canPrintbed(raw);
   const shown = sceneFor(b?.bodies, d),
     type = draft?.feature.type,
     originM = selectedPart && !editor ? worldOf(d).get(selectedPart) : null;
@@ -2420,6 +2454,7 @@ function refreshScene({ animating = false } = {}) {
   renderJointBar();
   renderOverhangBar();
   renderThicknessBar();
+  if (balance) setBalance(canPrintbed(raw) ? measureBalance() : null);
   renderInterferenceBar();
   if (printbed) updatePrintbed();
   renderMetrics();
@@ -3797,6 +3832,7 @@ store.subscribe((state) => {
     if (clearExplodeState()) refreshScene();
     if (clearOverhangState()) refreshScene();
     if (clearThicknessState()) refreshScene();
+    setBalance(null);
     clearPrintbedState();
     clearInterferenceState();
     jointHot = null;
@@ -3882,6 +3918,8 @@ function enterSketch(plane, existing = null) {
   id('interference').hidden = true;
   clearPrintbedState();
   id('printbed').hidden = true;
+  setBalance(null);
+  id('com').hidden = true;
   if (anim) stopAnimation(true);
   let doc = store.state.doc,
     feature,
@@ -5472,6 +5510,14 @@ const actions = {
     setPrintbed(null);
     view.canvas.focus({ preventScroll: true });
   },
+  com: () => {
+    if (balance) setBalance(null);
+    else if (!setBalance(measureBalance())) toast('Center of mass requires visible solids with volume.');
+  },
+  'com-off': () => {
+    setBalance(null);
+    view.canvas.focus({ preventScroll: true });
+  },
   'interference-off': () => {
     clearInterferenceState();
     view.canvas.focus({ preventScroll: true });
@@ -5939,9 +5985,9 @@ const actions = {
     ),
 };
 function propertiesSummaryHTML() {
-  const d = viewDoc(),
+  const d = anim ? store.state.doc : viewDoc(),
     bodies = store.state.build?.bodies ?? [],
-    solids = store.state.build ? shownScene(bodies, d) : [],
+    solids = printedScene(),
     summary = sceneProperties(d, solids, materialPref),
     mat = summary.material,
     hidden = hiddenIn(d, bodies),
@@ -5979,6 +6025,10 @@ function propertiesSummaryHTML() {
       <span class="props-label">Bounding box</span>
       <strong class="props-value props-box" data-prop="bbox">${esc(formatBox(summary.bbox?.size))}</strong>
       <span class="props-sub" data-prop="counts">${esc(counts)}</span>
+    </div>
+    <div class="props-card props-center">
+      <span class="props-label">Center of mass</span>
+      <strong class="props-value props-box" data-prop="center-of-mass">${esc(formatCenter(summary.center))}</strong>
     </div>
   </div>`;
   if (summary.partCount <= 1) return noteHtml + cards;
@@ -6219,7 +6269,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'thickness', 'thickness-off', 'interference-off', 'printbed', 'printbed-off'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'thickness', 'thickness-off', 'interference-off', 'printbed', 'printbed-off', 'com', 'com-off'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -6581,6 +6631,7 @@ function showSheet(drawingId) {
   if (next && thickness) clearThicknessState();
   if (next && interference) clearInterferenceState();
   if (next) clearPrintbedState();
+  if (next) setBalance(null);
   if (next !== openSheet) {
     sheetMode = null;
     sheetPick = null;
@@ -6597,6 +6648,7 @@ function showSheet(drawingId) {
   if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
   if (id('printbed').hidden !== !canPrintbed(rawSheet)) id('printbed').hidden = !canPrintbed(rawSheet);
+  id('com').hidden = !canPrintbed(rawSheet);
   renderSheet();
   renderJointBar();
   renderOverhangBar();
@@ -7405,6 +7457,8 @@ const api = createCommands({
   setSection,
   setXray,
   setThickness,
+  measureBalance,
+  setBalance,
   /** Shows or hides the numbers that drive the model (for a picture); answers what it was. */
   showDimensions: (on) => {
     const was = dimsOn;

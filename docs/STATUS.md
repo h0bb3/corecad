@@ -77,9 +77,12 @@ What it does:
   notes, on one sheet or several, at a scale that fits; as PDF to print at
   true size.
   Made by an agent or by hand on the sheet.
-- **For an agent**: 71 commands behind `window.corecad.run`, 79 where the page has a store
+- **Center of mass** shows the balance of visible solids, the plumb line
+  and the support polygon. **Properties & mass** gives the coordinates.
+  An agent can check the same assembly with [`center_of_mass`](COMMANDS.md#center-of-mass-and-balance).
+- **For an agent**: 74 commands behind `window.corecad.run`, 82 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 80 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 83 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line

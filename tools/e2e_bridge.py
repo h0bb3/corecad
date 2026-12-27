@@ -169,6 +169,11 @@ def run(p, relay_port=None):
     assert s['sketch']['degrees_of_freedom'] == 0
     r = ok(mcp.call('extrude', distance=10))
     assert abs(r['bodies'][0]['volume'] - 24000) < 0.01, r
+    com = ok(mcp.call('center_of_mass', show=True))
+    assert com == dict(x=30, y=20, z=5, total_mass_g=29.76, balanced=True, margin_mm=20, support_z=0, shown=True), com
+    assert p.js('!document.getElementById("combar").hidden')
+    assert ok(mcp.call('center_of_mass', show=False))['shown'] is False
+    step('center_of_mass over MCP measures the plate and toggles the same 3D overlay')
     ok(mcp.call('add_sketch', plane='top'))
     ok(mcp.call('add_to_sketch', shapes=[{'type': 'circle', 'center': [20, 20], 'diameter': 8}]))
     ok(mcp.call('extrude', operation='cut', through_all=True))
@@ -360,6 +365,8 @@ def run(p, relay_port=None):
         assert ok(agent.call('get_selection'))['tab'] == 'away'
         engine = json.loads((ROOT / 'assets' / 'engine.corecad').read_text(encoding='utf-8'))
         ok(agent.call('load_document', document=engine))
+        com = ok(agent.call('center_of_mass', show=True))
+        assert com['balanced'] and com['margin_mm'] > 40 and com['support_z'] == -55 and not com['shown'], com
         for _ in range(5):
             item = ok(agent.call('export', format='step', download=True))
             if item['bytes'] > 1048576:

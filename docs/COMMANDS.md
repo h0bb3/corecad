@@ -487,6 +487,26 @@ between two clicked things, and the Dimensions view). An agent gets the same:
   mean.
 - `screenshot { dimensions: true }` draws the driving numbers on the picture.
 
+## Center of mass and balance
+
+`center_of_mass` treats the visible solids as one rigid assembly, in the
+same position as **Print bed**. **Show alone** limits the calculation to
+that part or group. Explode, Section and animation leave it unchanged.
+
+- `x`, `y`, `z` give the center in world mm. The calculation integrates
+  the triangles of each solid, so curved faces are approximated.
+- `total_mass_g` uses the solid volumes and the material selected in
+  **Properties & mass** at 100% infill. A cloud tab uses PLA (1.24 g/cm³).
+- `support_z` is the lowest vertex height. The support polygon is the
+  convex hull of contacts within 0.005 mm of that height. `margin_mm`
+  measures from the vertical projection of the center to the nearest
+  edge. It is positive inside (`balanced: true`), zero at the tipping
+  limit and negative outside. Check loose pieces separately.
+
+Omit `show` to leave the view alone. `show: true` draws the center,
+plumb line and footprint. `show: false` hides them. Both return `shown`
+with the resulting state, always false without a 3D view.
+
 ## Named numbers: sizes that follow each other
 
 A tablet stands in a holder by its tail; the holder's socket is the tail
@@ -1105,6 +1125,7 @@ Arguments in brackets are optional.
 | `measure` | [from], [to] | How big a face or an edge is; how far apart or at what angle two are. |
 | `check_interference` | - | Checks visible assembled solids (including current joint positions, independent of Explode) for volumetric overlap above 0.001 mm³; returns each colliding pair, overlap volume in mm³ and world bounding box. |
 | `check_thickness` | [min_mm], [show] | Checks local wall thickness of visible solids for 3D printing (default 1.2 mm); returns minimum measured thickness, thin surface area and share (critical < 50% vs warning), per-part results, and optionally toggles Thin walls in the 3D view. |
+| `center_of_mass` | [show] | Reports [center of mass and balance](#center-of-mass-and-balance) for the visible assembly, with signed margin in mm. |
 | `get_document` | - | The whole project as JSON, as Save writes it. |
 | `load_document` | document | Replaces the open project. |
 | `new_document` | [name] | Starts an empty project. |
