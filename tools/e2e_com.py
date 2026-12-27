@@ -27,6 +27,8 @@ def run(p, page):
         p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
         p.call('Emulation.setTouchEmulationEnabled', enabled=mobile)
         p.wait(f'innerWidth === {width} && innerHeight === {height}')
+        # the canvas follows a frame or two later: a camera set before that fits the old size
+        p.js('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
         call('set_view', view='home')
         time.sleep(0.25)
 
