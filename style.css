@@ -3524,6 +3524,7 @@ main {
   }
   /* with more bars than there is room for it lies over them, so that the limit, a row and Done can be reached */
   .clearancebar {
+    background: light-dark(#fdfefe, #191f1f); /* no bar shows through it */
     top: max(43px, min(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--thickness, 0px) + var(--com, 0px), 100% - 122px));
     max-height: max(116px, 100% - 56px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px));
   }

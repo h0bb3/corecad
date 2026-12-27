@@ -337,6 +337,9 @@ def run(p, page, only=None):
         for sel in ('[data-clearance="0.5"]', '.clearance-row', '[data-action="clearance-off"]'):
             assert p.js(f'''(() => {{ const e = document.querySelector({json.dumps('#clearancebar ' + sel)}); e.scrollIntoView({{ block: "nearest" }});
               const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); }})()'''), sel
+        press(f'[data-clearance-idx="{piston}"]')
+        time.sleep(0.3)
+        assert line_length()['free'], 'the pair is framed beside the card'
         p.screenshot(SCRATCH / 'e2e_clearance_low.png')
         p.click('[data-action="clearance-off"]')
         p.wait('!corecad.clearance')
