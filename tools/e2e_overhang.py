@@ -267,7 +267,7 @@ def run(p):
           const s = document.getElementById('sectionbar').getBoundingClientRect();
           const o = document.getElementById('overhangbar').getBoundingClientRect();
           const n = document.getElementById('example-note');
-          const nr = n && !n.hidden ? n.getBoundingClientRect() : null;
+          const nr = n && n.offsetHeight ? n.getBoundingClientRect() : null;
           const v = document.getElementById('viewport').getBoundingClientRect();
           const bad = [...document.querySelectorAll('#overhangbar button, #overhangbar input')].filter((el) => {
             const r = el.getBoundingClientRect();

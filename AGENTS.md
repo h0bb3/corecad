@@ -129,6 +129,13 @@ This describes the existing routine. It grants no permission of its own, and an 
 - A tier's buffers are written over in place: `boundingSphere` must be cleared then, or three.js leaves the new triangles out by where the old ones were, and a buffer that grows is disposed first.
 - Test with `test/draft.test.html` and `tools/e2e_draft.py` (`--part engine` and `--part solids` can run at the same time).
 
+## Checks on a small screen (t1383)
+
+- At `max-width: 760px` or `max-height: 520px` (`smallView` in `src/app.js`, the same limits in `style.css`) the model gets the room while a check is on: Overhangs, Thin walls, Draft, Interference, Clearance, Center of mass or Print bed. A new check goes into `checksOn()`; `renderToggles()` then does the rest through `keepClearOfBars()`.
+- `#viewport.checking` puts the starter note away. `hint(long, short)` says a short text there, and `.toast` lies along the lower edge (in the left corner of a low, wide window, beside the model).
+- `frameUnderBars()` frames the model in `freeOfBars()`: under bars that reach past the middle, beside a card that does not. It only moves away, never closer, and leaves a camera that is zoomed in on a detail. Off gives the earlier camera back unless somebody moved it (compared by identity, as `printbedCamera`). `Fit` keeps clear of the bars too. Dragging a slider or a later re-check never moves the camera, and turning the phone does not either: `Fit` does.
+- On a desktop neither the note, the texts nor the camera changes. Test with `tools/e2e_smallview.py` (its `--part`s can run at the same time).
+
 ## Interference check (t1224)
 
 - **Interference** (`#interference` in `.viewbar` beside `Overhangs`, with no new keyboard shortcut) is a pure inspection mode (`interference` in `src/app.js`, never saved in the project, in Undo or in STL/STEP/3MF exports). The button shows only when `!alone && !editor && !draft && !openSheet && canCheckInterference(shownScene(...))` (at least two visible solids).

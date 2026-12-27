@@ -115,7 +115,7 @@ def run(p, base=None, part=None):
             size(w, h, mobile)
             got = p.js('''(() => {
               const at = (s) => { const e = document.querySelector(s); return e && !e.hidden ? e.getBoundingClientRect() : null; };
-              const v = at('#viewport'), s = at('#sectionbar'), d = at('#draftbar'), n = at('#example-note');
+              const v = at('#viewport'), s = at('#sectionbar'), d = at('#draftbar'), note = at('#example-note'), n = note && note.height ? note : null; // away on a small screen while a check is on
               return {
                 unreachable: [...document.querySelectorAll('#draftbar button, #draftbar input')].filter((e) => {
                   const r = e.getBoundingClientRect(), on = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);

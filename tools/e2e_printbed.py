@@ -132,13 +132,8 @@ def run(p, base):
             assert not got['covered'] and not got['wide'] and got['stacked'] and got['inside'] and got['note'] and got['context'], (w, h, custom, got)
     p.click('#overhangs')
 
-    # The starter note would cover the footprint at the bottom of the phone screen.
-    note_height = 'document.getElementById("example-note").offsetHeight'
-    assert p.js(note_height)
-    assert call('center_of_mass', show=True)['shown']
-    assert not p.js(note_height)
-    assert not call('center_of_mass', show=False)['shown']
-    assert p.js(note_height)
+    # The starter note is away on a phone while a check is on (t1383).
+    assert not p.js('document.getElementById("example-note").offsetHeight')
 
     reach = lambda sel: p.js(f'''(() => {{ const e = document.querySelector({json.dumps(sel)}), r = e.getBoundingClientRect(), v = document.getElementById('viewport').getBoundingClientRect();
       return r.width > 0 && r.left >= v.left && r.right <= v.right && r.bottom <= v.bottom && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === e; }})()''')

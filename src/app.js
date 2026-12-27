@@ -281,6 +281,8 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   balance = null, // center of mass and support of the assembled visible solids, or null when off
   printbed = null, // print bed shown: what printbedFor() says of the visible scene (null when off; never in document, Undo or CAD exports)
   printbedPref = loadPrintbedPref(), // the printer it is for, { id, custom: [x, y, z] }: remembered in this browser
+  barCamera = null, // { before, after }: the camera from before the model was framed under the bars of the checks (keepClearOfBars)
+  barsShown = '', // which bars that was last decided for
   printbedCamera = null; // { before, after }: the camera from before the bed was framed, for Off when it has not been moved since
 function loadPrintbedPref() {
   try {
@@ -393,6 +395,10 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (id('toast').hidden = true), 7000);
 }
+/** A phone or a low window, where what lies over the model hides it (the same limits as in style.css). */
+const smallView = matchMedia('(max-width: 760px), (max-height: 520px)');
+/** What a check says when it is turned on: `short` where the model needs the room. */
+const hint = (long, short) => toast(smallView.matches ? short : long);
 const view = createViewport(id('viewport'), {
   // a finger is the mouse in a sketch, while moving a part, and on a handle; elsewhere it turns the model
   touchDraws: (p) => !!(editor || mover || overJoint(p) || overSectionArrow(p)),
@@ -939,6 +945,7 @@ async function applyDimEdit() {
   }
 }
 function renderToggles() {
+  queueMicrotask(keepClearOfBars); // when the bars have been drawn too
   id('dimensions').classList.toggle('on', dimsOn);
   id('measure').classList.toggle('on', measureOn);
   id('section').classList.toggle('on', !!section);
@@ -963,6 +970,64 @@ function renderToggles() {
 // ------------------------------------------------------------------ looking inside
 /** The boxes of what is in the picture, where it stands. */
 const shownBoxes = () => view.pickBodies.map((b) => (b.matrix ? Mat.box(b.matrix, b.bbox) : b.bbox));
+/** Whether a check is on: they colour or measure the model, so on a small screen it gets the room (`checking` in style.css). */
+const checksOn = () => [overhang, thickness, draftAngle, interference, clearance, balance, printbed].map((x) => (x ? 1 : 0)).join('');
+/**
+ * On a small screen, when a check or another bar is turned on or off while a check is on: the model is framed in what is
+ * free under the bars, and the camera from before comes back with the last check, unless somebody has moved it since.
+ */
+function keepClearOfBars() {
+  const checks = checksOn(),
+    any = checks.includes('1'),
+    // a card is measured again when its first answer has made it taller, but not at every later one
+    answered = !!(interference ?? clearance) && (barsShown.endsWith('answered') || (interference ?? clearance).status === 'ready'),
+    now = any ? [checks, !!section, explode !== null, !id('jointbar').hidden, !!alone, answered ? 'answered' : ''].join() : '';
+  id('viewport').classList.toggle('checking', any);
+  if (now === barsShown) return;
+  barsShown = now;
+  if (barCamera && view.view === barCamera.after) view.view = barCamera.before;
+  barCamera = null;
+  if (!any || editor || openSheet || !smallView.matches) return;
+  if (!printbed) frameUnderBars();
+  else if (printbedCamera && view.view === printbedCamera.after) framePrintbed();
+}
+/** Where the picture is free of bars: under those that reach past its middle, and beside a card that does not. */
+function freeOfBars() {
+  const { w, h } = view.vp,
+    ends = [...id('viewport').querySelectorAll(':scope > :is(.viewbar, .sectionbar)')]
+      .filter((el) => el.offsetWidth)
+      .map((el) => ({ right: el.offsetLeft + el.offsetWidth, bottom: el.offsetTop + el.offsetHeight }));
+  return {
+    left: 6 + Math.max(0, ...ends.filter((e) => e.right <= w / 2).map((e) => e.right)),
+    right: w - 6,
+    top: 6 + Math.max(0, ...ends.filter((e) => e.right > w / 2).map((e) => e.bottom)),
+    bottom: h - 6,
+  };
+}
+/** Moves the model out from under the bars, and further away only as far as it takes. Zoomed in on a detail, the camera stays. */
+function frameUnderBars() {
+  const { w, h } = view.vp,
+    { left, right, top, bottom } = freeOfBars(),
+    corners = shownBoxes().flatMap((b) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [b[i & 1][0], b[(i >> 1) & 1][1], b[i >> 2][2]])),
+    seen = (v) => {
+      const at = corners.map((c) => VM.project(v, view.vp, c));
+      return [0, 1].map((i) => [Math.min(...at.map((p) => p[i])), Math.max(...at.map((p) => p[i]))]);
+    };
+  if (!corners.length || bottom - top < 100) return;
+  const before = view.view,
+    [[x0, x1], [y0, y1]] = seen(before);
+  if (x0 < 0 || x1 > w || y0 < 0 || y1 > h || (x0 >= left && y0 >= top && y1 <= bottom)) return;
+  let next = before;
+  // a few rounds: in perspective the outline changes a little with the distance
+  for (let i = 0; i < 4; i++) {
+    const [[l, r], [t, b]] = seen(next);
+    next = { ...next, dist: Math.max(before.dist, next.dist * Math.max((r - l) / (right - left), (b - t) / (bottom - top))) };
+    const [[l2, r2], [t2, b2]] = seen(next);
+    next = VM.pan(next, view.vp, (left + right - l2 - r2) / 2, (top + bottom - t2 - b2) / 2);
+  }
+  view.view = next;
+  barCamera = { before, after: view.view };
+}
 /** The middle of what is in the picture. */
 function shownCentre() {
   const boxes = shownBoxes();
@@ -1945,6 +2010,7 @@ function setBalance(result) {
     status.title = `Margin to the support edge at Z ${fmt(supportZ, 3)} mm. Zero is the tipping limit. Visible parts are treated as one rigid assembly in their print position.`;
   }
   id('viewport').style.setProperty('--com', next ? `${bar.offsetHeight + 8}px` : '0px');
+  queueMicrotask(keepClearOfBars);
   return !!next;
 }
 
@@ -1971,7 +2037,7 @@ function framePrintbed() {
   // On a phone the bars lie across the picture: the bed is framed in what is free under them.
   const bar = id('printbedbar'),
     { w, h } = view.vp,
-    under = bar.offsetWidth > w * 0.6 ? bar.offsetTop + bar.offsetHeight : 0;
+    under = smallView.matches ? freeOfBars().top : bar.offsetWidth > w * 0.6 ? bar.offsetTop + bar.offsetHeight : 0;
   if (under && h - under > 100)
     view.view = VM.pan({ ...view.view, dist: view.view.dist * (Math.min(w, h) / Math.min(w, h - under)) }, view.vp, 0, under / 2);
   printbedCamera = { before, after: view.view };
@@ -5804,7 +5870,10 @@ const actions = {
     else {
       if (openSheet) showSheet(null);
       if (setOverhang({ angle: DEFAULT_OVERHANG_ANGLE, axis: DEFAULT_OVERHANG_AXIS })) {
-        toast('Overhang analysis. Downward faces steeper than 45° from vertical are highlighted (build-plate base excluded).');
+        hint(
+          'Overhang analysis. Downward faces steeper than 45° from vertical are highlighted (build-plate base excluded).',
+          'Red: steeper than the limit, facing down.'
+        );
       }
     }
   },
@@ -5817,9 +5886,10 @@ const actions = {
     else {
       if (openSheet) showSheet(null);
       if (setThickness({ minMm: DEFAULT_WALL_MM })) {
-        toast(
+        hint(
           'Wall thickness analysis. Thin walls are highlighted (amber near limit, crimson critical); ' +
-            (byFinger ? 'tap a surface for local mm.' : 'hover over the model for local mm.')
+            (byFinger ? 'tap a surface for local mm.' : 'hover over the model for local mm.'),
+          `Amber: thin. Red: critical. ${byFinger ? 'Tap' : 'Hover'} for mm.`
         );
       }
     }
@@ -5829,7 +5899,10 @@ const actions = {
     else {
       if (openSheet) showSheet(null);
       if (setDraftAngle({ minAngle: DEFAULT_DRAFT_ANGLE, axis: DEFAULT_DRAFT_AXIS })) {
-        toast(`Draft angles for a mould. Green has enough draft, amber is too steep, red is an undercut; ${byFinger ? 'tap a surface' : 'hover over the model'} for degrees.`);
+        hint(
+          `Draft angles for a mould. Green has enough draft, amber is too steep, red is an undercut; ${byFinger ? 'tap a surface' : 'hover over the model'} for degrees.`,
+          `${byFinger ? 'Tap' : 'Hover over'} a surface for its degrees.`
+        );
       }
     }
   },
@@ -6220,7 +6293,12 @@ const actions = {
       id('export-only').value = p.id;
     }
   },
-  fit: () => (editor ? view.fitSketch(editor.box()) : view.fit()),
+  fit: () => {
+    if (editor) return view.fitSketch(editor.box());
+    view.fit();
+    barCamera = null;
+    if (smallView.matches && !openSheet && checksOn().includes('1')) frameUnderBars();
+  },
   projection: () => {
     id('projection').textContent = view.toggleProjection() ? 'Ortho' : 'Perspective';
   },

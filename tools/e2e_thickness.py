@@ -186,7 +186,7 @@ def run(p, base=None):
           const o = document.getElementById('overhangbar').getBoundingClientRect();
           const t = document.getElementById('thicknessbar').getBoundingClientRect();
           const n = document.getElementById('example-note');
-          const nr = n && !n.hidden ? n.getBoundingClientRect() : null;
+          const nr = n && n.offsetHeight ? n.getBoundingClientRect() : null;
           const v = document.getElementById('viewport').getBoundingClientRect();
           const bad = [...document.querySelectorAll('#thicknessbar button, #thicknessbar input')].filter((el) => {
             const r = el.getBoundingClientRect();

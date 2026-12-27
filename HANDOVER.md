@@ -36,7 +36,7 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
   (`src/theme.js`). STATUS.md "Light or dark".
 - Tests: `python tools/run_tests.py` (346 tests in 48 pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`,
-  `e2e_api.py`, `e2e_bom.py`, `e2e_com.py`, `e2e_printbed.py`, `e2e_interference.py`, `e2e_clearance.py`, `e2e_draft.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
+  `e2e_api.py`, `e2e_bom.py`, `e2e_com.py`, `e2e_printbed.py`, `e2e_interference.py`, `e2e_clearance.py`, `e2e_draft.py`, `e2e_smallview.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
   `e2e_bridge.py`, `e2e_view.py`, `e2e_share.py` and `e2e_move.py` (also openssl); `e2e_joints.py`, `e2e_numbers.py`, `e2e_example.py`, `e2e_alone.py`, `e2e_headset.py`, `e2e_notes.py` (Node for its shared-folder part). Set `PYTHONIOENCODING=utf-8`; where headless Chrome gets no WebGL (a Linux machine without a GPU for it), also `CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader'`.
 - The tests open the page with `?test`: it then starts from the empty
   project. Without it, a browser that keeps no project opens with the
