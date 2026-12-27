@@ -187,6 +187,14 @@
             Thin walls
           </button
           ><button
+            id="draft"
+            data-action="draft"
+            title="Colour every surface by its draft angle against a pull direction, for casting, injection moulding and vacuum forming; hover over the model for local degrees; never changes the model or exports"
+            hidden
+          >
+            Draft
+          </button
+          ><button
             id="interference"
             data-action="interference"
             title="Check whether visible parts overlap each other in the assembled model; never changes the model or exports"
@@ -242,6 +250,7 @@
         <div id="jointbar" class="sectionbar jointbar" role="group" aria-label="Animate mechanism" hidden></div>
         <div id="overhangbar" class="sectionbar overhangbar" role="group" aria-label="Overhang analysis" hidden></div>
         <div id="thicknessbar" class="sectionbar thicknessbar" role="group" aria-label="Wall thickness analysis" hidden></div>
+        <div id="draftbar" class="sectionbar thicknessbar draftbar" role="group" aria-label="Draft angle analysis" hidden></div>
         <div id="combar" class="sectionbar combar" role="group" aria-label="Center of mass" hidden>
           <span id="com-coords" title="Center of mass in world coordinates"></span>
           <span id="com-mass"></span>

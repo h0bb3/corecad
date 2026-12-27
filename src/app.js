@@ -78,6 +78,23 @@ import {
   probeThicknessAt,
   formatThicknessSummary,
 } from './view/thickness.js';
+import {
+  MIN_DRAFT_ANGLE,
+  MAX_DRAFT_ANGLE,
+  DRAFT_STEP,
+  DRAFT_PRESETS,
+  DRAFT_AXES,
+  DEFAULT_DRAFT_ANGLE,
+  DEFAULT_DRAFT_AXIS,
+  PULL_DIRECTIONS,
+  clampDraftAngle,
+  normalizeDraftAxis,
+  analyzeDraft,
+  probeDraftAt,
+  formatDraftDeg,
+  formatDraftLimit,
+  formatDraftShare,
+} from './view/draft.js';
 import { PRINTERS, MIN_BED, MAX_BED, AXES, validBedSize, parsePrintbedPref, serializePrintbedPref, printbedFor } from './view/printbed.js';
 import { analyzeBalance } from './view/com.js';
 import { billOfMaterials, bomCSV } from './doc/bom.js';
@@ -254,6 +271,9 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   thickness = null, // 3D print wall thickness analysis: { minMm: 0.4..5.0 } or null
   thicknessResult = null, // last analyzeThickness() result for the visible un-exploded scene
   thicknessHover = null, // local thickness readout under cursor while Thin walls is active, or null
+  draftAngle = null, // draft angle analysis for moulds: { minAngle: 0.5..10, axis: '+Z'|'-Z'|'+Y'|'+X' } or null (`draft` is the feature being edited)
+  draftAngleResult = null, // last analyzeDraft() result for the visible un-exploded scene
+  draftHover = null, // local draft angle readout under cursor while Draft is active, or null
   interference = null, // interference inspection mode (null when off; never in document, Undo or CAD exports)
   interferenceSeq = 0, // monotonic run id so superseded async kernel replies are ignored
   clearance = null, // clearance analysis: { minMm, status, pairs, unchecked, solids, activeIndex, error } (null when off; never in document, Undo or CAD exports)
@@ -386,12 +406,12 @@ const view = createViewport(id('viewport'), {
     else if (mover) moveDrag(p, e);
     else {
       if (jointDrag) {
-        clearThicknessHover();
+        clearSurfaceHover();
         dragJoint(p, e);
         return;
       }
       if (sectionDrag) {
-        clearThicknessHover();
+        clearSurfaceHover();
         dragSection(p, e);
         return;
       }
@@ -401,7 +421,7 @@ const view = createViewport(id('viewport'), {
         view.dirty();
       }
       if (onJoint) {
-        clearThicknessHover();
+        clearSurfaceHover();
         view.canvas.style.cursor = 'grab';
         return;
       }
@@ -412,7 +432,7 @@ const view = createViewport(id('viewport'), {
       }
       if (!draft && !onArrow && noteAt(p)) {
         // a bubble is clicked to open its note, not what lies under it
-        clearThicknessHover();
+        clearSurfaceHover();
         if (view.canvas.style.cursor !== 'pointer') view.canvas.style.cursor = 'pointer';
         view.hover(null);
         return;
@@ -428,7 +448,7 @@ const view = createViewport(id('viewport'), {
         view.dirty();
       }
       view.hover(hit);
-      updateThicknessHover(label || onArrow ? null : p, hit, e.altKey);
+      updateSurfaceHover(label || onArrow ? null : p, hit, e.altKey);
       // What the mouse comes to rest on is what the person points at; what it only passes over
       // on its way out of the view is not.
       mouse = p;
@@ -444,10 +464,7 @@ const view = createViewport(id('viewport'), {
   leave: () => {
     mouse = null;
     clearTimeout(restTimer);
-    if (thicknessHover) {
-      thicknessHover = null;
-      view.dirty();
-    }
+    clearSurfaceHover();
     // With an MCP client connected the thing pointed at stays marked; otherwise nothing is left lit.
     if (!editor && !mover && !draft) view.hover(bridgeOn() ? stillThere(pointed) : null);
   },
@@ -660,24 +677,23 @@ function drawNumbers(ctx) {
   }
   if (dimsOn) drawOverall(ctx, overall);
   if (measureOn) drawMeasured(ctx, measured);
-  if (thickness && thicknessHover && !editor && !draft && !mover) {
-    const s = view.project(thicknessHover.world);
-    const labelText =
-      thicknessHover.tier === 'critical'
-        ? `Wall ${formatWallMm(thicknessHover.mm)} · critical`
-        : thicknessHover.tier === 'warning'
-        ? `Wall ${formatWallMm(thicknessHover.mm)} · thin`
-        : `Wall ${formatWallMm(thicknessHover.mm)}`;
-    const style =
-      thicknessHover.tier === 'critical'
-        ? INK.critical
-        : thicknessHover.tier === 'warning'
-        ? INK.warning
-        : INK.measure;
-    const w = pillWidth(ctx, labelText),
+  /** What the surface pointed at measures, over the point, inside the picture. */
+  const surfaceLabel = (world, text, style, kindOverride) => {
+    const s = view.project(world),
+      w = pillWidth(ctx, text),
       x = Math.max(w / 2 + 8, Math.min(view.vp.w - w / 2 - 8, s[0])),
       y = Math.max(24, Math.min(view.vp.h - 24, s[1] - 24));
-    measured.unshift({ text: labelText, at: [x, y], style, kindOverride: 'thickness' });
+    measured.unshift({ text, at: [x, y], style, kindOverride });
+  };
+  if (thickness && thicknessHover && !editor) {
+    const { mm: wall, tier, world } = thicknessHover,
+      [says, style] = { critical: [' · critical', INK.critical], warning: [' · thin', INK.warning] }[tier] ?? ['', INK.measure];
+    surfaceLabel(world, `Wall ${formatWallMm(wall)}${says}`, style, 'thickness');
+  }
+  if (draftAngle && draftHover && !editor) {
+    const { deg, tier, world } = draftHover,
+      [says, style] = { undercut: [' · undercut', INK.critical], insufficient: [' · steep', INK.warning], neutral: [' · flat', INK.reference] }[tier] ?? ['', INK.measure];
+    surfaceLabel(world, `Draft ${formatDraftDeg(deg, draftAngle.minAngle)}${says}`, style, 'draft');
   }
   const placed = [],
     clash = (box) => placed.some((o) => box.x < o.x + o.w + 2 && o.x < box.x + box.w + 2 && box.y < o.y + o.h + 2 && o.y < box.y + box.h + 2);
@@ -925,6 +941,7 @@ function renderToggles() {
   id('explode').classList.toggle('on', explode !== null);
   id('overhangs').classList.toggle('on', !!overhang);
   id('thickness').classList.toggle('on', !!thickness);
+  id('draft').classList.toggle('on', !!draftAngle);
   id('interference').classList.toggle('on', !!interference);
   id('clearance').classList.toggle('on', !!clearance);
   id('printbed').classList.toggle('on', !!printbed);
@@ -1058,6 +1075,7 @@ function setOverhang(next) {
   const d = viewDoc(),
     raw = shownScene(store.state.build?.bodies ?? [], d);
   if (editor || openSheet || !raw.length) return null;
+  clearDraftAngleState();
   overhang = {
     angle: Math.round(clampOverhangAngle(next.angle ?? overhang?.angle ?? DEFAULT_OVERHANG_ANGLE)),
     axis: normalizeOverhangAxis(next.axis ?? overhang?.axis ?? DEFAULT_OVERHANG_AXIS),
@@ -1108,46 +1126,39 @@ id('overhangbar').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-overhang-axis]');
   if (btn && overhang) setOverhang({ ...overhang, axis: btn.dataset.overhangAxis });
 });
-/** Clears the local wall-thickness hover/tap pill if shown. */
-function clearThicknessHover() {
-  if (!thicknessHover) return;
-  thicknessHover = null;
+/** Clears what Thin walls or Draft says of the surface pointed at, if shown. */
+function clearSurfaceHover() {
+  if (!thicknessHover && !draftHover) return;
+  thicknessHover = draftHover = null;
   view.dirty();
 }
-/** Updates the local wall-thickness readout pill for a hovered or tapped surface while Thin walls is active. */
-function updateThicknessHover(p, hit, altKey = false, cam = null) {
-  if (!thickness || editor || draft || mover || openSheet) {
-    clearThicknessHover();
+/** Updates what Thin walls or Draft says of a hovered or tapped surface: its wall in mm, its draft angle. */
+function updateSurfaceHover(p, hit, altKey = false, cam = null) {
+  if (!(thickness || draftAngle) || editor || draft || mover || openSheet) {
+    clearSurfaceHover();
     return;
   }
-  const faceHit = hit?.type === 'face' ? hit : p ? view.pick(...p, 'face', altKey, cam) : null;
-  const body = faceHit ? pickedBody(faceHit) : null;
-  const probed = body ? probeThicknessAt(body.mesh, faceHit.point, faceHit.tri) : null;
-  const nextHover = probed
-    ? {
-        body: body.id,
-        key: body.key,
-        part: body.part,
-        mm: probed.mm,
-        tol: probed.tol,
-        tier: classifyWallThickness(probed.mm, thickness.minMm, probed.tol),
-        world: faceHit.world,
-      }
-    : null;
-  if (
-    nextHover?.body !== thicknessHover?.body ||
-    nextHover?.key !== thicknessHover?.key ||
-    nextHover?.tier !== thicknessHover?.tier ||
-    Math.abs((nextHover?.mm ?? -1) - (thicknessHover?.mm ?? -1)) > 1e-4 ||
-    Math.hypot(
-      (nextHover?.world?.[0] ?? 0) - (thicknessHover?.world?.[0] ?? 0),
-      (nextHover?.world?.[1] ?? 0) - (thicknessHover?.world?.[1] ?? 0),
-      (nextHover?.world?.[2] ?? 0) - (thicknessHover?.world?.[2] ?? 0)
-    ) > 1e-3
-  ) {
-    thicknessHover = nextHover;
-    view.dirty();
+  const faceHit = hit?.type === 'face' ? hit : p ? view.pick(...p, 'face', altKey, cam) : null,
+    body = faceHit ? pickedBody(faceHit) : null;
+  if (!body) {
+    clearSurfaceHover();
+    return;
   }
+  const at = { body: body.id, key: body.key, part: body.part, world: faceHit.world },
+    wall = thickness ? probeThicknessAt(body.mesh, faceHit.point, faceHit.tri) : null,
+    slope = draftAngle ? probeDraftAt(body.mesh, body.matrix, faceHit.point, faceHit.tri, draftAngle) : null,
+    nextWall = wall ? { ...at, mm: wall.mm, tol: wall.tol, tier: classifyWallThickness(wall.mm, thickness.minMm, wall.tol) } : null,
+    nextSlope = slope ? { ...at, ...slope, tri: faceHit.tri, point: faceHit.point } : null,
+    same = (a, b, k) =>
+      a?.body === b?.body &&
+      a?.key === b?.key &&
+      a?.tier === b?.tier &&
+      Math.abs((a?.[k] ?? -1) - (b?.[k] ?? -1)) <= 1e-4 &&
+      Math.hypot(...[0, 1, 2].map((i) => (a?.world?.[i] ?? 0) - (b?.world?.[i] ?? 0))) <= 1e-3;
+  if (same(nextWall, thicknessHover, 'mm') && same(nextSlope, draftHover, 'deg')) return;
+  thicknessHover = nextWall;
+  draftHover = nextSlope;
+  view.dirty();
 }
 /** Clears wall thickness analysis state without refreshing the scene. */
 function clearThicknessState() {
@@ -1172,6 +1183,7 @@ function setThickness(next) {
   const d = viewDoc(),
     raw = shownScene(store.state.build?.bodies ?? [], d);
   if (editor || openSheet || !raw.length) return null;
+  clearDraftAngleState();
   const minMm = clampWallMm(next.minMm ?? next.min_mm ?? thickness?.minMm ?? DEFAULT_WALL_MM);
   thickness = { minMm };
   thicknessResult = analyzeThickness(raw, {
@@ -1241,6 +1253,111 @@ id('thicknessbar').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-thickness-preset]');
   if (btn && thickness) setThickness({ minMm: Number(btn.dataset.thicknessPreset) });
 });
+/** Clears draft angle analysis state without refreshing the scene. */
+function clearDraftAngleState() {
+  if (!draftAngle) return false;
+  draftAngle = draftAngleResult = draftHover = null;
+  view.draftAngles(null);
+  renderToggles();
+  renderDraftBar();
+  return true;
+}
+/** Sorts the solids in the picture (`raw`, where they truly stand) by draft and colours them. */
+function measureDraft(raw, d = viewDoc()) {
+  draftAngleResult = analyzeDraft(raw, { ...draftAngle, partName: (pid) => partById(d, pid)?.name ?? pid });
+  view.draftAngles(draftAngleResult.byBody);
+  if (!draftHover) return;
+  // The surface last pointed at is judged anew by the direction and the limit there are now.
+  const b = view.pickBodies.find((x) => x.id === draftHover.body && x.key === draftHover.key),
+    slope = b && probeDraftAt(b.mesh, b.matrix, draftHover.point, draftHover.tri, draftAngle);
+  draftHover = slope ? { ...draftHover, ...slope, world: b.matrix ? Mat.point(b.matrix, draftHover.point) : draftHover.point } : null;
+}
+/**
+ * Turns draft angle analysis on (`{ minAngle, axis }`), updates its settings, or (`null`) turns it off.
+ * Pure display mode: never saved in the project, never in Undo, never affects STL/STEP/3MF exports.
+ * It covers whole parts, in the colours the other checks warn with: Overhangs, Thin walls, Interference and Clearance
+ * are put away, and it when one of them is opened.
+ */
+function setDraftAngle(next) {
+  if (!next) {
+    clearDraftAngleState();
+    return null;
+  }
+  const raw = shownScene(store.state.build?.bodies ?? [], viewDoc());
+  if (editor || openSheet || !raw.length) return null;
+  clearOverhangState();
+  clearThicknessState();
+  clearFitChecks();
+  draftAngle = {
+    minAngle: clampDraftAngle(next.minAngle ?? draftAngle?.minAngle ?? DEFAULT_DRAFT_ANGLE),
+    axis: normalizeDraftAxis(next.axis ?? draftAngle?.axis ?? DEFAULT_DRAFT_AXIS),
+  };
+  measureDraft(raw);
+  view.dirty();
+  renderToggles();
+  renderDraftBar();
+  return draftAngle;
+}
+/** Compact draft angle bar stacked below the other analysis bars. */
+function renderDraftBar() {
+  const bar = id('draftbar'),
+    on = !!draftAngle && !editor && !openSheet;
+  bar.hidden = !on;
+  if (!on) {
+    id('viewport').style.setProperty('--draft', '0px');
+    return;
+  }
+  // Built once while open so dragging the slider never replaces it mid-drag.
+  setHTML(
+    'draftbar',
+    `<span class="bar-group thickness-limit"><span class="bar-label">Draft</span><input id="draft-slider" type="range" min="${MIN_DRAFT_ANGLE}" max="${MAX_DRAFT_ANGLE}" step="${DRAFT_STEP}" aria-label="Minimum draft angle in degrees" title="Least draft a side wall must have (${MIN_DRAFT_ANGLE}°–${MAX_DRAFT_ANGLE}°)"><span id="draft-deg" class="thickness-mm"></span></span><span class="bar-group draft-choices"><span class="thickness-presets" role="group" aria-label="Minimum draft angle presets">${DRAFT_PRESETS.map(
+      (v) => `<button data-draft-preset="${v}" aria-pressed="false" title="Set minimum draft to ${v}°">${v}°</button>`
+    ).join('')}</span><span class="thickness-presets draft-dir" role="group" aria-label="Pull direction">${DRAFT_AXES.map(
+      (ax) => `<button data-draft-axis="${ax}" aria-pressed="false" title="${esc(PULL_DIRECTIONS[ax].hint)}">${esc(PULL_DIRECTIONS[ax].label)}</button>`
+    ).join('')}</span></span><span class="bar-group draft-meta"><span id="draft-summary" class="draft-summary" role="status">${[
+      ['undercut', 'Undercut'],
+      ['insufficient', 'Steep'],
+      ['positive', 'OK'],
+    ]
+      .map(([tier, label]) => `<span class="draft-tier ${tier}" data-draft-tier="${tier}"><i aria-hidden="true"></i>${label} <b></b></span>`)
+      .join('')}</span><button class="thickness-off" data-action="draft-off" title="Hide draft angle analysis">Off</button></span>`
+  );
+  const { minAngle, axis } = draftAngle,
+    limit = formatDraftLimit(minAngle),
+    res = draftAngleResult,
+    press = (btn, active) => {
+      btn.classList.toggle('on', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    };
+  id('draft-slider').value = String(minAngle);
+  id('draft-deg').textContent = limit;
+  for (const btn of bar.querySelectorAll('[data-draft-preset]')) press(btn, Math.abs(Number(btn.dataset.draftPreset) - minAngle) < 1e-6);
+  for (const btn of bar.querySelectorAll('[data-draft-axis]')) press(btn, btn.dataset.draftAxis === axis);
+  const means = {
+    undercut: 'Faces that lean the wrong way and lock the part in the mould',
+    insufficient: `Side walls with less than ${limit} draft, vertical ones among them`,
+    positive: `Side walls with at least ${limit} draft`,
+  };
+  for (const el of bar.querySelectorAll('[data-draft-tier]')) {
+    const tier = el.dataset.draftTier,
+      { areaMm2, share } = res[tier],
+      says = formatDraftShare(share),
+      parts = res.parts.filter((p) => p[tier].areaMm2 > 0).map((p) => `${p.name} (${formatAreaCm2(p[tier].areaMm2)})`),
+      text = el.querySelector('b');
+    if (text.textContent !== says) text.textContent = says;
+    el.classList.toggle('none', !(areaMm2 > 0));
+    el.title = `${means[tier]}, pulled along ${PULL_DIRECTIONS[axis].label}: ${formatAreaCm2(areaMm2)}, ${says} of the side faces.${tier !== 'positive' && parts.length ? ` ${parts.join(', ')}.` : ''} Flat tops and bottoms are not counted.`;
+  }
+  id('viewport').style.setProperty('--draft', `${bar.offsetHeight + 8}px`);
+}
+id('draftbar').addEventListener('input', (e) => {
+  if (e.target.id === 'draft-slider' && draftAngle) setDraftAngle({ minAngle: +e.target.value });
+});
+id('draftbar').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-draft-preset], [data-draft-axis]');
+  if (!btn || !draftAngle) return;
+  setDraftAngle(btn.dataset.draftAxis ? { axis: btn.dataset.draftAxis } : { minAngle: Number(btn.dataset.draftPreset) });
+});
 /** Clears interference inspection mode without refreshing the scene (caller refreshes if needed). */
 function clearInterferenceState() {
   if (!interference) return false;
@@ -1270,6 +1387,7 @@ async function runInterferenceCheck() {
   }
   const exploded = clearExplodeState();
   clearClearanceState();
+  clearDraftAngleState();
   const seq = ++interferenceSeq;
   interference = {
     status: 'checking',
@@ -1435,6 +1553,7 @@ async function runClearanceCheck(minMm = clearance?.minMm ?? DEFAULT_CLEARANCE_M
   }
   const exploded = clearExplodeState();
   clearInterferenceState();
+  clearDraftAngleState();
   const seq = ++clearanceSeq,
     show = (next) => {
       clearance = { minMm, pairs: [], unchecked: [], solids: raw.length, activeIndex: null, error: '', ...next };
@@ -1924,7 +2043,7 @@ id('printbedbar').addEventListener('keydown', (e) => {
   if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
 });
 // These bars are as high as their content and the room make them: what stands under them follows.
-for (const name of ['thickness', 'com', 'interference', 'clearance', 'printbed'])
+for (const name of ['thickness', 'draft', 'com', 'interference', 'clearance', 'printbed'])
   new ResizeObserver(() => {
     const h = id(name + 'bar').offsetHeight;
     id('viewport').style.setProperty('--' + name, h ? `${h + 8}px` : '0px');
@@ -1953,6 +2072,7 @@ function looking() {
     ...(explode !== null && !editor ? { explode } : {}),
     ...(overhang && !editor && !openSheet ? { overhang: { angle: overhang.angle, axis: overhang.axis } } : {}),
     ...(thickness && !editor && !openSheet ? { thickness: { min_mm: thickness.minMm } } : {}),
+    ...(draftAngle && !editor && !openSheet ? { draft: { min_angle_deg: draftAngle.minAngle, axis: draftAngle.axis } } : {}),
     ...(clearance ? { clearance: { min_mm: clearance.minMm } } : {}),
     ...(balance ? { center_of_mass: true } : {}),
     ...(printbed && !editor && !openSheet ? { printbed: { volume: printbed.volume, model: printbed.model, fits: printbed.fits, over: printbed.over } } : {}),
@@ -2596,7 +2716,11 @@ function refreshScene({ animating = false } = {}) {
       view.overhangs(overhangResult.byBody);
       renderOverhangBar();
     }
-    if (thicknessHover) thicknessHover = null;
+    if (draftAngle && !editor && !openSheet) {
+      measureDraft(raw, d);
+      renderDraftBar();
+    }
+    clearSurfaceHover();
     view.origin(originM ? explodeMatrix(selectedPart, originM) : null);
     return;
   }
@@ -2610,6 +2734,7 @@ function refreshScene({ animating = false } = {}) {
   if (explode !== null && !can) clearExplodeState();
   if (overhang && !canOverhang) clearOverhangState();
   if (thickness && !canThickness) clearThicknessState();
+  if (draftAngle && !canThickness) clearDraftAngleState();
   if (interference && !canInterfere) clearInterferenceState();
   if (clearance && !canClearance(raw)) clearClearanceState();
   if (printbed && !canPrintbed(raw)) clearPrintbedState();
@@ -2617,6 +2742,7 @@ function refreshScene({ animating = false } = {}) {
   if (id('explode').hidden !== !can) id('explode').hidden = !can;
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
   if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
+  if (id('draft').hidden !== !canThickness) id('draft').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
   id('clearance').hidden = !canClearance(raw);
   if (id('printbed').hidden !== !canPrintbed(raw)) id('printbed').hidden = !canPrintbed(raw);
@@ -2649,12 +2775,14 @@ function refreshScene({ animating = false } = {}) {
     thicknessHover = null;
     view.thickness(null);
   }
+  if (draftAngle) measureDraft(raw, d);
   view.origin(originM ? explodeMatrix(selectedPart, originM) : null);
   renderSectionBar(); // the slider reaches over the model as it is now
   renderExplodeBar();
   renderJointBar();
   renderOverhangBar();
   renderThicknessBar();
+  renderDraftBar();
   if (balance) setBalance(canPrintbed(raw) ? measureBalance() : null);
   renderInterferenceBar();
   if (clearance) renderClearanceBar();
@@ -2882,7 +3010,7 @@ function modelClick(p, e) {
     return;
   }
   if (!hit) {
-    clearThicknessHover();
+    clearSurfaceHover();
     if (selection.length) id('context-note').textContent = ''; // what it says is of what was chosen
     selection = [];
     pointed = null;
@@ -2914,7 +3042,7 @@ function modelClick(p, e) {
     selectedPart = b.part;
     refreshScene();
   }
-  if (!draft) updateThicknessHover(p, hit, e.altKey, seatCam);
+  if (!draft) updateSurfaceHover(p, hit, e.altKey, seatCam);
   view.select(selection);
   view.dirty();
   renderBrowser();
@@ -4035,6 +4163,7 @@ store.subscribe((state) => {
     if (clearExplodeState()) refreshScene();
     if (clearOverhangState()) refreshScene();
     if (clearThicknessState()) refreshScene();
+    if (clearDraftAngleState()) refreshScene();
     setBalance(null);
     clearPrintbedState();
     clearFitChecks();
@@ -4112,19 +4241,21 @@ store.subscribe((state) => {
 });
 function enterSketch(plane, existing = null) {
   if (editor || draft || mover) return;
+  if (anim) stopAnimation(true); // first: it draws the scene again, which offers the checks hidden below
   colouring = false;
   if (explode !== null) setExplode(null);
   if (overhang) setOverhang(null);
   id('overhangs').hidden = true;
   if (thickness) setThickness(null);
   id('thickness').hidden = true;
+  setDraftAngle(null);
+  id('draft').hidden = true;
   clearFitChecks();
   id('interference').hidden = id('clearance').hidden = true;
   clearPrintbedState();
   id('printbed').hidden = true;
   setBalance(null);
   id('com').hidden = true;
-  if (anim) stopAnimation(true);
   let doc = store.state.doc,
     feature,
     index,
@@ -5687,6 +5818,19 @@ const actions = {
       }
     }
   },
+  draft: () => {
+    if (draftAngle) setDraftAngle(null);
+    else {
+      if (openSheet) showSheet(null);
+      if (setDraftAngle({ minAngle: DEFAULT_DRAFT_ANGLE, axis: DEFAULT_DRAFT_AXIS })) {
+        toast(`Draft angles for a mould. Green has enough draft, amber is too steep, red is an undercut; ${byFinger ? 'tap a surface' : 'hover over the model'} for degrees.`);
+      }
+    }
+  },
+  'draft-off': () => {
+    setDraftAngle(null);
+    view.canvas.focus({ preventScroll: true });
+  },
   'thickness-off': () => {
     setThickness(null);
     view.canvas.focus({ preventScroll: true });
@@ -6560,7 +6704,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'thickness', 'thickness-off', 'interference-off', 'clearance-off', 'printbed', 'printbed-off', 'com', 'com-off'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'thickness', 'thickness-off', 'draft', 'draft-off', 'interference-off', 'clearance-off', 'printbed', 'printbed-off', 'com', 'com-off'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -6920,6 +7064,7 @@ function showSheet(drawingId) {
   if (next && anim) stopAnimation(false);
   if (next && overhang) clearOverhangState();
   if (next && thickness) clearThicknessState();
+  if (next) clearDraftAngleState();
   if (next) clearFitChecks();
   if (next) clearPrintbedState();
   if (next) setBalance(null);
@@ -6937,6 +7082,7 @@ function showSheet(drawingId) {
     canInterfere = !alone && !editor && !draft && !openSheet && canCheckInterference(rawSheet);
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
   if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
+  if (id('draft').hidden !== !canThickness) id('draft').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
   id('clearance').hidden = !canClearance(rawSheet);
   if (id('printbed').hidden !== !canPrintbed(rawSheet)) id('printbed').hidden = !canPrintbed(rawSheet);
@@ -6945,6 +7091,7 @@ function showSheet(drawingId) {
   renderJointBar();
   renderOverhangBar();
   renderThicknessBar();
+  renderDraftBar();
   renderBrowser();
 }
 /** Runs a command for the person; says why when it is refused. */
@@ -7749,6 +7896,9 @@ const api = createCommands({
   setSection,
   setXray,
   setThickness,
+  setDraftAngle,
+  /** The solids in the picture where the project has them, for check_draft: Show alone limits it to that part. */
+  draftSolids: () => printedScene(),
   /** The solids in the picture where the project has them, for check_clearance. With a dialog open the picture is of
    *  what is not made yet: then none, and the kernel takes the visible ones of the project. */
   clearanceSolids: () => (draft || sketchSession ? undefined : solidsToCompare(printedScene())),
@@ -8576,6 +8726,16 @@ window.corecad = {
   /** Live local wall thickness under the pointer while Thin walls is active, or null. */
   get thicknessHover() {
     return structuredClone(thicknessHover);
+  },
+  /** Live draft angle analysis summary, or null when off. */
+  get draftAngle() {
+    if (!draftAngle || !draftAngleResult) return null;
+    const { byBody, ...summary } = draftAngleResult;
+    return { ...structuredClone(summary), bodyCount: byBody.size };
+  },
+  /** The draft angle under the pointer while Draft is active, or null. */
+  get draftHover() {
+    return structuredClone(draftHover);
   },
   /** The print bed as it is shown, or null when off. */
   get printbed() {

@@ -83,12 +83,15 @@ What it does:
 - **Clearance** lists the visible parts closer to each other than a printing
   gap (0.2 mm unless chosen), and shows where. An agent asks with
   [`check_clearance`](COMMANDS.md#the-commands).
+- **Draft** colours every surface by its draft angle against a pull direction,
+  for casting, injection moulding and vacuum forming. An agent asks with
+  [`check_draft`](COMMANDS.md#draft-angles-for-a-mould).
 - **Parts list / BOM** under **Export** gives the visible parts, local
   dimensions, colours, volume, area and mass. Each material has a subtotal.
   The list is available as CSV and through [`get_bom`](COMMANDS.md#parts-list-and-materials).
-- **For an agent**: 76 commands behind `window.corecad.run`, 84 where the page has a store
+- **For an agent**: 77 commands behind `window.corecad.run`, 85 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 85 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 86 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -2674,3 +2677,21 @@ Verification: `test/clearance.test.html` (known gaps, contact, shafts in
 bores, a turned part, the Engine), `tools/e2e_clearance.py` (the page at
 1440 × 900, 844 × 390 and 390 × 844 in both themes), and the API and bridge
 tests, including the cloud tab.
+
+## Draft angles for a mould (2026-12-27)
+
+**Draft** beside Thin walls sorts every surface of the visible parts by how
+much it leans away from the direction the part is pulled out of its mould
+(`+Z`, `−Z`, `+Y` or `+X`). Green has at least the chosen draft (0.5° to 10°,
+2° from the start), amber is steeper or vertical, red is an undercut. Flat
+tops and bottoms stay grey. The mouse, or a finger, gives the angle of the
+surface it points at. `check_draft` gives an agent the areas per part.
+
+A curved face is cut along the limits, so a lying cylinder has its narrow
+steep band where it is, however coarse the mesh. While Draft is on the parts
+are plain grey, since a green part would read as one with enough draft.
+
+Verification: `test/draft.test.html` (known angles, a turned part, cylinders
+of 12 to 90 strips, a cone at its limit), `tools/e2e_draft.py` (the Engine and
+solids of known angles, both themes, 1440 × 900, 844 × 390 and 390 × 844),
+and the API and bridge tests, including the cloud tab.

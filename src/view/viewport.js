@@ -45,9 +45,6 @@ export function createViewport(host, callbacks = {}) {
     overhangMap = null, // overhang analysis: Map<bodyId, Uint32Array> of flagged triangle indices, or null
     overhangCache = new Map(), // bodyId -> { mesh, geo, mat, meshRef, indexBuf, indexAttr, count } for zero-upload updates
     overhangStyle = null, // { xr, cut, color } matching overhangCache materials
-    thicknessMap = null, // wall thickness analysis: Map<bodyId, { critical: Uint32Array, warning: Uint32Array }>, or null
-    thicknessCache = new Map(), // `${bodyId}:${tier}` -> { mesh, geo, mat, meshRef, indexBuf, indexAttr, count }
-    thicknessStyle = null, // { xr, cut, critColor, warnColor } matching thicknessCache materials
     bed = null, // a printer's build volume under the model: { lo, hi, over: [x, y, z] }, or null
     bedKey = '', // the bed that bedGroup holds
     balance = null, // center of mass, plumb line and support in world coordinates
@@ -61,7 +58,7 @@ export function createViewport(host, callbacks = {}) {
     lamp = null, // the light of a room, for a headset: from above, and it stays when the model is turned
     queued = false;
   // world: everything of the model, in mm. On the screen it stands where it is; in a headset it is stood in the room.
-  let T, renderer, scene, camera, solids, overhangGroup, thicknessGroup, highlights, toolGroup, interferenceGroup, bedGroup, cuts, clipPlane, modelClip, world, marks, xr;
+  let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, interferenceGroup, bedGroup, cuts, clipPlane, modelClip, world, marks, xr;
   let xrMenu = [], // what the headset has besides the model, as the page says it: the switches of its plate,
     xrJoints = []; // and the joints that have handles there
   /** How the model is looked into. Neither while a sketch is drawn: there the plane of the sketch is what is looked at. */
@@ -69,6 +66,9 @@ export function createViewport(host, callbacks = {}) {
     through = () => seeThrough && !frame,
     interferenceDim = () => !frame && interferenceItems.length > 0,
     clearancePair = () => (frame || !clearance ? '' : `${clearance.bodyA} ${clearance.bodyB}`),
+    /** With draft angles shown the solids are plain grey: a part of its own green or red would read as an answer. */
+    plain = () => !frame && !!draftLayer.map,
+    bodyColor = (b) => (plain() ? 0xc3cccf : b.color ?? (b.chosen ? 0xa8d2c8 : b.instance ? 0xb9c4d6 : 0xbac8ca)),
     clips = () => (active() ? [clipPlane] : null);
   function aim() {
     // three.js draws where normal.p + constant >= 0; the plane is asked for in the scene's space, and in a
@@ -174,6 +174,7 @@ export function createViewport(host, callbacks = {}) {
       solidMeta.xr === through() &&
       solidMeta.dimmed === interferenceDim() &&
       solidMeta.pair === clearancePair() &&
+      solidMeta.plain === plain() &&
       solidMeta.cut === !!active() &&
       solidMeta.list.length === bs.length &&
       solids.children.length === bs.length * 2 &&
@@ -197,6 +198,7 @@ export function createViewport(host, callbacks = {}) {
             xr,
             dimmed,
             pair,
+            plain: plain(),
             cut: !!active(),
             list: bodies.map((b) => ({ key: b.key, mesh: b.mesh, color: b.color ?? null, chosen: !!b.chosen, instance: !!b.instance, faces: faceSig(b.faceColors) })),
           }
@@ -206,11 +208,11 @@ export function createViewport(host, callbacks = {}) {
       // Painted faces (b.faceColors: face number -> colour) are drawn through a colour for every vertex:
       // each face has vertices of its own.
       const g0 = geometry(b.mesh),
-        tint = (c) => (b.chosen ? c.lerp(new T.Color(0x35b89f), 0.18) : c),
-        base = b.color ? tint(new T.Color(b.color)) : new T.Color(b.chosen ? 0xa8d2c8 : b.instance ? 0xb9c4d6 : 0xbac8ca),
+        tint = (c) => (b.chosen && !plain() ? c.lerp(new T.Color(0x35b89f), 0.18) : c),
+        base = b.color ? tint(new T.Color(bodyColor(b))) : new T.Color(bodyColor(b)),
         // the two parts of a clearance have a colour each, and the others stand back
         side = pair ? [clearance.bodyA, clearance.bodyB].indexOf(b.id) : -1,
-        painted = b.faceColors?.size > 0 && side < 0;
+        painted = b.faceColors?.size > 0 && side < 0 && !plain();
       if (painted) {
         const colors = new Float32Array(b.mesh.positions.length),
           I = b.mesh.indices;
@@ -295,7 +297,7 @@ export function createViewport(host, callbacks = {}) {
     }
     buildCut();
     buildOverhangs();
-    buildThickness();
+    for (const layer of tierLayers) buildTiers(layer);
     buildInterference();
     dirty();
   }
@@ -304,12 +306,6 @@ export function createViewport(host, callbacks = {}) {
     if (overhangGroup) free(overhangGroup);
     overhangCache.clear();
     overhangStyle = null;
-  }
-  /** Clears and disposes all cached wall-thickness meshes and GPU buffers. */
-  function clearThickness() {
-    if (thicknessGroup) free(thicknessGroup);
-    thicknessCache.clear();
-    thicknessStyle = null;
   }
   function sameIndices(buf, count, idx) {
     if (count !== idx.length) return false;
@@ -412,49 +408,44 @@ export function createViewport(host, callbacks = {}) {
       }
     }
   }
-  /** Highlights thin-wall triangles in two severity tiers (critical crimson, warning amber) directly over solids,
-   *  respecting Section clips, X-ray and theme, reusing GPU buffers across threshold drags and Animate frames. */
-  function buildThickness() {
-    if (!T || !thicknessGroup) return;
-    if (!thicknessMap || frame) {
-      clearThickness();
+  /** The coloured surfaces of an analysis drawn over the solids: each tier of a body has triangles of its own.
+   *  A layer is { map: Map<bodyId, { [tier]: { positions, normals } }> | null, cache, style, group, tiers() }. */
+  const tierLayer = (tiers) => ({ map: null, cache: new Map(), style: '', group: null, tiers });
+  function clearTiers(layer) {
+    if (layer.group) free(layer.group);
+    layer.cache.clear();
+    layer.style = '';
+  }
+  /** Draws a layer, respecting Section clips, X-ray and theme, and reusing GPU buffers across slider drags and Animate. */
+  function buildTiers(layer) {
+    const { group, cache } = layer;
+    if (!T || !group) return;
+    if (!layer.map || frame) {
+      clearTiers(layer);
       return;
     }
     const xr = through(),
-      hasCut = !!active(),
-      critColor = shade(0xd91f48, 0xff476f),
-      warnColor = shade(0xe88b14, 0xffae34);
-    if (
-      thicknessStyle &&
-      (thicknessStyle.xr !== xr ||
-        thicknessStyle.cut !== hasCut ||
-        thicknessStyle.critColor !== critColor ||
-        thicknessStyle.warnColor !== warnColor)
-    ) {
-      clearThickness();
-    }
-    thicknessStyle = { xr, cut: hasCut, critColor, warnColor };
+      tiers = layer.tiers(),
+      style = JSON.stringify([xr, !!active(), tiers.map((t) => t.color)]);
+    if (layer.style && layer.style !== style) clearTiers(layer);
+    layer.style = style;
 
-    const tiers = [
-      { key: 'critical', color: critColor, emissive: shade(0x700a24, 0x8f1232), renderOrder: 4, offset: 0.35 },
-      { key: 'warning', color: warnColor, emissive: shade(0x733e00, 0x8a4d06), renderOrder: 3, offset: 0.4 },
-    ];
     const alive = new Set();
 
     for (const b of bodies) {
-      const rec = thicknessMap.get(b.id);
+      const rec = layer.map.get(b.id);
       for (const tier of tiers) {
         const chunk = rec?.[tier.key],
           pos = chunk?.positions,
           nor = chunk?.normals,
           vertCount = pos?.length ? (pos.length / 3) | 0 : 0,
           cacheKey = `${b.id}:${tier.key}`;
-        let entry = thicknessCache.get(cacheKey);
+        let entry = cache.get(cacheKey);
         if (entry && entry.meshRef !== b.mesh) {
-          thicknessGroup.remove(entry.mesh);
+          group.remove(entry.mesh);
           entry.geo.dispose();
           entry.mat.dispose();
-          thicknessCache.delete(cacheKey);
+          cache.delete(cacheKey);
           entry = null;
         }
         if (!entry) {
@@ -490,8 +481,8 @@ export function createViewport(host, callbacks = {}) {
           const mesh = new T.Mesh(geo, mat);
           mesh.userData.bodyId = b.id;
           mesh.renderOrder = tier.renderOrder;
-          thicknessGroup.add(place(mesh, b.matrix));
-          thicknessCache.set(cacheKey, { mesh, geo, mat, meshRef: b.mesh, posBuf, norBuf, posAttr, norAttr, vertCount, srcRef: pos });
+          group.add(place(mesh, b.matrix));
+          cache.set(cacheKey, { mesh, geo, mat, meshRef: b.mesh, posBuf, norBuf, posAttr, norAttr, vertCount, srcRef: pos });
           alive.add(cacheKey);
           continue;
         }
@@ -527,15 +518,37 @@ export function createViewport(host, callbacks = {}) {
       }
     }
 
-    for (const [cacheKey, entry] of thicknessCache) {
+    for (const [cacheKey, entry] of cache) {
       if (!alive.has(cacheKey)) {
-        thicknessGroup.remove(entry.mesh);
+        group.remove(entry.mesh);
         entry.geo.dispose();
         entry.mat.dispose();
-        thicknessCache.delete(cacheKey);
+        cache.delete(cacheKey);
       }
     }
   }
+  function showTiers(layer, map) {
+    const next = map ?? null,
+      was = plain();
+    if (layer.map === next) return;
+    layer.map = next;
+    if (was !== plain()) {
+      buildSolids(); // and the layers with them
+      highlightsNow();
+    } else buildTiers(layer);
+    dirty();
+  }
+  // Polygon offsets lie between the solid faces (1) and their edge lines (0), so the edges stay crisp.
+  const thinLayer = tierLayer(() => [
+      { key: 'critical', color: shade(0xd91f48, 0xff476f), emissive: shade(0x700a24, 0x8f1232), renderOrder: 4, offset: 0.35 },
+      { key: 'warning', color: shade(0xe88b14, 0xffae34), emissive: shade(0x733e00, 0x8a4d06), renderOrder: 3, offset: 0.4 },
+    ]),
+    draftLayer = tierLayer(() => [
+      { key: 'undercut', color: shade(0xe0482c, 0xf26444), emissive: shade(0x6e1808, 0x85210e), renderOrder: 4, offset: 0.6 },
+      { key: 'insufficient', color: shade(0xe88b14, 0xffae34), emissive: shade(0x733e00, 0x8a4d06), renderOrder: 3, offset: 0.6 },
+      { key: 'positive', color: shade(0x35a06a, 0x4fc088), emissive: shade(0x0c3d24, 0x14502f), renderOrder: 2, offset: 0.6 },
+    ]),
+    tierLayers = [thinLayer, draftLayer];
   /** The plate and the frame of the build volume (printbed.js), whole even where the model is cut open. */
   function buildBed() {
     if (!T) return;
@@ -670,7 +683,7 @@ export function createViewport(host, callbacks = {}) {
         new T.PlaneGeometry(size, size),
         new T.MeshBasicMaterial({
           // the body's own colour, darker: material that was cut through
-          color: new T.Color(b.color ?? (b.chosen ? 0xa8d2c8 : b.instance ? 0xb9c4d6 : 0xbac8ca)).multiplyScalar(0.55),
+          color: new T.Color(bodyColor(b)).multiplyScalar(0.55),
           side: T.DoubleSide,
           stencilWrite: true,
           stencilRef: 0,
@@ -720,9 +733,10 @@ export function createViewport(host, callbacks = {}) {
           g,
           sharp(
             new T.MeshBasicMaterial({
-              color,
+              // over draft angles a face is only lifted: an orange or a green one would read as another answer
+              color: plain() ? 0xffffff : color,
               transparent: true,
-              opacity: 0.35,
+              opacity: !plain() ? 0.35 : h === hover ? 0.2 : 0.35,
               side: T.DoubleSide,
               depthWrite: false,
               polygonOffset: true,
@@ -1167,10 +1181,10 @@ export function createViewport(host, callbacks = {}) {
           place(solids.children[2 * i], bodies[i].matrix);
           place(solids.children[2 * i + 1], bodies[i].matrix);
         }
-        if (overhangGroup?.children.length || thicknessGroup?.children.length) {
+        const coloured = [overhangGroup, ...tierLayers.map((l) => l.group)].flatMap((g) => g?.children ?? []);
+        if (coloured.length) {
           const byId = new Map(bodies.map((b) => [b.id, b.matrix]));
-          if (overhangGroup?.children.length) for (const c of overhangGroup.children) place(c, byId.get(c.userData.bodyId));
-          if (thicknessGroup?.children.length) for (const c of thicknessGroup.children) place(c, byId.get(c.userData.bodyId));
+          for (const c of coloured) place(c, byId.get(c.userData.bodyId));
         }
         buildCut();
       } else buildSolids();
@@ -1217,13 +1231,9 @@ export function createViewport(host, callbacks = {}) {
       dirty();
     },
     /** Highlights thin-wall triangles per body id (`Map<string, { critical, warning }>`), or null to hide. */
-    thickness(map) {
-      const next = map ?? null;
-      if (thicknessMap === next) return;
-      thicknessMap = next;
-      buildThickness();
-      dirty();
-    },
+    thickness: (map) => showTiers(thinLayer, map),
+    /** Colours surfaces by draft per body id (`Map<string, { positive, insufficient, undercut }>`), or null to hide. */
+    draftAngles: (map) => showTiers(draftLayer, map),
     /** Highlights interference overlap solids in bright red while dimming other bodies translucent. */
     interference(items, focus = null) {
       const next = Array.isArray(items) ? items : [],
@@ -1329,13 +1339,13 @@ export function createViewport(host, callbacks = {}) {
         view = { ...M.lookAtFrame(view, f), ortho: true };
         if (box) view = M.fitInPlane(view, vp, f, box);
       }
-      if (cut || seeThrough || interferenceItems.length || clearance) {
+      if (cut || seeThrough || interferenceItems.length || clearance || draftLayer.map) {
         // neither is shown while a sketch is drawn
         buildSolids();
         highlightsNow();
       } else {
         if (overhangMap || overhangCache.size) buildOverhangs();
-        if (thicknessMap || thicknessCache.size) buildThickness();
+        for (const layer of tierLayers) if (layer.map || layer.cache.size) buildTiers(layer);
       }
       buildBed();
       dirty();
@@ -1428,7 +1438,7 @@ export function createViewport(host, callbacks = {}) {
       scene.add(lamp);
       solids = new T.Group();
       overhangGroup = new T.Group();
-      thicknessGroup = new T.Group();
+      for (const layer of tierLayers) layer.group = new T.Group();
       highlights = new T.Group();
       toolGroup = new T.Group();
       interferenceGroup = new T.Group();
@@ -1436,7 +1446,7 @@ export function createViewport(host, callbacks = {}) {
       cuts = new T.Group();
       marks = new T.Group();
       world = new T.Group();
-      world.add(bedGroup, solids, overhangGroup, thicknessGroup, cuts, highlights, toolGroup, interferenceGroup, marks);
+      world.add(bedGroup, solids, overhangGroup, ...tierLayers.map((l) => l.group), cuts, highlights, toolGroup, interferenceGroup, marks);
       scene.add(world);
       xr = createXR({
         T,

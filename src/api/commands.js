@@ -39,6 +39,7 @@ import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
 import { sectionText } from '../view/section.js';
 import { MIN_WALL_MM, MAX_WALL_MM, DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
+import { MIN_DRAFT_ANGLE, MAX_DRAFT_ANGLE, DEFAULT_DRAFT_ANGLE, DEFAULT_DRAFT_AXIS, DRAFT_AXES, DRAFT_TIERS, isDraftAxis, normalizeDraftAxis, analyzeDraft } from '../view/draft.js';
 import { DEFAULT_CLEARANCE_MM, MIN_CLEARANCE_MM, MAX_CLEARANCE_MM, validClearance } from '../view/clearance.js';
 import { analyzeBalance } from '../view/com.js';
 import { billOfMaterials } from '../doc/bom.js';
@@ -100,7 +101,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'check_draft', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -128,6 +129,15 @@ export const TOOLS = [
     {
       min_mm: numb(`Minimum wall thickness threshold in mm (default ${DEFAULT_WALL_MM}; common printing limits: 0.8, 1.2, 1.6 or 2.0; must be ${MIN_WALL_MM}–${MAX_WALL_MM} mm when show is true).`),
       show: bool(`true: show Thin walls highlighting in the 3D view at this threshold (requires min_mm in ${MIN_WALL_MM}–${MAX_WALL_MM} mm). false: hide it. Left out: measure without changing the view.`),
+    }
+  ),
+  tool(
+    'check_draft',
+    'Checks the draft angles of the visible solids for casting, injection moulding or vacuum forming: how far each surface leans away from the direction the part is pulled out of its mould. draft = asin(outward normal · pull) in degrees: 0 is a vertical wall, negative an undercut that locks the part in. Returns area and share of the side faces that are positive (at least min_angle_deg), insufficient (too steep, vertical ones among them) and undercut, the lowest angle, and the same for each part. Flat tops and bottoms are left out as neutral, also the ceiling of a pocket from below. For a two-part mould check each half with its own pull. Optionally shows the colours in the 3D view. Never modifies the model.',
+    {
+      axis: str(`The direction the part is pulled out of the mould, in space (default ${DEFAULT_DRAFT_AXIS}).`, { enum: [...DRAFT_AXES] }),
+      min_angle_deg: numb(`The least draft a side wall must have, in degrees (default ${DEFAULT_DRAFT_ANGLE}; common: 1, 2, 3 or 5; above 0 and below 90, ${MIN_DRAFT_ANGLE}–${MAX_DRAFT_ANGLE} when show is true).`),
+      show: bool('true: show Draft in the 3D view with this direction and angle. false: hide it. Left out: measure without changing the view.'),
     }
   ),
   tool(
@@ -1839,6 +1849,39 @@ export function createCommands(app) {
           coarse: p.coarse,
           sample_mm: round(p.sampleMm, 2),
         })),
+      };
+    },
+    async check_draft(a) {
+      await settled();
+      const minAngle = a.min_angle_deg === undefined ? DEFAULT_DRAFT_ANGLE : positive(a.min_angle_deg, 'min_angle_deg');
+      if (minAngle >= 90) throw Error('"min_angle_deg" must be below 90.');
+      if (a.axis !== undefined && !isDraftAxis(a.axis)) throw Error(`"axis" is one of ${DRAFT_AXES.join(', ')}.`);
+      if (a.show !== undefined && typeof a.show !== 'boolean') throw Error('"show" must be true or false.');
+      if (a.show === true && (minAngle < MIN_DRAFT_ANGLE || minAngle > MAX_DRAFT_ANGLE)) {
+        throw Error(`Cannot show Draft for min_angle_deg=${minAngle}: the 3D view supports ${MIN_DRAFT_ANGLE}–${MAX_DRAFT_ANGLE}° (omit "show" to check any angle).`);
+      }
+      const d = doc(),
+        axis = normalizeDraftAxis(a.axis ?? DEFAULT_DRAFT_AXIS),
+        visible = app.draftSolids?.() ?? sceneOf(d, store.state.build?.bodies ?? [], usedUp()),
+        res = analyzeDraft(visible, { minAngle, axis, partName: (pid) => partById(d, pid)?.name ?? pid }),
+        numbers = (x) => ({
+          lowest_draft_deg: x.lowestDeg === null ? null : round(x.lowestDeg, 3),
+          ...Object.fromEntries(DRAFT_TIERS.map((t) => [t, { area_mm2: round(x[t].areaMm2, 3), share: round(x[t].share, 4) }])),
+          side_area_mm2: round(x.sideAreaMm2, 3),
+          neutral_area_mm2: round(x.neutralAreaMm2, 3),
+        });
+      let shown = false;
+      if (a.show === true) shown = !!app.setDraftAngle?.({ minAngle, axis });
+      else if (a.show === false) app.setDraftAngle?.(null);
+      return {
+        axis,
+        min_angle_deg: round(minAngle, 4),
+        has_undercuts: res.undercut.areaMm2 > 0,
+        has_insufficient_draft: res.insufficient.areaMm2 > 0,
+        ...numbers(res),
+        checked_solids: visible.length,
+        ...(a.show !== undefined ? { shown } : {}),
+        parts: res.parts.map((p) => ({ part: p.part, name: p.name, ...numbers(p) })),
       };
     },
     async add_drawing(a) {

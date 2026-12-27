@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
-COMMANDS = ('get_state get_selection measure check_interference check_clearance check_thickness center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
+COMMANDS = ('get_state get_selection measure check_interference check_clearance check_thickness check_draft center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
@@ -1354,6 +1354,27 @@ def run(p, url='index.html?test=1'):
     fails('check_thickness', 'positive number', min_mm=0)
     call('load_document', document=th_before)
     step('check_thickness: thick block vs 0.9 mm shell across thresholds, per-part stats and show toggle')
+
+    # ---- draft angles for a mould: upright walls, and a 45 degree chamfer that is an undercut pulled the other way
+    dr_before = call('get_document')
+    call('new_document', name='Draft API')
+    p_plain = block('Plain', [30, 30, 20])
+    p_edge = block('Edge', [30, 30, 20], position=[60, 0, 0])
+    call('chamfer', edges={'on': 'top', 'kind': 'line', 'part': p_edge}, distance=2)
+    dr = call('check_draft')
+    assert dr['axis'] == '+Z' and dr['min_angle_deg'] == 2 and dr['checked_solids'] == 2 and not dr['has_undercuts'] and dr['has_insufficient_draft'], dr
+    by_name = {x['name']: x for x in dr['parts']}
+    assert by_name['Plain']['insufficient'] == {'area_mm2': 2400, 'share': 1} and by_name['Plain']['neutral_area_mm2'] == 1800, by_name
+    near(by_name['Edge']['positive']['area_mm2'], 4 * 28 * 2 * math.sqrt(2), .01, 'the chamfers')
+    down = call('check_draft', axis='-Z', min_angle_deg=5, show=True)
+    near(down['lowest_draft_deg'], -45, 1e-3, 'the chamfers from below')
+    assert down['has_undercuts'] and down['shown'] and call('get_selection')['looking']['draft'] == {'min_angle_deg': 5, 'axis': '-Z'}, down
+    assert not call('check_draft', show=False)['shown'] and 'draft' not in call('get_selection')['looking']
+    fails('check_draft', '3D view supports', min_angle_deg=30, show=True)
+    fails('check_draft', 'positive number', min_angle_deg=0)
+    fails('check_draft', '"axis" is one of', axis='-X')
+    call('load_document', document=dr_before)
+    step('check_draft: upright walls, chamfers from above and below, show and refusals')
 
     # ---- drawings: a sheet with views of a part, dimensions measured from the model, a PDF
     was = call('get_document')

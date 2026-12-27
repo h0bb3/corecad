@@ -534,6 +534,26 @@ Omit `show` to leave the view alone. `show: true` draws the center,
 plumb line and footprint. `show: false` hides them. Both return `shown`
 with the resulting state, always false without a 3D view.
 
+## Draft angles for a mould
+
+`check_draft` sorts the surfaces of the visible solids by how much they lean
+away from the direction a part is pulled out of its mould: `axis`, one of
+`+Z` (if left out), `-Z`, `+Y` and `+X`. The angle is `asin(normal · pull)`:
+0° is an upright wall. **Show alone** limits it to that part or group.
+
+- `positive`, `insufficient` and `undercut` each give `area_mm2` and its
+  `share` of the side faces. `min_angle_deg` (2 if left out) divides the
+  first two. An undercut leans the wrong way and locks the part in.
+- `neutral_area_mm2` is flat tops and bottoms, within about 1.8° of the
+  parting plane. They are in none of the shares. The ceiling of a pocket
+  from below counts as one, though it cannot be made from above.
+- `lowest_draft_deg` is the worst angle, and `parts` has the same for each.
+
+Check each half of a two-part mould with its own `axis`: what is an undercut
+from above is often positive from below. `show: true` colours the parts in
+the 3D view, for 0.5° to 10°; `show: false` hides that. `shown` says which,
+always false without a 3D view.
+
 ## Named numbers: sizes that follow each other
 
 A tablet stands in a holder by its tail; the holder's socket is the tail
@@ -1153,6 +1173,7 @@ Arguments in brackets are optional.
 | `check_interference` | - | Checks visible assembled solids (including current joint positions, independent of Explode) for volumetric overlap above 0.001 mm³; returns each colliding pair, overlap volume in mm³ and world bounding box. |
 | `check_clearance` | [min_mm] | Finds visible solids closer to each other than `min_mm` (0.01 to 10, default 0.2 mm), which fuse when printed in place. Returns the pairs, tightest first: `status` (`overlap`, `touching` or `tight`), `distance_mm` on the true curved surfaces and the nearest points `point_a` and `point_b` in world mm. A gap of `min_mm` itself passes. Parts are measured where the project has them, as by `check_interference`: neither Explode nor a paused Animate moves them. `approximate: true` marks a distance measured on the display mesh, and `unchecked` lists pairs that could not be compared. |
 | `check_thickness` | [min_mm], [show] | Checks local wall thickness of visible solids for 3D printing (default 1.2 mm); returns minimum measured thickness, thin surface area and share (critical < 50% vs warning), per-part results, and optionally toggles Thin walls in the 3D view. |
+| `check_draft` | [axis], [min_angle_deg], [show] | Checks the [draft angles](#draft-angles-for-a-mould) of visible solids against the direction they are pulled out of a mould: area and share that is `positive`, `insufficient` or `undercut`, the lowest angle, and the same per part. |
 | `center_of_mass` | [show] | Reports [center of mass and balance](#center-of-mass-and-balance) for the visible assembly, with signed margin in mm. |
 | `get_bom` | - | Lists [visible parts and material totals](#parts-list-and-materials) at 100% infill. |
 | `get_document` | - | The whole project as JSON, as Save writes it. |

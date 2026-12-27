@@ -1,0 +1,175 @@
+<!doctype html><meta charset="utf-8"><title>Draft angle analysis</title><script type="module">
+import { test, eq, ok, near, run } from './harness.js';
+import {
+  DRAFT_AXES,
+  DEFAULT_DRAFT_ANGLE,
+  clampDraftAngle,
+  normalizeDraftAxis,
+  isDraftAxis,
+  classifyDraft,
+  analyzeDraft,
+  probeDraftAt,
+  formatDraftDeg,
+  formatDraftShare,
+} from '../src/view/draft.js';
+
+const RAD = Math.PI / 180;
+/** Flat four-cornered faces, anticlockwise from outside, with their own normals. */
+function meshOf(quads) {
+  const pos = [],
+    nor = [],
+    idx = [];
+  for (const q of quads) {
+    const at = pos.length / 3,
+      u = q[1].map((v, i) => v - q[0][i]),
+      w = q[2].map((v, i) => v - q[0][i]),
+      n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]],
+      l = Math.hypot(...n);
+    for (const p of q) {
+      pos.push(...p);
+      nor.push(...n.map((v) => v / l));
+    }
+    idx.push(at, at + 1, at + 2, at, at + 2, at + 3);
+  }
+  return { positions: new Float32Array(pos), normals: new Float32Array(nor), indices: new Uint32Array(idx) };
+}
+/** A 20 × 20 × h block whose four sides lean `deg` inward as they rise. */
+function tapered(deg, h = 10, a = 10) {
+  const b = a - h * Math.tan(deg * RAD),
+    lo = [[-a, -a, 0], [a, -a, 0], [a, a, 0], [-a, a, 0]],
+    hi = [[-b, -b, h], [b, -b, h], [b, b, h], [-b, b, h]];
+  return meshOf([[lo[3], lo[2], lo[1], lo[0]], hi, ...[0, 1, 2, 3].map((i) => [lo[i], lo[(i + 1) % 4], hi[(i + 1) % 4], hi[i]])]);
+}
+/** A round surface about X (`segs` strips of its mantle), or a cone about Z with walls that lean `cone` degrees. */
+function round(segs, { r = 10, length = 20, cone = null } = {}) {
+  const pos = [],
+    nor = [],
+    idx = [];
+  for (let i = 0; i < segs; i++) {
+    const at = pos.length / 3;
+    for (const [k, end] of [[i, 0], [i + 1, 0], [i + 1, 1], [i, 1]]) {
+      const c = Math.cos((k / segs) * 2 * Math.PI),
+        s = Math.sin((k / segs) * 2 * Math.PI);
+      if (cone === null) {
+        pos.push(end * length, r * c, r * s);
+        nor.push(0, c, s);
+      } else {
+        const R = r - end * length * Math.tan(cone * RAD);
+        pos.push(R * c, R * s, end * length);
+        nor.push(c * Math.cos(cone * RAD), s * Math.cos(cone * RAD), Math.sin(cone * RAD));
+      }
+    }
+    idx.push(at, at + 1, at + 2, at, at + 2, at + 3);
+  }
+  return { positions: new Float32Array(pos), normals: new Float32Array(nor), indices: new Uint32Array(idx) };
+}
+const solid = (mesh, matrix = null, id = 'b1', part = 'p1') => ({ id, part, mesh, matrix });
+const tris = (chunk) => chunk.positions.length / 9;
+
+test('limits, directions and tiers', () => {
+  eq(DRAFT_AXES, ['+Z', '-Z', '+Y', '+X']);
+  eq(DEFAULT_DRAFT_ANGLE, 2);
+  eq([clampDraftAngle(0), clampDraftAngle(3), clampDraftAngle(40), clampDraftAngle('x')], [0.5, 3, 10, 2]);
+  eq([normalizeDraftAxis('−z'), normalizeDraftAxis('+x'), normalizeDraftAxis('toString')], ['-Z', '+X', '+Z']);
+  eq([isDraftAxis('-Z'), isDraftAxis('-Y'), isDraftAxis(3)], [true, false, false]);
+  eq([2, 1.9999, 1.9, 0, -0.005, -0.1].map((d) => classifyDraft(d, 2)), ['positive', 'positive', 'insufficient', 'insufficient', 'insufficient', 'undercut']);
+});
+
+test('a straight block: its walls are vertical, its top and bottom neutral', () => {
+  const res = analyzeDraft([solid(tapered(0))]);
+  near(res.insufficient.areaMm2, 800, 1e-3);
+  near(res.insufficient.share, 1, 1e-9);
+  near(res.neutralAreaMm2, 800, 1e-3);
+  eq([res.undercut.areaMm2, res.positive.areaMm2], [0, 0]);
+  near(res.lowestDeg, 0, 1e-6);
+});
+
+test('walls that lean 3 degrees: enough at 3, too steep at 5, an undercut pulled the other way', () => {
+  const s = [solid(tapered(3))],
+    side = (4 * (20 + 20 - 20 * Math.tan(3 * RAD)) / 2) * (10 / Math.cos(3 * RAD));
+  near(analyzeDraft(s, { minAngle: 3 }).positive.areaMm2, side, 1e-2);
+  eq(analyzeDraft(s, { minAngle: 5 }).insufficient.share, 1);
+  const down = analyzeDraft(s, { minAngle: 3, axis: '-Z' });
+  eq(down.undercut.share, 1);
+  near(down.lowestDeg, -3, 1e-4);
+});
+
+test('the direction is in space: a part that lies down is judged as it lies', () => {
+  const turned = [0, 0, 1, 5, 0, 1, 0, 6, -1, 0, 0, 7, 0, 0, 0, 1]; // its Z points along X
+  const s = [solid(tapered(3), turned)];
+  eq(analyzeDraft(s, { minAngle: 2, axis: '+X' }).positive.share, 1);
+  ok(analyzeDraft(s, { minAngle: 2, axis: '+Z' }).positive.share < 0.6);
+});
+
+test('a lying cylinder is cut along the limits, however coarse its mesh is', () => {
+  for (const segs of [12, 36, 90]) {
+    const mesh = round(segs),
+      res = analyzeDraft([solid(mesh)], { minAngle: 5 });
+    // Of a half turn, 5 of 180 degrees on either side are too steep.
+    near(res.insufficient.share, 5 / 180, 5e-4, `${segs} strips`);
+    near(res.undercut.share, 0.5, 5e-3, `${segs} strips`);
+    const { insufficient: chunk } = analyzeDraft([solid(mesh)], { minAngle: 5 }).byBody.get('b1');
+    ok(tris(chunk) > 0);
+    for (let i = 0; i < chunk.positions.length; i += 3) {
+      const deg = Math.asin(chunk.normals[i + 2] / Math.hypot(...chunk.normals.slice(i, i + 3))) / RAD;
+      ok(deg > -0.3 && deg < 5.3, `a coloured corner at ${deg}`);
+    }
+  }
+});
+
+test('a cone has one angle all over, exactly at the limit too', () => {
+  const mesh = round(24, { cone: 2 });
+  const res = analyzeDraft([solid(mesh)], { minAngle: 2 });
+  eq(res.positive.share, 1);
+  for (let t = 0; t < mesh.indices.length / 3; t += 7) {
+    const at = [0, 1, 2].map((j) => [0, 1, 2].reduce((s, i) => s + mesh.positions[3 * mesh.indices[3 * t + i] + j] / 3, 0));
+    near(probeDraftAt(mesh, null, at, t).deg, 2, 1e-4);
+  }
+});
+
+test('the probe gives the angle where it points', () => {
+  const block = tapered(2.4);
+  near(probeDraftAt(block, null, [0, -9.8, 5], 4).deg, 2.4, 1e-4);
+  eq(probeDraftAt(block, null, [0, -9.8, 5], 4).tier, 'positive');
+  eq(probeDraftAt(block, null, [0, -9.8, 5], 4, { minAngle: 2, axis: '-Z' }).tier, 'undercut');
+  eq(probeDraftAt(block, null, [0, 0, 10], 2).tier, 'neutral');
+  eq(probeDraftAt(block, null, [0, 0, 0], 999), null);
+  // On a lying cylinder: 20 degrees up, between two corners of the mesh that are 30 degrees apart.
+  const c = round(12),
+    a = 20 * RAD,
+    r = (10 * Math.cos(15 * RAD)) / Math.cos(a - 15 * RAD);
+  near(probeDraftAt(c, null, [10, r * Math.cos(a), r * Math.sin(a)], 0).deg, 20, 0.3);
+});
+
+test('a normal that belongs to no surface (the tip of a cone) does not count', () => {
+  const mesh = tapered(3);
+  mesh.normals.set([0, 0, 1], 8 * 3); // a corner of a side wall
+  eq(analyzeDraft([solid(mesh)]).positive.share, 1);
+  near(analyzeDraft([solid(mesh)]).lowestDeg, 3, 1e-4);
+});
+
+test('sums per part, and answers that are kept while nothing changes', () => {
+  const block = tapered(3),
+    solids = [solid(block), solid(tapered(-4), null, 'b2', 'p2'), solid(tapered(0), null, 'b3', 'p2')],
+    res = analyzeDraft(solids, { partName: (p) => p.toUpperCase() });
+  eq(res.parts.map((p) => p.name), ['P1', 'P2']);
+  eq(res.parts[0].undercut.areaMm2, 0);
+  near(res.parts[1].insufficient.areaMm2, 800, 1e-3);
+  near(res.parts.reduce((s, p) => s + p.sideAreaMm2, 0), res.sideAreaMm2, 1e-6);
+  near(res.positive.share + res.insufficient.share + res.undercut.share, 1, 1e-9);
+  // Slid aside it is the same answer, buffers and all.
+  const moved = analyzeDraft([solid(block, [1, 0, 0, 40, 0, 1, 0, 0, 0, 0, 1, 3, 0, 0, 0, 1])]);
+  ok(moved.byBody.get('b1') === res.byBody.get('b1'));
+  eq(analyzeDraft([]).sideAreaMm2, 0);
+  eq(analyzeDraft([]).lowestDeg, null);
+});
+
+test('how angles and shares are written', () => {
+  eq([2.4, 0, -4.1, -1e-9, 90].map((d) => formatDraftDeg(d, 2)), ['+2.4°', '0.0°', '−4.1°', '0.0°', '+90.0°']);
+  eq(formatDraftDeg(1.97, 2), '+1.97°'); // it is under the limit, and says so
+  eq(formatDraftDeg(-0.03, 2), '−0.03°');
+  eq([0, 0.001, 0.234, 0.999, 1].map(formatDraftShare), ['0%', '<1%', '23%', '>99%', '100%']);
+});
+
+run();
+</script>
