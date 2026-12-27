@@ -174,6 +174,10 @@ def run(p, relay_port=None):
     assert p.js('!document.getElementById("combar").hidden')
     assert ok(mcp.call('center_of_mass', show=False))['shown'] is False
     step('center_of_mass over MCP measures the plate and toggles the same 3D overlay')
+    bom = ok(mcp.call('get_bom'))
+    assert bom['parts'][0]['size_mm'] == [60, 40, 10] and bom['total']['mass_g'] == com['total_mass_g'], bom
+    assert bom['materials'][0]['material'] == 'PLA' and bom['total']['area_cm2'] == 68
+    step('get_bom over MCP returns the same plate and material totals')
     ok(mcp.call('add_sketch', plane='top'))
     ok(mcp.call('add_to_sketch', shapes=[{'type': 'circle', 'center': [20, 20], 'diameter': 8}]))
     ok(mcp.call('extrude', operation='cut', through_all=True))
@@ -367,6 +371,8 @@ def run(p, relay_port=None):
         ok(agent.call('load_document', document=engine))
         com = ok(agent.call('center_of_mass', show=True))
         assert com['balanced'] and com['margin_mm'] > 40 and com['support_z'] == -55 and not com['shown'], com
+        bom = ok(agent.call('get_bom'))
+        assert bom['total']['part_count'] == 8 and abs(bom['total']['mass_g'] - com['total_mass_g']) < 1e-6
         for _ in range(5):
             item = ok(agent.call('export', format='step', download=True))
             if item['bytes'] > 1048576:

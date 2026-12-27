@@ -82,6 +82,14 @@ More on how it works, and what the address protects, under
 A project is made of parts. Each part has its own history, listed under it,
 and its own place.
 
+- **Export → Parts list / BOM** lists visible parts in tree order with
+  their colours, sizes, volume, area and estimated mass. Choose a row to
+  frame the part in 3D. **Download CSV** saves the parts, the subtotals by
+  material and the total. **Show alone** limits the list to what you see.
+- **Edit materials** in the list saves a material with each part you change.
+  Linked copies follow their originals. Click the mass in the status bar to
+  set the default material for the other parts in this browser. All estimates
+  assume solid parts at 100% infill.
 - **Box**, **Cylinder** and **Sphere** start a part without a sketch.
   **Part** starts an empty one: the next sketch goes into it.
 - Select a part in the list or by clicking it in the view. **Move** (or a
@@ -325,6 +333,7 @@ python tools/e2e_more.py
 python tools/e2e_parts.py
 python tools/e2e_api.py
 python tools/e2e_export.py
+python tools/e2e_bom.py     # parts, materials, 3D focus and CSV downloads on desktop and phone
 python tools/e2e_bridge.py   # the MCP bridge; this one needs Node
 python tools/e2e_share.py    # shared folders, with a store on this computer; Node too
 python tools/e2e_joints.py   # joints, gears, a crank and its rod, descriptions: by command and by hand

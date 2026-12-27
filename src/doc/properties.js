@@ -3,7 +3,7 @@
 // the selected-part summary in the browser and the Properties & mass dialog.
 import * as Mat from '../core/mat.js';
 import { formatNumber as fmt, parseNumber } from '../core/num.js';
-import { treeOrder, descendantsOf } from './parts.js';
+import { treeOrder, descendantsOf, updatePart } from './parts.js';
 
 /** Common printing and engineering materials, with nominal solid densities in g/cm³ (100% infill). */
 export const MATERIALS = [
@@ -21,6 +21,38 @@ export const MIN_DENSITY = 0.001;
 export const MAX_DENSITY = 1000;
 
 const MATERIAL_BY_ID = new Map(MATERIALS.map((m) => [m.id, m]));
+
+/** A part can name a preset in the project. Unassigned solids use the browser's
+ *  material, including custom density. A linked placement follows each original. */
+export function materialProblem(part, id) {
+  if (part.group || part.link) return 'Set the material on the original parts with solids.';
+  if (!MATERIAL_BY_ID.has(id)) return 'Choose a material preset or null for the default.';
+}
+
+export function setPartMaterial(doc, part, id) {
+  if (id !== null) {
+    const problem = materialProblem(part, id);
+    if (problem) throw Error(problem);
+  }
+  return updatePart(doc, part.id, ({ material, ...rest }) => id === null ? rest : { ...rest, material: id });
+}
+
+export function materialFor(doc, pref) {
+  const fallback = resolveMaterial(pref), assigned = new Map();
+  for (const p of doc.parts) if (p.material && p.material !== fallback.id) assigned.set(p.id, MATERIAL_BY_ID.get(p.material));
+  return (b) => assigned.get(b.from ?? b.part) ?? fallback;
+}
+
+/** One material for the label, or null if the selection mixes materials. */
+export function massSummary(solids, materialOf) {
+  let massG = 0, material = solids.length ? materialOf(solids[0]) : null;
+  for (const b of solids) {
+    const m = materialOf(b);
+    if (b.volume > 0 && Number.isFinite(b.volume)) massG += massOf(b.volume, m.density);
+    if (material?.id !== m.id) material = null;
+  }
+  return { material, massG };
+}
 
 /** Whether a candidate density (in g/cm³) is within the supported positive range. */
 export const validDensity = (v) =>
@@ -135,11 +167,10 @@ function meshCenter(mesh) {
   return result;
 }
 
-/** Centroid of the visible assembly in world mm and its solid mass in grams. One material
- *  applies to every body, so density cancels out of the weighted mean. Use the kernel's
- *  volume for the weights and mass when available, just as in Properties & mass. */
+/** Centroid of the visible assembly in world mm and its solid mass in grams.
+ *  Weight each mesh centroid by kernel volume and the material at that placement. */
 export function centerOfMass(solids, density = resolveMaterial(DEFAULT_MATERIAL).density) {
-  let volume = 0;
+  let massG = 0;
   const center = [0, 0, 0];
   for (const b of solids) {
     const local = meshCenter(b.mesh);
@@ -147,10 +178,11 @@ export function centerOfMass(solids, density = resolveMaterial(DEFAULT_MATERIAL)
     const v = b.volume ?? local.volume,
       point = Mat.point(b.matrix ?? Mat.IDENTITY, local.center);
     if (!(v > 0) || !Number.isFinite(v)) return null;
-    volume += v;
-    for (let i = 0; i < 3; i++) center[i] += (point[i] - center[i]) * (v / volume);
+    const mass = massOf(v, typeof density === 'function' ? density(b) : density);
+    massG += mass;
+    for (let i = 0; i < 3; i++) center[i] += (point[i] - center[i]) * (mass / massG);
   }
-  return volume && center.every(Number.isFinite) ? { center, massG: massOf(volume, density) } : null;
+  return massG && center.every(Number.isFinite) ? { center, massG } : null;
 }
 
 /** Combined world bounding box and outer dimensions `[dx, dy, dz]` in mm, or null when empty. */
@@ -180,13 +212,13 @@ export function partVisibleBodies(doc, solids, pid) {
  * (and enclosing group) breakdown in project tree order.
  */
 export function sceneProperties(doc, solids, materialPref) {
-  const material = resolveMaterial(materialPref),
+  const materialOf = materialFor(doc, materialPref),
     list = solids ?? [],
     volumeMm3 = sumVolume(list),
     volumeCm3 = volumeMm3 / 1000,
     areaMm2 = sumArea(list),
     areaCm2 = areaMm2 / 100,
-    massG = massOf(volumeMm3, material.density),
+    { material, massG } = massSummary(list, materialOf),
     box = combinedBox(list);
 
   const byPart = new Map();
@@ -219,7 +251,7 @@ export function sceneProperties(doc, solids, materialPref) {
         volumeCm3: v / 1000,
         areaMm2: a,
         areaCm2: a / 100,
-        massG: massOf(v, material.density),
+        massG: massSummary(groupBodies, materialOf).massG,
       });
     } else {
       const partBodies = byPart.get(p.id);
@@ -240,7 +272,7 @@ export function sceneProperties(doc, solids, materialPref) {
         volumeCm3: v / 1000,
         areaMm2: a,
         areaCm2: a / 100,
-        massG: massOf(v, material.density),
+        massG: massSummary(partBodies, materialOf).massG,
       });
     }
   }
@@ -254,7 +286,7 @@ export function sceneProperties(doc, solids, materialPref) {
     areaMm2,
     areaCm2,
     massG,
-    center: centerOfMass(list, material.density)?.center ?? null,
+    center: centerOfMass(list, (b) => materialOf(b).density)?.center ?? null,
     bbox: box,
     rows,
   };

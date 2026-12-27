@@ -40,6 +40,8 @@ import { STANDARD } from '../view/camera-math.js';
 import { sectionText } from '../view/section.js';
 import { MIN_WALL_MM, MAX_WALL_MM, DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
 import { analyzeBalance } from '../view/com.js';
+import { billOfMaterials } from '../doc/bom.js';
+import { MATERIALS, materialFor, setPartMaterial } from '../doc/properties.js';
 import * as Drawing from '../drawing/model.js';
 import { measureOf, fittingScale, MARGIN, TITLE_BLOCK } from '../drawing/layout.js';
 import { createDrawings, today } from '../drawing/make.js';
@@ -97,7 +99,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_thickness', 'center_of_mass', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_thickness', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -124,9 +126,10 @@ export const TOOLS = [
   ),
   tool(
     'center_of_mass',
-    'Returns the center of mass (x, y, z in world mm), total_mass_g at 100% infill in the selected material (PLA while away), and static balance of the visible solids as one rigid assembly. The XY support polygon joins the lowest contacts at support_z. A positive margin_mm means balanced, zero is the tipping limit and negative is outside.',
+    'Returns the center of mass (x, y, z in world mm), total_mass_g at 100% infill using each part’s material (default PLA while away), and static balance of the visible solids as one rigid assembly. The XY support polygon joins the lowest contacts at support_z. A positive margin_mm means balanced, zero is the tipping limit and negative is outside.',
     { show: bool('Show or hide the center, plumb line and support in the 3D view. Omit to measure without changing the view.') }
   ),
+  tool('get_bom', 'Bill of materials for visible solids in tree order, including Show alone. Returns parts with group path, colors, material, local X/Y/Z size_mm, volume_cm3, area_cm2 and estimated mass_g at 100% infill, plus materials subtotals and total. Unassigned parts use the browser material (PLA while away).'),
   tool('get_document', 'The whole project as JSON: exactly what Save writes to a .corecad file.'),
   tool('load_document', 'Replaces the open project with a document in the .corecad format (as get_document returns). The history of undo steps starts over.', { document: { type: 'object', description: 'The project.' } }, ['document']),
   tool('new_document', 'Starts an empty project. The open one is replaced (it stays in the browser only if it was saved).', { name: str('The project\'s name.') }),
@@ -380,7 +383,10 @@ export const TOOLS = [
     },
     ['color']
   ),
-  tool('edit_part', 'Renames a part or a group, gives it its description, or hides or shows it (with everything under it). Hidden parts are not exported.', { part: PART_ARG, name: str('A new name.'), description: DESCRIPTION_ARG('the part (or group)'), hidden: bool('true hides it, false shows it.') }),
+  tool('edit_part', 'Names, describes, hides or shows a part or group. Sets the material of an original part for mass estimates. Hidden parts are not exported.', {
+    part: PART_ARG, name: str('A new name.'), description: DESCRIPTION_ARG('the part (or group)'), hidden: bool('true hides it, false shows it.'),
+    material: { type: ['string', 'null'], enum: [...MATERIALS.map((m) => m.id), null], description: 'Preset for this part and its linked copies. null restores the default in Properties & mass.' },
+  }),
   tool('unlink_part', 'Turns a linked copy into a part of its own, with its own history, in the same place. A linked import (import with a link): it becomes the project\'s own, to change, and no longer follows its file.', { part: PART_ARG }),
   tool('delete_part', 'Deletes a part with its history and everything under it. If linked copies or combine features elsewhere use it, say with_dependents to delete those too, or the command lists them and changes nothing.', { part: PART_ARG, with_dependents: bool('Also delete the linked copies and combine features that use it.') }),
   tool('delete_feature', 'Deletes a feature. If others are built on it they must go too: say so with with_dependents, or the command lists them and changes nothing.', { id: str('The feature\'s id; or "this", as for edit_feature.'), with_dependents: bool('Also delete what is built on it.') }, ['id']),
@@ -1108,6 +1114,7 @@ export function createCommands(app) {
         ...(p.pin ? { pin: pinRow(d, p) } : {}),
         ...(p.hidden ? { hidden: true } : {}),
         ...(p.color ? { color: p.color } : {}),
+        ...(p.material ? { material: p.material } : {}),
         ...(p.paint?.length ? { painted_faces: p.paint.length } : {}),
         ...(used.has(p.id) ? { tool_of: used.get(p.id) } : {}),
         features: fs.map((f) => f.id),
@@ -1727,12 +1734,18 @@ export function createCommands(app) {
         })),
       };
     },
+    async get_bom() {
+      const state = await settled();
+      if (state.error) throw Error(state.error);
+      return app.getBom ? app.getBom() : billOfMaterials(doc(), sceneOf(doc(), state.build?.bodies ?? [], usedUp()));
+    },
     async center_of_mass(a) {
       if (a.show !== undefined && typeof a.show !== 'boolean') throw Error('"show" must be true or false.');
       await settled();
+      const materialOf = materialFor(doc());
       const result = app.measureBalance
         ? app.measureBalance()
-        : analyzeBalance(sceneOf(doc(), store.state.build?.bodies ?? [], usedUp()));
+        : analyzeBalance(sceneOf(doc(), store.state.build?.bodies ?? [], usedUp()), (b) => materialOf(b).density);
       if (!result) throw Error('Center of mass requires visible solids with volume.');
       const { center, massG, balanced, marginMm, supportZ } = result,
         [x, y, z] = round(center, 8);
@@ -2656,8 +2669,9 @@ export function createCommands(app) {
       free();
       await settled();
       const p = partOf(a.part);
-      if (a.name === undefined && a.hidden === undefined && a.description === undefined) throw Error('Give a name, a description, or hidden: true or false.');
-      const next = updatePart(doc(), p.id, (x) => {
+      if (a.name === undefined && a.hidden === undefined && a.description === undefined && a.material === undefined) throw Error('Give a name, a description, a material or hidden.');
+      const d = a.material === undefined ? doc() : setPartMaterial(doc(), p, a.material);
+      const next = updatePart(d, p.id, (x) => {
         const { hidden, ...rest } = x,
           hide = a.hidden === undefined ? !!hidden : !!a.hidden,
           out = { ...rest, ...(a.name !== undefined ? { name: String(a.name) } : {}), ...(hide ? { hidden: true } : {}) };

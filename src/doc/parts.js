@@ -9,7 +9,7 @@ import * as Mat from '../core/mat.js';
 import { numbersBroughtIn, addNumbers } from './numbers.js';
 
 /** @typedef {{ id: string, name: string, parent: string | null, pos: number[], rot: number[],
- *              hidden?: boolean, link?: string, group?: true, color?: string, paint?: Paint[],
+ *              hidden?: boolean, link?: string, group?: true, color?: string, paint?: Paint[], material?: string,
  *              joint?: import('./joints.js').Joint, pin?: import('./loops.js').Pin, description?: string }} Part
  *  group: a container: it has a place and holds parts, and never has features of its own.
  *  color: '#rrggbb', the colour of the whole part (of a group: of what is in it that has none of its

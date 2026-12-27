@@ -80,6 +80,8 @@ import {
 } from './view/thickness.js';
 import { PRINTERS, MIN_BED, MAX_BED, AXES, validBedSize, parsePrintbedPref, serializePrintbedPref, printbedFor } from './view/printbed.js';
 import { analyzeBalance } from './view/com.js';
+import { billOfMaterials, bomCSV } from './doc/bom.js';
+import { bomTable } from './view/bom.js';
 import { canCheckInterference, formatInterferenceVolume, pairLabel, padFocusBox } from './view/interference.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
@@ -119,7 +121,9 @@ import {
   parseDensity,
   bodyBox,
   sumVolume,
-  massOf,
+  materialFor,
+  massSummary,
+  setPartMaterial,
   partVisibleBodies,
   combinedBox,
   sceneProperties,
@@ -215,6 +219,7 @@ function readMaterialPref() {
 }
 let materialPref = readMaterialPref();
 const currentMaterial = () => resolveMaterial(materialPref);
+const materialLabel = (m) => m ? `${m.name} (${formatDensity(m.density)} g/cm³)` : 'Mixed materials';
 function setMaterialPref(next) {
   materialPref = parseMaterialPref(next);
   try {
@@ -1538,8 +1543,8 @@ function setAlone(pid) {
   renderBrowser();
 }
 /** Whether a cut takes away all there is in the picture. By the triangles: the box of a turned part is larger than it. */
-const cutAway = ({ n, d }) =>
-  !view.pickBodies.some((b) => {
+const cutAway = ({ n, d }, bodies = view.pickBodies) =>
+  !bodies.some((b) => {
     const P = b.mesh.positions,
       m = b.matrix ?? Mat.IDENTITY;
     for (let i = 0; i < P.length; i += 3) if (VM.dot(n, Mat.point(m, [P[i], P[i + 1], P[i + 2]])) < d - 1e-3) return true;
@@ -1596,8 +1601,13 @@ function checkAlone() {
 /** Whether the print bed can be shown: in the 3D view, with a solid in the picture. */
 const canPrintbed = (raw) => !editor && !openSheet && raw.length > 0;
 /** The visible solids where the project has them: as they are exported, not as Explode or a playing mechanism shows them. */
-const printedScene = () => shownScene(store.state.build?.bodies ?? [], anim ? store.state.doc : viewDoc());
-const measureBalance = () => analyzeBalance(printedScene(), currentMaterial().density);
+const printedDoc = () => anim ? store.state.doc : viewDoc();
+const printedScene = () => shownScene(store.state.build?.bodies ?? [], printedDoc());
+const getBom = () => billOfMaterials(printedDoc(), printedScene(), materialPref);
+function measureBalance() {
+  const solids = printedScene(), materialOf = materialFor(printedDoc(), materialPref);
+  return analyzeBalance(solids, (b) => materialOf(b).density);
+}
 
 /** The support and plumb line stay in the same pose as Print bed, even during playback. */
 function setBalance(result) {
@@ -1611,13 +1621,13 @@ function setBalance(result) {
   bar.hidden = !next;
   if (next) {
     const { center, massG, balanced, marginMm, supportZ } = next,
-      material = currentMaterial(),
+      { material } = massSummary(printedScene(), materialFor(printedDoc(), materialPref)),
       status = id('com-status'),
       distance = Math.abs(marginMm),
       margin = fmt(distance, distance < 0.001 ? 8 : distance < 0.1 ? 3 : 2);
     id('com-coords').textContent = formatCenter(center);
     id('com-mass').textContent = formatMass(massG);
-    id('com-mass').title = `${material.name}, 100% infill. Change material in Properties & mass.`;
+    id('com-mass').title = `${materialLabel(material)}, 100% infill. Set materials in Parts list / BOM.`;
     status.classList.toggle('tips', !balanced);
     status.textContent = `${balanced ? 'Balanced' : 'Tips over'} · ${margin} mm ${marginMm < 0 ? 'outside support' : 'margin'}`;
     status.title = `Margin to the support edge at Z ${fmt(supportZ, 3)} mm. Zero is the tipping limit. Visible parts are treated as one rigid assembly in their print position.`;
@@ -2809,14 +2819,13 @@ function partSize(p) {
   const shown = shownScene(bodies, d),
     vis = alone?.part === p.id ? { own: shown, children: [], all: shown } : partVisibleBodies(d, shown, p.id);
   if (!vis.all.length) return sizeHtml;
-  const mat = currentMaterial(),
+  const { material: mat, massG } = massSummary(vis.all, materialFor(d, materialPref)),
     volMm3 = sumVolume(vis.all),
-    massG = massOf(volMm3, mat.density),
     volText = formatVolumeCm3(volMm3),
     massText = formatMass(massG),
-    massLine = `${volText} · ${massText} (${mat.name})`,
+    massLine = `${volText} · ${massText} (${mat?.name ?? 'Mixed'})`,
     scopeNote = !p.group && vis.children.length ? ' (including visible child parts)' : '',
-    massTip = `Visible volume and estimated mass of ${p.name}${scopeNote} at 100% infill in ${mat.name} (${formatDensity(mat.density)} g/cm³): ${volText} (${formatVolumeMm3(volMm3)}), ${massText}`;
+    massTip = `Visible volume and estimated mass of ${p.name}${scopeNote} at 100% infill · ${materialLabel(mat)} · ${volText} (${formatVolumeMm3(volMm3)}), ${massText}`;
   return sizeHtml + `<p class="part-mass" title="${esc(massTip)}">${esc(massLine)}</p>`;
 }
 function export2dTarget() {
@@ -3791,18 +3800,17 @@ function renderMetrics(state = store.state) {
     el.textContent = '';
     return;
   }
-  const mat = currentMaterial(),
-    volMm3 = sumVolume(solids),
+  const volMm3 = sumVolume(solids),
     count = `${solids.length} ${solids.length === 1 ? 'body' : 'bodies'}`;
   el.hidden = false;
   if (!solids.length) {
     el.textContent = `${count} · 0 cm³`;
-    el.title = `Properties & mass (${mat.name}, ${formatDensity(mat.density)} g/cm³): click to inspect or change material`;
+    el.title = `Properties & mass · ${materialLabel(currentMaterial())} · Click to change the default material`;
     return;
   }
-  const massG = massOf(volMm3, mat.density);
+  const { material, massG } = massSummary(solids, materialFor(viewDoc(), materialPref));
   el.textContent = `${count} · ${formatVolumeCm3(volMm3)} · ${formatMass(massG)}`;
-  el.title = `Properties & mass (${mat.name}, ${formatDensity(mat.density)} g/cm³ at 100% infill): click for volume, surface area, bounding box and breakdown by part`;
+  el.title = `Properties & mass · ${materialLabel(material)} at 100% infill · Click for volume, surface area, bounding box and breakdown by part`;
 }
 store.subscribe((state) => {
   id('project-name').textContent = state.doc.meta.name;
@@ -3828,7 +3836,7 @@ store.subscribe((state) => {
       renderTools();
       id('context-note').textContent = '';
     }
-    if (modal?.note) closeModal();
+    if (modal?.note || modal?.bom) closeModal();
     if (clearExplodeState()) refreshScene();
     if (clearOverhangState()) refreshScene();
     if (clearThicknessState()) refreshScene();
@@ -3868,6 +3876,7 @@ store.subscribe((state) => {
     : 'Ready';
   renderMetrics(state);
   if (modal?.properties) refreshPropertiesModal();
+  if (modal?.bom) refreshBom();
   const error = state.error || state.saveError;
   if (error && error !== shownError) {
     shownError = error;
@@ -5818,7 +5827,10 @@ const actions = {
         '</p><p>Hidden parts are left out of 3MF, STL and STEP.' +
         (aloneName ? ` That only ${esc(aloneName)} is shown now leaves nothing out of them.` : '') +
         '</p>' +
-        section2d,
+        (editor || draft || mover ? '' : `<div class="export-bom">
+          <button data-modal="bom" title="Inspect visible parts, assign materials and download CSV">Parts list / BOM</button>
+          <span>Visible parts, dimensions and mass · CSV</span>
+        </div>`) + section2d,
       cancelButton +
         `<button data-modal="png" title="${
           sheetLabel
@@ -5826,6 +5838,7 @@ const actions = {
             : 'Save the current 3D view as a PNG image (camera, theme, Section, X-ray, Show alone and Dimensions)'
         }">PNG</button><button data-modal="stl" title="A binary STL mesh; with several parts, one for each in a .zip">STL</button><button data-modal="step" title="Exact solids as STEP, named and coloured">STEP</button><button class="primary" data-modal="3mf" title="For slicers: every part an object of its own, with its name and colours">3MF</button>`,
       (a) => {
+        if (a === 'bom') return openBom();
         const only = id('export-only')?.checked ? id('export-only').value : null;
         closeModal();
         if (a !== 'cancel') exportFile(a, only);
@@ -5834,7 +5847,7 @@ const actions = {
     );
     // One part only, when one is selected: asked for here, or beforehand with the part's own Export button.
     if (p && !editor) {
-      $('#modal-root .export-2d').insertAdjacentHTML(
+      $('#modal-root .export-bom, #modal-root .export-2d').insertAdjacentHTML(
         'beforebegin',
         check(
           'export-only',
@@ -5984,6 +5997,73 @@ const actions = {
       true
     ),
 };
+function openBom() {
+  showModal(
+    'Parts list / BOM',
+    '<div id="bom"></div>',
+    '<button data-modal="close" title="Close · Esc">Close</button>' +
+      '<button class="primary" data-modal="csv" title="Download the visible parts, material subtotals and total">Download CSV</button>',
+    (action) => {
+      if (action === 'cancel' || action === 'close') return closeModal();
+      if (!modal.bom || store.state.busy || store.state.error) return;
+      if (action === 'materials') {
+        modal.editMaterials = !modal.editMaterials;
+        refreshBom();
+      } else if (action === 'csv') {
+        const csv = new Blob(['\uFEFF', bomCSV(modal.bom)], { type: 'text/csv;charset=utf-8' });
+        download(csv, filename(store.state.doc) + '-bom.csv');
+      } else if (action.startsWith('pick-')) {
+        const pid = action.slice(5);
+        if (!partById(store.state.doc, pid)) return;
+        for (const ancestor of ancestorsOf(store.state.doc, pid)) collapsed.delete(ancestor);
+        modal.opener = view.canvas;
+        closeModal();
+        if (openSheet) showSheet(null);
+        if (narrow.matches) setTree(false);
+        choosePart(pid);
+        const bodies = view.pickBodies.filter((b) => b.part === pid);
+        if (section && cutAway(halfSpace(section), bodies)) setSection(null);
+        view.fit(bodies.map((b) => bodyBox(b.matrix, b)));
+        $(`.part-row[data-part="${pid}"]`)?.scrollIntoView({ block: 'nearest' });
+      }
+    },
+    'bom-dialog'
+  );
+  const box = id('bom');
+  // The select sits in an otherwise clickable row. Enter belongs to the select, too.
+  box.onclick = (e) => { if (e.target.closest('select')) e.stopPropagation(); };
+  box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('select')) e.stopPropagation(); };
+  box.onchange = (e) => {
+    const p = partById(store.state.doc, e.target.dataset.material);
+    if (!p || lockedImport(store.state.doc, p.id) || rolled) return;
+    store.commit(setPartMaterial(store.state.doc, p, e.target.value || null), 'Set material for ' + p.name);
+  };
+  modal.editMaterials = false;
+  refreshBom();
+}
+
+function refreshBom() {
+  const { doc, busy, error } = store.state, box = id('bom');
+  const csv = $('#modal-root [data-modal="csv"]');
+  csv.disabled = true;
+  if (busy && modal.bom) return; // keep the focused control while the project rebuilds
+  modal.bom = getBom();
+  const editable = new Map();
+  for (const row of modal.bom.parts) {
+    const p = partById(doc, row.part);
+    if (!rolled && p && !p.link && !lockedImport(doc, p.id)) editable.set(row.part, p);
+  }
+  csv.disabled = busy || !!error || !modal.bom.parts.length;
+  const next = busy ? '<p role="status">Building the model…</p>' :
+    error ? '<p role="alert">Geometry unavailable. Retry the build to see the parts list.</p>' :
+    bomTable(modal.bom, { editing: modal.editMaterials, editable, fallback: currentMaterial(), selected: selectedPart });
+  if (modal.summaryHTML === next) return;
+  const focused = box.contains(document.activeElement) && document.activeElement.id;
+  modal.summaryHTML = next;
+  box.innerHTML = next;
+  if (focused) (id(focused) ?? $('#modal-root [data-modal="close"]')).focus({ preventScroll: true });
+}
+
 function propertiesSummaryHTML() {
   const d = anim ? store.state.doc : viewDoc(),
     bodies = store.state.build?.bodies ?? [],
@@ -6019,7 +6099,7 @@ function propertiesSummaryHTML() {
     <div class="props-card">
       <span class="props-label">Estimated mass</span>
       <strong class="props-value" data-prop="mass">${esc(formatMass(summary.massG))}</strong>
-      <span class="props-sub" data-prop="mass-note">100% infill · ${esc(mat.name)} (${esc(formatDensity(mat.density))} g/cm³)</span>
+      <span class="props-sub" data-prop="mass-note">100% infill · ${esc(materialLabel(mat))}</span>
     </div>
     <div class="props-card">
       <span class="props-label">Bounding box</span>
@@ -6079,7 +6159,7 @@ function openPropertiesModal() {
   showModal(
     'Properties & mass',
     `<div class="props-material">
-      ${selectField('prop-material', 'Material', options, materialPref.id, 'Choose a material density for estimated mass (at 100% infill)')}
+      ${selectField('prop-material', 'Default material', options, materialPref.id, 'Used for parts without a material in Parts list / BOM (100% infill)')}
       <div id="prop-density-wrap" class="props-density"${isCustom ? '' : ' hidden'}>
         ${field('prop-density', 'Density', formatDensity(materialPref.custom), 'Custom solid density in g/cm³', 'g/cm³')}
         <span id="prop-density-error" class="props-error" role="alert" hidden></span>
@@ -7457,6 +7537,7 @@ const api = createCommands({
   setSection,
   setXray,
   setThickness,
+  getBom,
   measureBalance,
   setBalance,
   /** Shows or hides the numbers that drive the model (for a picture); answers what it was. */

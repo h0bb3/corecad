@@ -487,6 +487,33 @@ between two clicked things, and the Dimensions view). An agent gets the same:
   mean.
 - `screenshot { dimensions: true }` draws the driving numbers on the picture.
 
+## Parts list and materials
+
+`get_bom` takes no arguments and returns the same bill of materials as
+**Export → Parts list / BOM**. It leaves the model, selection and view alone.
+**Show alone** limits the list. Hidden bodies and parts used up by Combine
+are omitted as in the 3D view. Section, Explode and animation leave sizes
+and mass unchanged.
+
+- `parts` follows tree order. Each row gives the `part` id, `name`, enclosing
+  `groups` from outside in, `colors` (hex), `material`, `density_g_cm3` and
+  `size_mm` along the part's own X, Y and Z axes. Child parts have their own
+  rows. Only the visible solids belonging to the row contribute to its size.
+- `materials` lists the subtotals by material and `total` covers all visible
+  parts. Both include `part_count`. A linked assembly has one row even if it
+  contains multiple materials. Its row names each material and has
+  `density_g_cm3: null`. Each material counts that placement once and
+  includes just its own solids.
+- Every row has `volume_cm3`, `area_cm2` and `mass_g` at 100% infill.
+  The sums use unrounded values. Bodies that touch or overlap contribute
+  their full area and volume.
+
+Use `edit_part` with `material` set to `pla`, `petg`, `abs`, `tpu`,
+`aluminium`, `steel` or `brass` to assign a preset to an original part.
+Its linked copies follow it. Passing `null` restores the default in
+**Properties & mass**, which is local to the browser and can include a
+custom density. An away tab uses PLA (1.24 g/cm³) for unassigned parts.
+
 ## Center of mass and balance
 
 `center_of_mass` treats the visible solids as one rigid assembly, in the
@@ -495,8 +522,8 @@ that part or group. Explode, Section and animation leave it unchanged.
 
 - `x`, `y`, `z` give the center in world mm. The calculation integrates
   the triangles of each solid, so curved faces are approximated.
-- `total_mass_g` uses the solid volumes and the material selected in
-  **Properties & mass** at 100% infill. A cloud tab uses PLA (1.24 g/cm³).
+- `total_mass_g` uses the same solid volumes and materials as `get_bom`.
+  The mass of each solid weights its contribution to the center.
 - `support_z` is the lowest vertex height. The support polygon is the
   convex hull of contacts within 0.005 mm of that height. `margin_mm`
   measures from the vertical projection of the center to the nearest
@@ -1126,6 +1153,7 @@ Arguments in brackets are optional.
 | `check_interference` | - | Checks visible assembled solids (including current joint positions, independent of Explode) for volumetric overlap above 0.001 mm³; returns each colliding pair, overlap volume in mm³ and world bounding box. |
 | `check_thickness` | [min_mm], [show] | Checks local wall thickness of visible solids for 3D printing (default 1.2 mm); returns minimum measured thickness, thin surface area and share (critical < 50% vs warning), per-part results, and optionally toggles Thin walls in the 3D view. |
 | `center_of_mass` | [show] | Reports [center of mass and balance](#center-of-mass-and-balance) for the visible assembly, with signed margin in mm. |
+| `get_bom` | - | Lists [visible parts and material totals](#parts-list-and-materials) at 100% infill. |
 | `get_document` | - | The whole project as JSON, as Save writes it. |
 | `load_document` | document | Replaces the open project. |
 | `new_document` | [name] | Starts an empty project. |
@@ -1162,7 +1190,7 @@ Arguments in brackets are optional.
 | `delete_joint` | [part] | Takes a joint off; the part stays where it stands. |
 | `copy_part` | [part], [linked] | A copy of its own, or a linked copy that follows the original, where the original stands. |
 | `set_color` | color, [part], [faces] | A colour for a part, or for single faces. |
-| `edit_part` | [part], [name], [description], [hidden] | Renames a part, says what it is and why, hides or shows it. |
+| `edit_part` | [part], [name], [description], [hidden], [material] | Names, describes, hides or shows a part or sets its [material](#parts-list-and-materials). |
 | `unlink_part` | [part] | Turns a linked copy into a part of its own; a linked import into the project's own. |
 | `delete_part` | [part], [with_dependents] | Deletes a part with its history and what is under it. |
 | `undo`, `redo` | - | As the buttons. |

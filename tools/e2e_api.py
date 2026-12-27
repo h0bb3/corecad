@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
-COMMANDS = ('get_state get_selection measure check_interference check_thickness center_of_mass get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
+COMMANDS = ('get_state get_selection measure check_interference check_thickness center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
@@ -1279,6 +1279,7 @@ def run(p, url='index.html?test=1'):
     ic_before = call('get_document')
     call('new_document', name='Interference API')
     fails('center_of_mass', 'visible solids')
+    assert call('get_bom')['total']['part_count'] == 0
     pa = block('Part A', [20, 20, 10])
     assert call('center_of_mass') == dict(x=0, y=0, z=5, total_mass_g=4.96, balanced=True, margin_mm=10, support_z=0)
     assert 'center_of_mass' not in call('get_selection')['looking']
@@ -1291,6 +1292,19 @@ def run(p, url='index.html?test=1'):
     assert call('center_of_mass', show=False)['shown'] is False
     assert 'center_of_mass' not in call('get_selection')['looking'] and content(call('get_document')) == content(com_before)
     step('center_of_mass: block, two parts, signed margin and read-only 3D toggle')
+    bom = call('get_bom')
+    assert bom['total'] == dict(part_count=2, volume_cm3=8, area_cm2=32, mass_g=9.92), bom
+    assert [r['part'] for r in bom['parts']] == [pa, pb]
+    assert bom['parts'][0]['size_mm'] == [20, 20, 10]
+    assert content(call('get_document')) == content(com_before)
+    fails('edit_part', 'preset', part=pb, material='unknown')
+    assert call('edit_part', part=pb, material='steel')['part']['material'] == 'steel'
+    assert [m['mass_g'] for m in call('get_bom')['materials']] == [4.96, 31.4]
+    near(call('center_of_mass')['x'], 20 * 31.4 / 36.36, 1e-6)
+    assert call('center_of_mass')['total_mass_g'] == 36.36
+    call('edit_part', part=pb, material=None)
+    assert call('get_bom') == bom
+    step('get_bom: visible parts, local size, multiple materials and density-weighted center of mass')
     ic_free = call('check_interference')
     assert ic_free['count'] == 0 and ic_free['interferences'] == [] and ic_free['unchecked'] == [] and ic_free['checked_solids'] == 2, ic_free
     call('move_part', part=pb, position=[15, 0, 0])

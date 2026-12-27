@@ -57,10 +57,15 @@ history of 0.1; everything else in this document holds per part.
 
 The file is format 2: `{format:'corecad', version:2, meta, seq, pseq, parts,
 features, bodies}`. A part is `{id:'oN', name, parent, pos, rot, hidden?,
-link?, group?, joint?, description?}`. Every feature has `part`: a part's history is the features with its
+link?, group?, joint?, description?, material?}`. Every feature has `part`: a part's history is the features with its
 id, in document order, built from nothing. Feature ids stay unique in the
 whole project, so face labels are too. A format 1 file is read as one part
 (`doc/schema.js`, `upgrade`); files are always written in format 2.
+
+An original part can store a `material` preset id from `doc/properties.js`.
+Each visible placement of its solids, including in a linked copy, uses the
+same density for mass estimates. The browser supplies the default density
+when the field is absent. Groups have no solids of their own.
 
 A placement is `pos` in millimetres and `rot` in degrees about the fixed X,
 then Y, then Z axis, relative to the parent. Placements are rigid and are not

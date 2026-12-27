@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `ca1adc7144`
+`main` is what is published. The page is build `a42304fe04`
 (`src/version.js` names the build).
 
 What it does:
@@ -80,9 +80,12 @@ What it does:
 - **Center of mass** shows the balance of visible solids, the plumb line
   and the support polygon. **Properties & mass** gives the coordinates.
   An agent can check the same assembly with [`center_of_mass`](COMMANDS.md#center-of-mass-and-balance).
-- **For an agent**: 74 commands behind `window.corecad.run`, 82 where the page has a store
+- **Parts list / BOM** under **Export** gives the visible parts, local
+  dimensions, colours, volume, area and mass. Each material has a subtotal.
+  The list is available as CSV and through [`get_bom`](COMMANDS.md#parts-list-and-materials).
+- **For an agent**: 75 commands behind `window.corecad.run`, 83 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 83 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 84 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -2638,3 +2641,16 @@ outside support` instead of a signed number that only its tooltip explained.
 `margin_mm` in `center_of_mass` is unchanged. `tools/e2e_com.py` checks the
 text and the layout at 1440 × 900, 844 × 390 and 390 × 844, also with Print
 bed and Section open.
+
+## Parts list and materials (2026-12-27)
+
+**Export → Parts list / BOM** lists each visible part's own solids in tree
+order. Choose a row to frame the part in 3D. **Edit materials** assigns
+presets to original parts. **Properties & mass** supplies the default for
+the rest. The status bar, sidebar, center of mass, CSV and `get_bom` all
+use those densities and 100% infill.
+
+`test/bom.test.html` checks placement, visibility, materials and CSV.
+`tools/e2e_bom.py` exercises the Engine in both themes, reads back real
+downloads and checks selection, camera focus, keyboard use and Undo.
+The API and bridge tests cover `get_bom` including the cloud tab.

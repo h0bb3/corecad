@@ -3,6 +3,7 @@ import { validateFeature, descriptionProblem } from './features.js';
 import { validateJoint, validateFollows } from './joints.js';
 import { validatePin, validatePins } from './loops.js';
 import { PART_ID, COLOR } from './parts.js';
+import { materialProblem } from './properties.js';
 import { validateDrawings } from '../drawing/model.js';
 import { validateSource } from './library.js';
 import { validateNumbers } from './numbers.js';
@@ -74,6 +75,10 @@ export function validateDocument(doc) {
     if (!(p.hidden === undefined || typeof p.hidden === 'boolean')) errors.push(`${name}: hidden must be true or false.`);
     if (!(p.group === undefined || p.group === true)) errors.push(`${name}: group can only be true.`);
     if (p.group && p.link) errors.push(`${name}: a group cannot be a linked copy.`);
+    if (p.material !== undefined) {
+      const problem = materialProblem(p, p.material);
+      if (problem) errors.push(`${name}: ${problem}`);
+    }
     if (!(p.color === undefined || (typeof p.color === 'string' && COLOR.test(p.color)))) errors.push(`${name}: a colour is written #rrggbb.`);
     if (
       !(

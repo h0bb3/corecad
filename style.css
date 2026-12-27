@@ -200,6 +200,22 @@ input[type='checkbox'] {
   margin-left: 15px;
   color: var(--accent);
 }
+.export-bom,
+.bom-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: light-dark(#4b645b, #9fb9ae);
+}
+.export-bom button,
+.bom-tools button {
+  color: var(--accent);
+  font-weight: 600;
+  border-color: light-dark(#bcd4cd, #3c5a51);
+}
 .export-2d {
   margin-top: 12px;
   padding: 10px 12px;
@@ -1211,6 +1227,164 @@ main {
 }
 .modal.wide {
   width: 530px;
+}
+.modal.bom-dialog {
+  width: 850px;
+}
+.modal.bom-dialog .panel-body {
+  padding: 14px 18px;
+  overscroll-behavior: contain;
+}
+.bom-tools {
+  justify-content: space-between;
+}
+#bom table {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  text-align: right;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#bom th, #bom td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+#bom th {
+  text-align: inherit;
+}
+#bom th:first-child, .bom-material, #bom .bom-parts thead th:nth-child(2) {
+  text-align: left;
+}
+#bom thead th {
+  background: light-dark(#eff5f2, #212d29);
+  color: light-dark(#48665c, #a5bfb5);
+  font-size: 11px;
+  font-weight: 600;
+}
+#bom thead span {
+  font-weight: 400;
+}
+#bom tbody th {
+  font-weight: 600;
+}
+.bom-totals small, .bom-parts small {
+  color: light-dark(#526d63, #9fb6ac);
+  font-size: 11px;
+  font-weight: 400;
+}
+.bom-totals small {
+  margin-left: 6px;
+}
+#bom tfoot {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 14px;
+}
+.bom-mass {
+  font-weight: 600;
+}
+#bom td > span {
+  display: none;
+}
+.bom-parts tbody tr {
+  cursor: pointer;
+}
+.bom-parts .bom-selected,
+.bom-parts tbody tr:is(:hover, :focus-within) {
+  background: light-dark(#e7f3ef, #1e312b);
+}
+#bom .bom-parts tbody th {
+  max-width: 190px;
+  padding: 2px 6px;
+}
+.bom-parts button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  text-align: left;
+  white-space: normal;
+  font-weight: 600;
+  color: var(--accent);
+}
+.bom-parts button:hover {
+  background: transparent;
+}
+.bom-parts small {
+  display: block;
+}
+.bom-parts select {
+  width: 136px;
+  max-width: 100%;
+  padding: 5px;
+  font-size: 12px;
+}
+.bom-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  flex: none;
+  width: 11px;
+}
+.bom-colors i {
+  width: 11px;
+  height: 11px;
+}
+@media (min-width: 801px) {
+  #bom table { table-layout: fixed; }
+  #bom .bom-parts th:first-child { width: 23%; }
+  #bom .bom-parts th:nth-child(2) { width: 19%; }
+  #bom .bom-parts th:nth-child(3) { width: 19%; }
+  #bom .bom-totals th:first-child { width: 42%; }
+  #bom .bom-totals th:nth-child(2) { width: 19%; }
+}
+@media (max-width: 800px) {
+  .modal.bom-dialog .panel-body {
+    padding: 8px 12px;
+    max-height: none;
+  }
+  #bom th, #bom td {
+    padding: 6px 3px;
+  }
+  .bom-totals small, .bom-totals thead span {
+    display: block;
+    margin: 0;
+  }
+  #bom tfoot {
+    font-size: 12px;
+  }
+  .bom-parts thead {
+    display: none;
+  }
+  .bom-parts, .bom-parts tbody {
+    display: block;
+  }
+  .bom-parts tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas: 'part part material' 'size size size' 'vol area mass';
+    padding: 8px 4px;
+    border-top: 1px solid var(--border);
+  }
+  #bom .bom-parts tbody th, #bom .bom-parts td {
+    max-width: none;
+    padding: 1px 0;
+    border: 0;
+  }
+  .bom-parts button {
+    padding: 0;
+    font-size: 13px;
+  }
+  #bom .bom-parts td > span {
+    display: inline;
+  }
+  .bom-parts th { grid-area: part; align-self: center; }
+  .bom-material { grid-area: material; text-align: right; }
+  .bom-size { grid-area: size; text-align: left; }
+  .bom-parts .bom-vol { grid-area: vol; text-align: left; }
+  .bom-parts .bom-area { grid-area: area; text-align: center; }
+  .bom-parts .bom-mass { grid-area: mass; }
 }
 .modal :is(.panel-head, .panel-actions) {
   flex: none;
