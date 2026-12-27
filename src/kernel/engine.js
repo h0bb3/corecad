@@ -605,14 +605,20 @@ export function createEngine(post) {
     },
     /**
      * Exact 2D contours (outer loop and inner holes in mm) of a planar face on a built body,
-     * projected into the face's canonical local 2D plane.
+     * projected into the face's canonical local 2D plane. Respects `job.roll` (rolled-back
+     * history) and verifies `job.key` so a stale face index can never match the wrong solid.
      */
     async faceContours(job) {
-      const { doc, features, bodies } = await rebuild({ ...job, count: undefined, roll: null }, true);
+      const { doc, features, bodies } = await rebuild(
+        { ...job, count: job.count, roll: job.roll ?? null },
+        true
+      );
       if (features.some((f) => f.status === 'error'))
         throw Error('Resolve failed features before exporting.');
       const entry = bodies.find((b) => b.body.id === job.body);
       if (!entry) throw Error(`Body "${job.body}" was not found in the built model.`);
+      if (job.key && entry.body.key !== job.key)
+        throw Error('The selected face no longer matches the built solid. Select the face again and retry.');
       const face = entry.body.faces[job.face];
       if (!face) throw Error(`Body ${job.body} has no face ${job.face} (it has ${entry.body.faces.length}).`);
       const matrix = job.matrix ?? worldOf(doc).get(entry.part) ?? null;

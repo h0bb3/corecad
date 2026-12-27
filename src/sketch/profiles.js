@@ -213,6 +213,7 @@ export function arrangement(sketch) {
     .map((cycle) => {
       const loop = pieces(cycle);
       return {
+        cycle,
         loop,
         area: loopArea(loop),
         component: component.get(cycle[0].a),
@@ -220,8 +221,27 @@ export function arrangement(sketch) {
       };
     })
     .filter((l) => Math.abs(l.area) > 1e-9);
+  const exteriorLoops = loops.filter((l) => l.area < 0),
+    exteriorEdges = new Set();
+  for (const ext of exteriorLoops) for (const h of ext.cycle) exteriorEdges.add(h.edge);
+  const internals = [];
+  for (let i = 0; i < edges.length; i++) {
+    if (!half[2 * i].active || exteriorEdges.has(i)) continue;
+    const e = edges[i],
+      comp = component.get(e.a);
+    let piece;
+    if (e.c.kind === 'line') {
+      piece = { entity: e.c.entity, kind: 'line', a: vertices[e.a], b: vertices[e.b] };
+    } else if (Math.abs((e.t1 - e.t0) * (e.c.sweep ?? 0) - TAU) < 1e-8) {
+      piece = { entity: e.c.entity, kind: 'circle', a: vertices[e.a], b: vertices[e.b], c: e.c.c, r: e.c.r, ccw: true };
+    } else {
+      piece = { entity: e.c.entity, kind: 'arc', a: vertices[e.a], b: vertices[e.b], c: e.c.c, r: e.c.r, ccw: true };
+      piece.m = pieceMid(piece);
+    }
+    internals.push({ component: comp, piece });
+  }
   const regions = loops.filter((l) => l.area > 0).map((l) => ({ ...l, outer: l.loop, holes: [] }));
-  for (const hole of loops.filter((l) => l.area < 0)) {
+  for (const hole of exteriorLoops) {
     const parent = regions
       .filter((r) => r.component !== hole.component && pointInLoop(hole.at, r.outer))
       .sort((a, b) => a.area - b.area)[0];
@@ -251,6 +271,7 @@ export function arrangement(sketch) {
       if (r.inside) break;
     }
     if (!r.inside) throw Error('A closed region is too small or degenerate to use.');
+    delete r.cycle;
     delete r.loop;
     delete r.component;
     delete r.at;
@@ -261,6 +282,8 @@ export function arrangement(sketch) {
       .sort(
         (a, b) => b.area - a.area || a.key.localeCompare(b.key) || a.sides.localeCompare(b.sides)
       ),
+    exteriors: exteriorLoops.map(({ loop, component: comp, at }) => ({ loop, component: comp, at })),
+    internals,
     openEnds: open,
     graph: {
       vertices: component.size,

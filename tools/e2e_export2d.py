@@ -155,7 +155,7 @@ def run(p, url='index.html?test=1'):
         {'type': 'circle', 'center': [-20, 0], 'diameter': 12},
         {'type': 'circle', 'center': [20, 10], 'diameter': 8},
     ])
-    call('extrude', sketch=sk1, distance=10)
+    ex1 = call('extrude', sketch=sk1, distance=10)['id']
     call('fillet', edges={'parallel': 'z', 'part': pid}, radius=5)
     call('set_view', view='top')
     wait()
@@ -279,6 +279,32 @@ def run(p, url='index.html?test=1'):
     fails('export', 'not both', format='svg', face='top', sketch=sk1)
     fails('export', 'for 2d formats', format='stl', face='top')
     step('MCP export command handles dxf/svg for face & sketch and rejects invalid inputs')
+
+    # ---- 5b. Rolled-back history (Roll here) exports the exact rolled-back face, never the post-fillet solid
+    p.click(f'[data-feature="{ex1}"]')
+    p.wait('!!document.querySelector(\'#browser-actions [data-action="rollback"]\')', timeout=10)
+    p.click('#browser-actions [data-action="rollback"]')
+    wait('!corecad.busy')
+    call('set_view', view='top')
+    p.click(*page([0, 0, 10]))
+    p.wait('!!document.querySelector(\'#browser-actions [data-action="export-2d-dxf"]\')', timeout=10)
+    p.js('window.__lastExport = null')
+    (dl_dir / 'LaserPlate - Plate - top.dxf').unlink(missing_ok=True)
+    p.click('#browser-actions [data-action="export-2d-dxf"]')
+    p.wait('window.__lastExport?.format === "dxf"', timeout=30)
+    rolled_meta = p.js('window.__lastExport')
+    near(rolled_meta['width'], 80, 1e-3, 'rolled top width')
+    near(rolled_meta['height'], 50, 1e-3, 'rolled top height')
+    assert rolled_meta['holes'] == 2, rolled_meta
+    rolled_dxf = parse_dxf(wait_file(rolled_meta['name']))
+    assert len([e for e in rolled_dxf['entities'] if e['type'] == 'LINE' and e[8] == 'OUTER']) == 4
+    assert len([e for e in rolled_dxf['entities'] if e['type'] == 'ARC' and e[8] == 'OUTER']) == 0, 'pre-fillet has sharp corners'
+    rolled_front = call('export', format='dxf', face='front')
+    near(rolled_front['width'], 80, 1e-3, 'rolled front width (pre-fillet 80 mm, not 70 mm)')
+    near(rolled_front['height'], 10, 1e-3, 'rolled front height')
+    p.click('[data-action="end-history"]')
+    wait('!corecad.busy')
+    step('Rolled-back history exports the exact pre-fillet top (80x50, 2 holes, 0 arcs) and front (80x10) faces')
 
     # ---- 6. Responsive desktop (1440x900), phone (390x844), landscape (844x390) in light & dark
     call('set_view', view='top')

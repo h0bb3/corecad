@@ -5,7 +5,7 @@
 //   - ASCII DXF R12 (AC1009) with LINE, ARC, CIRCLE and POLYLINE entities on OUTER / HOLES layers
 //   - 1:1 mm SVG with true mm width/height, exact viewBox, hairline strokes and no background fill
 import { curvesOf, angle, distance, mod, pieceSweep, pointInLoop, TAU } from './sketch/geom2d.js';
-import { findRegions } from './sketch/profiles.js';
+import { arrangement } from './sketch/profiles.js';
 
 const DEG = 180 / Math.PI;
 const EPS = 1e-7;
@@ -236,31 +236,44 @@ export function contoursBounds(loops) {
 }
 
 /**
- * Extracts closed 2D contours (OUTER and HOLES) directly from a CoreCAD sketch's solved geometry.
- * Even nesting depths become OUTER contours; their direct holes become HOLES contours so nested
- * circles/islands are never duplicated.
+ * Extracts deduplicated 2D contours (OUTER and HOLES) directly from a CoreCAD sketch's solved
+ * planar arrangement. Every unique active edge in the closed regions is emitted exactly once:
+ * - Each connected component's exterior boundary goes to OUTER at even nesting depth (0, 2, …)
+ *   and to HOLES at odd nesting depth (1, 3, …).
+ * - Internal edges shared between adjacent regions of the same component (dividing lines,
+ *   overlapping-shape partitions, tangent inner circles) are emitted once on HOLES so they are
+ *   cut before the outer perimeter and never double-cut by a laser.
  */
 export function sketchContours(sketch) {
   const name = sketch?.name || 'Sketch';
   if (!curvesOf(sketch).length) {
     throw Error(`${name} has no geometry to export.`);
   }
-  const regions = findRegions(sketch);
-  if (!regions.length) {
+  const arr = arrangement(sketch);
+  if (!arr.regions.length || !arr.exteriors.length) {
     throw Error(`${name} has no closed region to export: close its outline first.`);
   }
   const loops = [];
-  for (const r of regions) {
+  for (const ext of arr.exteriors) {
     let depth = 0;
-    for (const o of regions) {
-      if (o !== r && pointInLoop(r.inside, o.outer)) depth++;
+    for (const other of arr.exteriors) {
+      if (other.component !== ext.component && pointInLoop(ext.at, other.loop)) depth++;
     }
-    if (depth % 2 !== 0) continue;
-    const outerPieces = simplifyChain(r.outer.map(cleanPiece).filter(Boolean));
-    if (outerPieces.length) loops.push({ role: 'outer', pieces: outerPieces });
-    for (const h of r.holes) {
-      const holePieces = simplifyChain(h.map(cleanPiece).filter(Boolean));
-      if (holePieces.length) loops.push({ role: 'hole', pieces: holePieces });
+    const role = depth % 2 === 0 ? 'outer' : 'hole';
+    const raw = ext.loop.map(cleanPiece).filter(Boolean);
+    const oriented = role === 'outer' ? raw.slice().reverse().map(reversePiece) : raw;
+    const pieces = simplifyChain(oriented);
+    if (pieces.length) loops.push({ role, pieces });
+  }
+  // Group internal shared edges per component and chain them into clean single-pass cuts on HOLES
+  const byComp = new Map();
+  for (const item of arr.internals) {
+    if (!byComp.has(item.component)) byComp.set(item.component, []);
+    byComp.get(item.component).push(item.piece);
+  }
+  for (const raw of byComp.values()) {
+    for (const chain of chainPieces(raw)) {
+      if (chain.length) loops.push({ role: 'hole', pieces: chain });
     }
   }
   const bounds = contoursBounds(loops);
@@ -280,9 +293,10 @@ function validateLoops(loops) {
 }
 
 /**
- * Serializes 2D loops (in mm) to strict ASCII DXF R12 (AC1009) at 1:1 mm scale.
- * Places inner holes on layer HOLES (cut first, ACI 5) and outer outlines on layer OUTER (ACI 7).
- * Uses native R12 LINE, ARC, CIRCLE and POLYLINE/VERTEX/SEQEND entities.
+ * Serializes 2D loops (in mm) to ASCII DXF R12 (AC1009, with $INSUNITS=4 and $MEASUREMENT=1
+ * for metric mm readers) at 1:1 mm scale.
+ * Places inner holes/dividers on layer HOLES (cut first, ACI 5) and outer outlines on layer
+ * OUTER (ACI 7). Uses native R12 LINE, ARC, CIRCLE and POLYLINE/VERTEX/SEQEND entities.
  */
 export function contoursToDXF(loops, opts = {}) {
   const bounds = validateLoops(loops),

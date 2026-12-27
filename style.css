@@ -241,7 +241,9 @@ input[type='checkbox'] {
   background: light-dark(#edf6f2, #293832);
 }
 .export-2d-actions button:disabled {
-  opacity: 0.52;
+  color: light-dark(#6c8085, #8fa3a8);
+  border-color: light-dark(#d8e3e0, #2f3e3a);
+  background: light-dark(#f2f6f5, #1e2724);
   cursor: not-allowed;
 }
 .icon-button {

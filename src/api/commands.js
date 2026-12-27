@@ -2675,7 +2675,14 @@ export function createCommands(app) {
           const fInfo = topoOfBody(body).faces[face];
           if (!fInfo?.plane)
             throw Error(`Face ${face} of body ${body.id} is a ${fInfo?.kind ?? 'curved'} face, not a flat face: 2D export requires a flat face or a sketch.`);
-          const extracted = await store.kernel.faceContours(doc(), { body: body.id, face, matrix });
+          const roll = store.state.roll ?? null,
+            extracted = await store.kernel.faceContours(doc(), {
+              body: body.id,
+              face,
+              matrix,
+              key: body.key,
+              ...(roll ? { roll } : {}),
+            });
           loops = extracted.loops;
           const p = partById(doc(), partId ?? body.part),
             placed = matrix ? { ...body, matrix } : body,

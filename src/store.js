@@ -23,6 +23,7 @@ export function createStore() {
   const state = {
     doc,
     build: null,
+    roll: null,
     busy: true,
     kernelReady: false,
     error: loadError,
@@ -43,6 +44,7 @@ export function createStore() {
       const result = await kernel.rebuild(request.doc, request.options);
       if (rev !== revision || result.status === 'superseded') return;
       state.build = result;
+      state.roll = preview?.options?.roll ?? null;
       state.busy = false;
       state.progress = null;
       state.error = '';

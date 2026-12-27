@@ -147,6 +147,51 @@ test('sketchContours extracts outer and holes without duplicating nested regions
   await throws(() => sketchContours(open), /no closed region/);
 });
 
+test('sketchContours never duplicates shared edges (divided rect, overlapping rects, tangent circles)', () => {
+  // 1. 60x40 rectangle divided vertically at x=30
+  const divided = sk(); divided.name = 'Divided';
+  rect(divided, 0, 0, 60, 40);
+  line(divided, 30, 0, 30, 40);
+  const d1 = parseDXF(contoursToDXF(sketchContours(divided).loops).text);
+  const d1Outer = d1.entities.filter((e) => e.type === 'LINE' && e[8] === 'OUTER');
+  const d1Holes = d1.entities.filter((e) => e.type === 'LINE' && e[8] === 'HOLES');
+  eq(d1Outer.length, 4, 'divided rect outer is 4 merged lines');
+  eq(d1Holes.length, 1, 'middle divider emitted exactly once on HOLES');
+  near(d1Holes[0][10], 30, 1e-5);
+  near(d1Holes[0][11], 30, 1e-5);
+
+  // 2. Two overlapping rectangles: [0,0]-[40,30] and [20,10]-[60,40]
+  const overlap = sk(); overlap.name = 'Overlap';
+  rect(overlap, 0, 0, 40, 30);
+  rect(overlap, 20, 10, 60, 40);
+  const d2 = parseDXF(contoursToDXF(sketchContours(overlap).loops).text);
+  const d2Outer = d2.entities.filter((e) => e.type === 'LINE' && e[8] === 'OUTER');
+  const d2Holes = d2.entities.filter((e) => e.type === 'LINE' && e[8] === 'HOLES');
+  eq(d2Outer.length, 8, 'overlapping rects outer union has 8 lines');
+  eq(d2Holes.length, 4, 'internal overlap partition has 4 unique lines on HOLES');
+
+  // 3a. Circle tangent to two sides of 60x40 rect (center 30,20 r=20)
+  const tan2 = sk(); tan2.name = 'Tangent2';
+  rect(tan2, 0, 0, 60, 40);
+  circle(tan2, 30, 20, 20);
+  const d3a = parseDXF(contoursToDXF(sketchContours(tan2).loops).text);
+  eq(d3a.entities.filter((e) => e.type === 'LINE' && e[8] === 'OUTER').length, 4, 'tangent-2 outer rect');
+  const d3aCirc = d3a.entities.filter((e) => e.type === 'CIRCLE' && e[8] === 'HOLES');
+  eq(d3aCirc.length, 1, 'tangent-2 circle emitted once on HOLES');
+  eq(d3a.entities.filter((e) => e[8] === 'OUTER' && e.type === 'CIRCLE').length, 0, 'no circle on OUTER');
+  near(d3aCirc[0][40], 20, 1e-5);
+
+  // 3b. Circle tangent to one side of 60x40 rect (center 30,10 r=10)
+  const tan1 = sk(); tan1.name = 'Tangent1';
+  rect(tan1, 0, 0, 60, 40);
+  circle(tan1, 30, 10, 10);
+  const d3b = parseDXF(contoursToDXF(sketchContours(tan1).loops).text);
+  eq(d3b.entities.filter((e) => e.type === 'LINE' && e[8] === 'OUTER').length, 4, 'tangent-1 outer rect');
+  const d3bCirc = d3b.entities.filter((e) => e.type === 'CIRCLE' && e[8] === 'HOLES');
+  eq(d3bCirc.length, 1, 'tangent-1 circle emitted once on HOLES');
+  near(d3bCirc[0][40], 10, 1e-5);
+});
+
 test('DXF ARC angles and SVG arc sweep-flag respect CW and CCW orientation', () => {
   // Quarter-circle D-shape: arc from (10, 0) to (0, 10) CCW centered at (0, 0)
   const loops = [{
@@ -235,8 +280,9 @@ test('Kernel faceContours extracts planar face with multiple holes and corner fi
   eq(xml.querySelectorAll('#HOLES circle').length, 2);
   eq(xml.querySelectorAll('#OUTER path').length, 1);
 
-  // Curved face must be refused clearly
+  // Curved face must be refused clearly, and stale body.key must be refused rather than silently mismatching
   await throws(() => k.faceContours(d, { body: body.id, face: cylIdx }), /not flat|flat face/i);
+  await throws(() => k.faceContours(d, { body: body.id, face: topIdx, key: 'stale-key' }), /no longer matches/i);
   k.dispose();
 });
 
