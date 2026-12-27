@@ -325,13 +325,75 @@ def run(p, base=None):
     # Export -> PNG includes highlight while STL stays unchanged
     assert call('export', format='stl')['base64'] == stl_geom_off, 'STL export unaffected by Thin walls'
 
-    # MCP command check_thickness
+    # MCP command check_thickness (including out-of-range show refusal)
     mcp12 = call('check_thickness', min_mm=1.2, show=False)
     assert mcp12['has_thin_walls'] is True and mcp12['affected_parts'] == 1 and mcp12['shown'] is False, mcp12
     assert abs(mcp12['thinnest_mm'] - 0.9) < 0.03 and not shown('#thicknessbar'), mcp12
     mcp16 = call('check_thickness', min_mm=1.6, show=True)
     assert mcp16['shown'] is True and shown('#thicknessbar') and text('#thickness-mm') == '1.6 mm', mcp16
-    step('Real OpenCascade 0.9 mm shell vs thick block: warning/critical colors, hover mm readout, STL untouched, check_thickness MCP')
+    bad_show = p.js('corecad.run("check_thickness", { min_mm: 10, show: true })')
+    assert not bad_show['ok'] and '0.4' in bad_show['error'], bad_show
+
+    # Touch tap at 390x844 displays local wall thickness readout on the tapped surface
+    size(390, 844, True)
+    p.call('Emulation.setTouchEmulationEnabled', enabled=True, maxTouchPoints=5)
+    call('set_view', view='home')
+    time.sleep(0.2)
+    tap_pt = p.js('corecad.screen([0, -15, 10])')
+    p.call('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=tap_pt[0], y=tap_pt[1])])
+    p.call('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+    time.sleep(0.2)
+    tap_hov = p.js('corecad.thicknessHover')
+    assert tap_hov and abs(tap_hov['mm'] - 0.9) < 0.04 and tap_hov['tier'] == 'warning', tap_hov
+    assert any(n['kind'] == 'thickness' and '0.9 mm' in n['text'] for n in p.js('corecad.numbers'))
+    p.call('Emulation.setTouchEmulationEnabled', enabled=False)
+    size(1440, 900, False)
+    step('Real OpenCascade 0.9 mm shell vs thick block: warning/critical colors, hover & touch mm readout, STL untouched, check_thickness MCP')
+
+    # ---- Review regression checks in real OpenCascade:
+    # 1. Crossed grooves (0.4 mm center web on 60x60x10 block)
+    call('new_document', name='CrossedGrooves')
+    pg = call('add_part')['part']['id']
+    sg0 = call('add_sketch', plane='XY', part=pg)
+    call('add_to_sketch', sketch=sg0['id'], shapes=[dict(type='rectangle', center=[0, 0], width=60, height=60)])
+    call('extrude', sketch=sg0['id'], distance=10)
+    sg1 = call('add_sketch', plane='bottom', part=pg)
+    call('add_to_sketch', sketch=sg1['id'], shapes=[dict(type='rectangle', center=[0, 0], width=60, height=6)])
+    call('extrude', sketch=sg1['id'], operation='cut', distance=4.8)
+    sg2 = call('add_sketch', plane='top', part=pg)
+    call('add_to_sketch', sketch=sg2['id'], shapes=[dict(type='rectangle', center=[0, 0], width=6, height=60)])
+    call('extrude', sketch=sg2['id'], operation='cut', distance=4.8)
+    settle()
+    cg = call('check_thickness', min_mm=1.2)
+    assert cg['has_thin_walls'] is True and abs(cg['thinnest_mm'] - 0.4) < 0.03 and cg['critical_area_mm2'] > 40, cg
+
+    # 2. Small 6x6 pocket at (10,-10) depth 9.5 under 60x60 top face -> ~0.72 cm^2, NOT 18 cm^2
+    call('new_document', name='LocalPocket')
+    pp = call('add_part')['part']['id']
+    sp0 = call('add_sketch', plane='XY', part=pp)
+    call('add_to_sketch', sketch=sp0['id'], shapes=[dict(type='rectangle', center=[0, 0], width=60, height=60)])
+    call('extrude', sketch=sp0['id'], distance=10)
+    sp1 = call('add_sketch', plane='bottom', part=pp)
+    call('add_to_sketch', sketch=sp1['id'], shapes=[dict(type='rectangle', center=[10, -10], width=6, height=6)])
+    call('extrude', sketch=sp1['id'], operation='cut', distance=9.5)
+    settle()
+    lp = call('check_thickness', min_mm=1.2)
+    assert lp['has_thin_walls'] is True and abs(lp['thinnest_mm'] - 0.5) < 0.03 and 45 <= lp['thin_area_mm2'] <= 120, lp
+
+    # 3. Exact-threshold OpenCascade hollow tubes (R5/0.8, R10/1.2, R30/2.0) have zero false alarms
+    for r_out, wall in ((5, 0.8), (10, 1.2), (30, 2.0)):
+        call('new_document', name=f'Tube_{r_out}_{wall}')
+        pt = call('add_part')['part']['id']
+        st = call('add_sketch', plane='XY', part=pt)
+        call('add_to_sketch', sketch=st['id'], shapes=[
+            dict(type='circle', center=[0, 0], radius=r_out),
+            dict(type='circle', center=[0, 0], radius=r_out - wall),
+        ])
+        call('extrude', sketch=st['id'], distance=20)
+        settle()
+        rt = call('check_thickness', min_mm=wall)
+        assert rt['has_thin_walls'] is False and rt['thin_triangles'] == 0, (r_out, wall, rt)
+    step('Real OpenCascade regressions: crossed 0.4 mm web detected, 6x6 pocket localized (~0.72 cm²), exact-threshold tubes zero false alarms')
 
 
 def main():

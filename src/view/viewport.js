@@ -434,8 +434,10 @@ export function createViewport(host, callbacks = {}) {
     for (const b of bodies) {
       const rec = thicknessMap.get(b.id);
       for (const tier of tiers) {
-        const idx = rec?.[tier.key],
-          count = idx?.length ?? 0,
+        const chunk = rec?.[tier.key],
+          pos = chunk?.positions,
+          nor = chunk?.normals,
+          vertCount = pos?.length ? (pos.length / 3) | 0 : 0,
           cacheKey = `${b.id}:${tier.key}`;
         let entry = thicknessCache.get(cacheKey);
         if (entry && entry.meshRef !== b.mesh) {
@@ -446,15 +448,17 @@ export function createViewport(host, callbacks = {}) {
           entry = null;
         }
         if (!entry) {
-          if (!count) continue;
+          if (!vertCount) continue;
           const geo = new T.BufferGeometry();
-          geo.setAttribute('position', new T.BufferAttribute(b.mesh.positions, 3));
-          geo.setAttribute('normal', new T.BufferAttribute(b.mesh.normals, 3));
-          const indexBuf = new Uint32Array(Math.max(b.mesh.indices.length, count));
-          indexBuf.set(idx);
-          const indexAttr = new T.BufferAttribute(indexBuf, 1);
-          geo.setIndex(indexAttr);
-          geo.setDrawRange(0, count);
+          const posBuf = new Float32Array(pos.length);
+          const norBuf = new Float32Array(nor.length);
+          posBuf.set(pos);
+          norBuf.set(nor);
+          const posAttr = new T.BufferAttribute(posBuf, 3);
+          const norAttr = new T.BufferAttribute(norBuf, 3);
+          geo.setAttribute('position', posAttr);
+          geo.setAttribute('normal', norAttr);
+          geo.setDrawRange(0, vertCount);
           const mat = sharp(
             new T.MeshStandardMaterial({
               color: tier.color,
@@ -477,28 +481,37 @@ export function createViewport(host, callbacks = {}) {
           mesh.userData.bodyId = b.id;
           mesh.renderOrder = tier.renderOrder;
           thicknessGroup.add(place(mesh, b.matrix));
-          thicknessCache.set(cacheKey, { mesh, geo, mat, meshRef: b.mesh, indexBuf, indexAttr, count });
+          thicknessCache.set(cacheKey, { mesh, geo, mat, meshRef: b.mesh, posBuf, norBuf, posAttr, norAttr, vertCount, srcRef: pos });
           alive.add(cacheKey);
           continue;
         }
         alive.add(cacheKey);
         place(entry.mesh, b.matrix);
-        entry.mesh.visible = count > 0;
-        if (count > 0) {
-          if (count > entry.indexBuf.length) {
-            entry.indexBuf = new Uint32Array(count);
-            entry.indexBuf.set(idx);
-            entry.indexAttr = new T.BufferAttribute(entry.indexBuf, 1);
-            entry.geo.setIndex(entry.indexAttr);
-            entry.count = count;
-          } else if (!sameIndices(entry.indexBuf, entry.count, idx)) {
-            entry.indexBuf.set(idx);
-            entry.indexAttr.needsUpdate = true;
-            entry.count = count;
+        entry.mesh.visible = vertCount > 0;
+        if (vertCount > 0) {
+          if (entry.srcRef !== pos) {
+            if (pos.length > entry.posBuf.length) {
+              entry.posBuf = new Float32Array(pos.length);
+              entry.norBuf = new Float32Array(nor.length);
+              entry.posBuf.set(pos);
+              entry.norBuf.set(nor);
+              entry.posAttr = new T.BufferAttribute(entry.posBuf, 3);
+              entry.norAttr = new T.BufferAttribute(entry.norBuf, 3);
+              entry.geo.setAttribute('position', entry.posAttr);
+              entry.geo.setAttribute('normal', entry.norAttr);
+            } else {
+              entry.posBuf.set(pos);
+              entry.norBuf.set(nor);
+              entry.posAttr.needsUpdate = true;
+              entry.norAttr.needsUpdate = true;
+            }
+            entry.srcRef = pos;
           }
-          entry.geo.setDrawRange(0, count);
+          entry.vertCount = vertCount;
+          entry.geo.setDrawRange(0, vertCount);
         } else {
-          entry.count = 0;
+          entry.vertCount = 0;
+          entry.srcRef = null;
           entry.geo.setDrawRange(0, 0);
         }
       }

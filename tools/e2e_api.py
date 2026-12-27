@@ -1309,6 +1309,9 @@ def run(p, url='index.html?test=1'):
     assert call('get_selection')['looking']['thickness']['min_mm'] == 2.0
     th08 = call('check_thickness', min_mm=0.8, show=False)
     assert th08['has_thin_walls'] is False and th08['shown'] is False and 'thickness' not in call('get_selection')['looking'], th08
+    th10 = call('check_thickness', min_mm=10)
+    assert th10['min_mm'] == 10 and th10['has_thin_walls'] is True, th10
+    fails('check_thickness', '3D view supports', min_mm=10, show=True)
     fails('check_thickness', 'positive number', min_mm=0)
     call('load_document', document=th_before)
     step('check_thickness: thick block vs 0.9 mm shell across thresholds, per-part stats and show toggle')

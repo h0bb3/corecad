@@ -71,11 +71,11 @@ import {
   WALL_STEP_MM,
   WALL_PRESETS,
   CRITICAL_RATIO,
-  THIN_TOL,
   clampWallMm,
   formatWallMm,
+  classifyWallThickness,
   analyzeThickness,
-  measureThicknessAt,
+  probeThicknessAt,
   formatThicknessSummary,
 } from './view/thickness.js';
 import { PRINTERS, MIN_BED, MAX_BED, AXES, validBedSize, parsePrintbedPref, serializePrintbedPref, printbedFor } from './view/printbed.js';
@@ -372,10 +372,12 @@ const view = createViewport(id('viewport'), {
     else if (mover) moveDrag(p, e);
     else {
       if (jointDrag) {
+        clearThicknessHover();
         dragJoint(p, e);
         return;
       }
       if (sectionDrag) {
+        clearThicknessHover();
         dragSection(p, e);
         return;
       }
@@ -385,6 +387,7 @@ const view = createViewport(id('viewport'), {
         view.dirty();
       }
       if (onJoint) {
+        clearThicknessHover();
         view.canvas.style.cursor = 'grab';
         return;
       }
@@ -395,6 +398,7 @@ const view = createViewport(id('viewport'), {
       }
       if (!draft && !onArrow && noteAt(p)) {
         // a bubble is clicked to open its note, not what lies under it
+        clearThicknessHover();
         if (view.canvas.style.cursor !== 'pointer') view.canvas.style.cursor = 'pointer';
         view.hover(null);
         return;
@@ -410,42 +414,7 @@ const view = createViewport(id('viewport'), {
         view.dirty();
       }
       view.hover(hit);
-      if (thickness && !editor && !draft && !mover && !openSheet) {
-        const faceHit = hit?.type === 'face' ? hit : label || onArrow ? null : view.pick(...p, 'face', e.altKey);
-        const body = faceHit ? pickedBody(faceHit) : null;
-        const mmVal = body ? measureThicknessAt(body.mesh, faceHit.point, faceHit.tri) : null;
-        const nextHover =
-          mmVal !== null
-            ? {
-                body: body.id,
-                part: body.part,
-                mm: mmVal,
-                tier:
-                  mmVal < thickness.minMm * CRITICAL_RATIO - THIN_TOL
-                    ? 'critical'
-                    : mmVal < thickness.minMm - THIN_TOL
-                    ? 'warning'
-                    : 'ok',
-                world: faceHit.world,
-              }
-            : null;
-        if (
-          nextHover?.body !== thicknessHover?.body ||
-          nextHover?.tier !== thicknessHover?.tier ||
-          Math.abs((nextHover?.mm ?? -1) - (thicknessHover?.mm ?? -1)) > 1e-4 ||
-          Math.hypot(
-            (nextHover?.world?.[0] ?? 0) - (thicknessHover?.world?.[0] ?? 0),
-            (nextHover?.world?.[1] ?? 0) - (thicknessHover?.world?.[1] ?? 0),
-            (nextHover?.world?.[2] ?? 0) - (thicknessHover?.world?.[2] ?? 0)
-          ) > 1e-3
-        ) {
-          thicknessHover = nextHover;
-          view.dirty();
-        }
-      } else if (thicknessHover) {
-        thicknessHover = null;
-        view.dirty();
-      }
+      updateThicknessHover(label || onArrow ? null : p, hit, e.altKey);
       // What the mouse comes to rest on is what the person points at; what it only passes over
       // on its way out of the view is not.
       mouse = p;
@@ -1124,6 +1093,47 @@ id('overhangbar').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-overhang-axis]');
   if (btn && overhang) setOverhang({ ...overhang, axis: btn.dataset.overhangAxis });
 });
+/** Clears the local wall-thickness hover/tap pill if shown. */
+function clearThicknessHover() {
+  if (!thicknessHover) return;
+  thicknessHover = null;
+  view.dirty();
+}
+/** Updates the local wall-thickness readout pill for a hovered or tapped surface while Thin walls is active. */
+function updateThicknessHover(p, hit, altKey = false, cam = null) {
+  if (!thickness || editor || draft || mover || openSheet) {
+    clearThicknessHover();
+    return;
+  }
+  const faceHit = hit?.type === 'face' ? hit : p ? view.pick(...p, 'face', altKey, cam) : null;
+  const body = faceHit ? pickedBody(faceHit) : null;
+  const probed = body ? probeThicknessAt(body.mesh, faceHit.point, faceHit.tri) : null;
+  const nextHover = probed
+    ? {
+        body: body.id,
+        key: body.key,
+        part: body.part,
+        mm: probed.mm,
+        tol: probed.tol,
+        tier: classifyWallThickness(probed.mm, thickness.minMm, probed.tol),
+        world: faceHit.world,
+      }
+    : null;
+  if (
+    nextHover?.body !== thicknessHover?.body ||
+    nextHover?.key !== thicknessHover?.key ||
+    nextHover?.tier !== thicknessHover?.tier ||
+    Math.abs((nextHover?.mm ?? -1) - (thicknessHover?.mm ?? -1)) > 1e-4 ||
+    Math.hypot(
+      (nextHover?.world?.[0] ?? 0) - (thicknessHover?.world?.[0] ?? 0),
+      (nextHover?.world?.[1] ?? 0) - (thicknessHover?.world?.[1] ?? 0),
+      (nextHover?.world?.[2] ?? 0) - (thicknessHover?.world?.[2] ?? 0)
+    ) > 1e-3
+  ) {
+    thicknessHover = nextHover;
+    view.dirty();
+  }
+}
 /** Clears wall thickness analysis state without refreshing the scene. */
 function clearThicknessState() {
   if (!thickness && !thicknessResult && !thicknessHover) return false;
@@ -1156,12 +1166,7 @@ function setThickness(next) {
   if (thicknessHover) {
     thicknessHover = {
       ...thicknessHover,
-      tier:
-        thicknessHover.mm < minMm * CRITICAL_RATIO - THIN_TOL
-          ? 'critical'
-          : thicknessHover.mm < minMm - THIN_TOL
-          ? 'warning'
-          : 'ok',
+      tier: classifyWallThickness(thicknessHover.mm, minMm, thicknessHover.tol),
     };
   }
   view.thickness(thicknessResult.byBody);
@@ -2396,7 +2401,7 @@ function refreshScene({ animating = false } = {}) {
     view.overhangs(null);
   }
   if (thickness && canThickness) {
-    thicknessHover = null;
+    if (thicknessHover && !shown.some((x) => x.id === thicknessHover.body && x.key === thicknessHover.key)) thicknessHover = null;
     thicknessResult = analyzeThickness(raw, {
       minMm: thickness.minMm,
       partName: (pid) => partById(d, pid)?.name ?? pid,
@@ -2635,6 +2640,7 @@ function modelClick(p, e) {
     return;
   }
   if (!hit) {
+    clearThicknessHover();
     if (selection.length) id('context-note').textContent = ''; // what it says is of what was chosen
     selection = [];
     pointed = null;
@@ -2666,6 +2672,7 @@ function modelClick(p, e) {
     selectedPart = b.part;
     refreshScene();
   }
+  if (!draft) updateThicknessHover(p, hit, e.altKey, seatCam);
   view.select(selection);
   view.dirty();
   renderBrowser();
@@ -5429,7 +5436,10 @@ const actions = {
     else {
       if (openSheet) showSheet(null);
       if (setThickness({ minMm: DEFAULT_WALL_MM })) {
-        toast('Wall thickness analysis. Thin walls are highlighted (amber near limit, crimson critical); hover over the model for local mm.');
+        toast(
+          'Wall thickness analysis. Thin walls are highlighted (amber near limit, crimson critical); ' +
+            (byFinger ? 'tap a surface for local mm.' : 'hover over the model for local mm.')
+        );
       }
     }
   },

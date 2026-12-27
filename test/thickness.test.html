@@ -202,19 +202,19 @@ test('Thin plate classifies cleanly into critical vs warning tiers across thresh
   near(r12.thinnestMm, 0.9, 1e-3);
   near(r12.warningAreaMm2, 2400, 1e-2, 'top + bottom faces in warning tier');
   eq(r12.criticalAreaMm2, 0);
-  eq(r12.warningTriangles, 4);
+  ok(r12.warningTriangles >= 4);
   eq(r12.criticalTriangles, 0);
   eq(r12.affectedCount, 1);
-  eq(r12.byBody.get('b1').warning.length, 12);
-  eq(r12.byBody.get('b1').critical.length, 0);
+  eq(r12.byBody.get('b1').warning.positions.length > 0, true);
+  eq(r12.byBody.get('b1').critical.positions.length, 0);
 
   // Threshold 2.0 mm (critical < 1.0 mm): 0.9 mm plate is CRITICAL
   const r20 = analyzeThickness([plate], { minMm: 2.0 });
   near(r20.criticalAreaMm2, 2400, 1e-2, 'top + bottom faces in critical tier');
   eq(r20.warningAreaMm2, 0);
-  eq(r20.criticalTriangles, 4);
+  ok(r20.criticalTriangles >= 4);
   eq(r20.warningTriangles, 0);
-  eq(r20.byBody.get('b1').critical.length, 12);
+  ok(r20.byBody.get('b1').critical.positions.length >= 36);
 });
 
 test('Shelled enclosure detects thin side and bottom walls accurately', () => {
@@ -265,6 +265,88 @@ test('Empty scene returns clean zero summary', () => {
   eq(res.affectedCount, 0);
   eq(res.parts, []);
   eq(res.byBody.size, 0);
+});
+
+/** Helper: builds a closed box [x0..x1]×[y0..y1]×[z0..z1] with a single flat 2-triangle top face and a 6x6 pocket from below. */
+function makePocketBlockMesh(px, py, pw, pd, depth) {
+  const W = 60, D = 60, H = 10;
+  const x0 = -W / 2, y0 = -D / 2, x1 = W / 2, y1 = D / 2;
+  const a0 = px - pw / 2, b0 = py - pd / 2, a1 = px + pw / 2, b1 = py + pd / 2;
+  const pos = [], nor = [], idx = [];
+  const quad = (a, b, c, d, n) => {
+    const base = pos.length / 3;
+    for (const p of [a, b, c, d]) { pos.push(...p); nor.push(...n); }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  // Single coarse 2-triangle top face (like OCC)
+  quad([x0, y0, H], [x1, y0, H], [x1, y1, H], [x0, y1, H], [0, 0, 1]);
+  // Outer 4 sides
+  quad([x0, y0, 0], [x1, y0, 0], [x1, y0, H], [x0, y0, H], [0, -1, 0]);
+  quad([x1, y1, 0], [x0, y1, 0], [x0, y1, H], [x1, y1, H], [0, 1, 0]);
+  quad([x0, y1, 0], [x0, y0, 0], [x0, y0, H], [x0, y1, H], [-1, 0, 0]);
+  quad([x1, y0, 0], [x1, y1, 0], [x1, y1, H], [x1, y0, H], [1, 0, 0]);
+  // Bottom around pocket (4 quads at z=0, normal -Z)
+  quad([x0, y0, 0], [x0, b0, 0], [x1, b0, 0], [x1, y0, 0], [0, 0, -1]);
+  quad([x0, b1, 0], [x0, y1, 0], [x1, y1, 0], [x1, b1, 0], [0, 0, -1]);
+  quad([x0, b0, 0], [x0, b1, 0], [a0, b1, 0], [a0, b0, 0], [0, 0, -1]);
+  quad([a1, b0, 0], [a1, b1, 0], [x1, b1, 0], [x1, b0, 0], [0, 0, -1]);
+  // Pocket ceiling at z=depth (normal -Z) and 4 pocket walls
+  quad([a0, b0, depth], [a0, b1, depth], [a1, b1, depth], [a1, b0, depth], [0, 0, -1]);
+  quad([a1, b0, 0], [a0, b0, 0], [a0, b0, depth], [a1, b0, depth], [0, 1, 0]);
+  quad([a0, b1, 0], [a1, b1, 0], [a1, b1, depth], [a0, b1, depth], [0, -1, 0]);
+  quad([a0, b0, 0], [a0, b1, 0], [a0, b1, depth], [a0, b0, depth], [1, 0, 0]);
+  quad([a1, b1, 0], [a1, b0, 0], [a1, b0, depth], [a1, b1, depth], [-1, 0, 0]);
+  return { positions: new Float32Array(pos), normals: new Float32Array(nor), indices: new Uint32Array(idx) };
+}
+
+test('Large flat face over a 6x6 pocket flags only the local ~0.72 cm2 thin skin, not half the face', () => {
+  // 60x60x10 block with 6x6 pocket at (10,-10) depth 9.5 -> 0.5 mm skin (area 36 mm² top + 36 mm² pocket floor = 72 mm²).
+  // Centroid of one coarse top triangle lands directly on (10,-10); adaptive subdivision must localize the thin area.
+  const mesh = makePocketBlockMesh(10, -10, 6, 6, 9.5);
+  const res = analyzeThickness([{ id: 'p1', part: 'p1', name: 'PocketBlock', mesh, matrix: Mat.IDENTITY }], { minMm: 1.2 });
+  near(res.thinnestMm, 0.5, 0.02, '0.5 mm skin detected');
+  ok(res.criticalTriangles > 0, '0.5 mm skin is critical at 1.2 mm');
+  ok(res.thinAreaMm2 >= 50 && res.thinAreaMm2 <= 115, `thin area localized near 72 mm², got ${res.thinAreaMm2.toFixed(1)} mm²`);
+});
+
+test('Crossed grooves leaving a 0.4 mm center web on coarse strip faces are detected accurately', () => {
+  // 60x60x10 block with 60x6 bottom groove (z=0..4.8) and 6x60 top groove (z=5.2..10): 0.4 mm web at [-3..3]x[-3..3].
+  // Represented directly by two long 60x6 opposing strip faces plus thick surrounding walls.
+  const pos = [], nor = [], idx = [];
+  const quad = (a, b, c, d, n) => {
+    const base = pos.length / 3;
+    for (const p of [a, b, c, d]) { pos.push(...p); nor.push(...n); }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  // Top groove floor along Y: x in [-3,3], y in [-30,30], z=5.2 (normal +Z)
+  quad([-3, -30, 5.2], [3, -30, 5.2], [3, 30, 5.2], [-3, 30, 5.2], [0, 0, 1]);
+  // Bottom groove roof along X: x in [-30,30], y in [-3,3], z=4.8 (normal -Z)
+  quad([-30, -3, 4.8], [-30, 3, 4.8], [30, 3, 4.8], [30, -3, 4.8], [0, 0, -1]);
+  // Solid bottom at z=0 and top at z=10 outside the grooves so rays outside the crossing hit 5.2 mm
+  quad([-30, -30, 0], [-30, 30, 0], [30, 30, 0], [30, -30, 0], [0, 0, -1]);
+  quad([-30, -30, 10], [30, -30, 10], [30, 30, 10], [-30, 30, 10], [0, 0, 1]);
+  const mesh = { positions: new Float32Array(pos), normals: new Float32Array(nor), indices: new Uint32Array(idx) };
+  const res = analyzeThickness([{ id: 'g1', part: 'g1', name: 'Grooved', mesh, matrix: Mat.IDENTITY }], { minMm: 1.2 });
+  near(res.thinnestMm, 0.4, 0.02, '0.4 mm crossed-groove web detected');
+  ok(res.criticalTriangles > 0 && res.thinAreaMm2 >= 45 && res.thinAreaMm2 <= 115, `crossed web area ~72 mm², got ${res.thinAreaMm2.toFixed(1)} mm²`);
+});
+
+test('Curved hollow tubes modelled at exact threshold have zero false alarms while thinner tubes still flag', () => {
+  // Coarse-to-medium tessellated cylinders matching OCC chord sagitta (0.004-0.02 mm):
+  // exact wall == threshold must NOT false-alarm; wall 0.1 mm under threshold MUST flag.
+  for (const [rOut, wall, segs] of [
+    [5, 0.8, 36],
+    [10, 1.2, 48],
+    [30, 2.0, 64],
+  ]) {
+    const exact = makeTubeMesh(rOut - wall, rOut, 20, segs);
+    const rExact = analyzeThickness([{ id: 't', part: 'p', mesh: exact, matrix: Mat.IDENTITY }], { minMm: wall });
+    eq(rExact.thinTriangles, 0, `tube R${rOut} wall ${wall} mm must not false-alarm at ${wall} mm`);
+
+    const thinner = makeTubeMesh(rOut - (wall - 0.1), rOut, 20, segs);
+    const rThin = analyzeThickness([{ id: 't2', part: 'p', mesh: thinner, matrix: Mat.IDENTITY }], { minMm: wall });
+    ok(rThin.warningTriangles > 0, `tube R${rOut} wall ${(wall - 0.1).toFixed(1)} mm must still flag at ${wall} mm`);
+  }
 });
 
 run();

@@ -38,7 +38,7 @@ import { faceRefFrom, edgeRefFrom, anyFaceRefFrom, topoOfBody } from '../doc/ref
 import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
 import { sectionText } from '../view/section.js';
-import { DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
+import { MIN_WALL_MM, MAX_WALL_MM, DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
 import * as Drawing from '../drawing/model.js';
 import { measureOf, fittingScale, MARGIN, TITLE_BLOCK } from '../drawing/layout.js';
 import { createDrawings, today } from '../drawing/make.js';
@@ -117,8 +117,8 @@ export const TOOLS = [
     'check_thickness',
     'Checks local wall thickness of visible solids for 3D printing by casting inward rays from each surface against the opposite wall of the same solid. Returns the minimum measured thickness in mm, thin surface area and share below min_mm (split into critical < 50% and warning), and per-part results. Optionally toggles Thin walls highlighting in the 3D view. Never modifies the model.',
     {
-      min_mm: numb(`Minimum wall thickness threshold in mm (default ${DEFAULT_WALL_MM}; common printing limits: 0.8, 1.2, 1.6 or 2.0).`),
-      show: bool('true: show Thin walls highlighting in the 3D view at this threshold. false: hide it. Left out: measure without changing the view.'),
+      min_mm: numb(`Minimum wall thickness threshold in mm (default ${DEFAULT_WALL_MM}; common printing limits: 0.8, 1.2, 1.6 or 2.0; must be ${MIN_WALL_MM}–${MAX_WALL_MM} mm when show is true).`),
+      show: bool(`true: show Thin walls highlighting in the 3D view at this threshold (requires min_mm in ${MIN_WALL_MM}–${MAX_WALL_MM} mm). false: hide it. Left out: measure without changing the view.`),
     }
   ),
   tool('get_document', 'The whole project as JSON: exactly what Save writes to a .corecad file.'),
@@ -1725,6 +1725,9 @@ export function createCommands(app) {
       await settled();
       const minMm = a.min_mm === undefined ? DEFAULT_WALL_MM : positive(a.min_mm, 'min_mm');
       if (a.show !== undefined && typeof a.show !== 'boolean') throw Error('"show" must be true or false.');
+      if (a.show === true && (minMm < MIN_WALL_MM || minMm > MAX_WALL_MM)) {
+        throw Error(`Cannot show Thin walls for min_mm=${minMm}: the 3D view supports ${MIN_WALL_MM}–${MAX_WALL_MM} mm (omit "show" to check any positive threshold).`);
+      }
       const d = doc(),
         visible = sceneOf(d, store.state.build?.bodies ?? [], usedUp()),
         res = analyzeThickness(visible, {
