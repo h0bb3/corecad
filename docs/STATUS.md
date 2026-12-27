@@ -2630,3 +2630,11 @@ Verification: `tools/e2e_example.py` at 844 × 390 (scroll, clickability, Tab
 navigation to **Delete**, double-click while scrolled, light and dark),
 568 × 320 (drawer open) and 844 × 500 (scroll and double-click while scrolled),
 plus the full page and e2e test suites.
+
+## What the number in Center of mass is (2026-12-27)
+
+The status now reads `Balanced · 20 mm margin` or `Tips over · 27.5 mm
+outside support` instead of a signed number that only its tooltip explained.
+`margin_mm` in `center_of_mass` is unchanged. `tools/e2e_com.py` checks the
+text and the layout at 1440 × 900, 844 × 390 and 390 × 844, also with Print
+bed and Section open.

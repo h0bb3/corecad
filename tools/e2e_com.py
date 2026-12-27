@@ -23,7 +23,7 @@ def run(p, page):
         return part
 
     def size(width, height):
-        mobile = width == 390
+        mobile = width < 1000
         p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=mobile)
         p.call('Emulation.setTouchEmulationEnabled', enabled=mobile)
         p.wait(f'innerWidth === {width} && innerHeight === {height}')
@@ -32,7 +32,7 @@ def run(p, page):
 
     def press(selector):
         p.js(f'document.querySelector({json.dumps(selector)}).scrollIntoView({{inline:"nearest", block:"nearest"}})')
-        if p.js('innerWidth') == 390:
+        if p.js('innerWidth') < 1000:
             p.tap(selector)
         else:
             p.click(selector)
@@ -74,6 +74,27 @@ def run(p, page):
         })()""")
         assert not problem, problem
 
+    def check_status_line():
+        height, line = p.js("""(() => {
+          const e = document.querySelector('#com-status');
+          return [e.getBoundingClientRect().height, parseFloat(getComputedStyle(e).fontSize)];
+        })()""")
+        assert height < 2 * line, (height, line)
+
+    def check_crowded(status, name):
+        press('#printbed')
+        p.wait('!!corecad.printbed')
+        call('set_section', plane='XZ')
+        p.wait('!document.getElementById("sectionbar").hidden')
+        p.js('document.getElementById("com").scrollIntoView({inline:"nearest"})')
+        assert text('#com-status') == status
+        shot(name)
+        check_layout()
+        check_status_line()
+        call('set_section', plane=None)
+        press('#printbedbar button')
+        p.wait('!corecad.printbed')
+
     def check_ink(center, support, corner):
         # Inspect the transparent overlay itself. A color change somewhere in a PNG
         # would not tell whether the target and both ends of the line followed the camera.
@@ -100,7 +121,7 @@ def run(p, page):
     press('#com')
     p.wait('corecad.looking.center_of_mass')
     assert text('#com-coords') == 'X 10  Y -6  Z 9 mm'
-    assert text('#com-status') == 'Balanced · +15 mm'
+    assert text('#com-status') == 'Balanced · 15 mm margin'
     assert call('screenshot')['png'] != png
     check_ink([10, -6, 9], -6, [-10, -21, -6])
     assert call('export', format='stl')['base64'] == stl
@@ -121,16 +142,18 @@ def run(p, page):
     call('new_document', name='Overhanging stand')
     stand = solid('XZ', dict(type='polyline', closed=True,
                             points=[[0, 0], [20, 0], [20, 40], [120, 40], [120, 60], [0, 60]]), 40)
-    for w, h in [(1440, 900), (390, 844)]:
+    for w, h in [(1440, 900), (844, 390), (390, 844)]:
         size(w, h)
         press('#com')
         p.wait('corecad.looking.center_of_mass')
         assert call('center_of_mass') == dict(x=47.5, y=-20, z=42.5, total_mass_g=158.72,
                                               support_z=0, balanced=False, margin_mm=-27.5)
-        assert text('#com-status') == 'Tips over · −27.5 mm'
+        assert text('#com-status') == 'Tips over · 27.5 mm outside support'
         shot(f'tips_{w}')
         check_layout()
         check_ink([47.5, -20, 42.5], 0, [0, -40, 0])
+        check_status_line()
+        check_crowded('Tips over · 27.5 mm outside support', f'crowded_tips_{w}')
         press('#metrics')
         p.wait('!!document.querySelector("#prop-material")')
         assert text('[data-prop="center-of-mass"]') == text('#com-coords')
@@ -142,24 +165,25 @@ def run(p, page):
         press('[data-modal="close"]')
         press('#combar button')
         off()
-    print('PASS one-piece L, signed tipping margin, Properties & mass and material changes at 1440 and 390 px')
+    print('PASS one-piece L, signed tipping margin, Properties & mass and material changes at 1440, 844 and 390 px, also with Print bed and Section')
 
     foot = solid('XY', dict(type='rectangle', center=[110, -20], width=20, height=40), 40)
     assert call('center_of_mass', show=True) == dict(x=60, y=-20, z=38, total_mass_g=198.4,
                                                      support_z=0, balanced=True, margin_mm=20, shown=True)
-    for w, h in [(390, 844), (1440, 900)]:
+    for w, h in [(390, 844), (844, 390), (1440, 900)]:
         size(w, h)
         press('#printbed')
         p.wait('corecad.printbed && corecad.printbed.fits')
         p.js('document.getElementById("com").scrollIntoView({inline:"nearest"})')
         assert p.js('corecad.printbed.lo[2]') == call('center_of_mass')['support_z']
-        assert text('#com-status') == 'Balanced · +20 mm'
+        assert text('#com-status') == 'Balanced · 20 mm margin'
         for theme in ['light', 'dark']:
             p.call('Emulation.setEmulatedMedia', features=[dict(name='prefers-color-scheme', value=theme)])
             shot(f'bed_{w}_{theme}')
             check_layout()
         press('#printbedbar button')
         p.wait('!corecad.printbed')
+        check_crowded('Balanced · 20 mm margin', f'crowded_balanced_{w}')
     press('#explode')
     assert call('center_of_mass')['margin_mm'] == 20
     press('#explode')

@@ -1619,7 +1619,7 @@ function setBalance(result) {
     id('com-mass').textContent = formatMass(massG);
     id('com-mass').title = `${material.name}, 100% infill. Change material in Properties & mass.`;
     status.classList.toggle('tips', !balanced);
-    status.textContent = `${balanced ? 'Balanced' : 'Tips over'} · ${marginMm > 0 ? '+' : marginMm < 0 ? '−' : ''}${margin} mm`;
+    status.textContent = `${balanced ? 'Balanced' : 'Tips over'} · ${margin} mm ${marginMm < 0 ? 'outside support' : 'margin'}`;
     status.title = `Margin to the support edge at Z ${fmt(supportZ, 3)} mm. Zero is the tipping limit. Visible parts are treated as one rigid assembly in their print position.`;
   }
   id('viewport').style.setProperty('--com', next ? `${bar.offsetHeight + 8}px` : '0px');
