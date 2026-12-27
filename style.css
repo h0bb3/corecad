@@ -892,7 +892,7 @@ main {
 }
 .context-note {
   position: absolute;
-  top: calc(63px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px) + var(--printbed, 0px));
+  top: calc(63px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--thickness, 0px) + var(--interference, 0px) + var(--printbed, 0px));
   left: 21px;
   font-size: 11px;
   color: light-dark(#6b8580, #839e98);
@@ -1293,8 +1293,8 @@ main {
     opacity: 0.35;
   }
 }
-/* The view bar scrolls sideways where the tree leaves it too little room for every button (with Perspective and Headset it needs about 1240 px of page). */
-@media (max-width: 1280px) {
+/* The view bar scrolls sideways where the tree leaves it too little room for every button (with Perspective, Thin walls and Headset it needs about 1320 px of page). */
+@media (max-width: 1360px) {
   .viewbar {
     max-width: calc(100% - 36px);
     overflow-x: auto;
@@ -1877,6 +1877,7 @@ main {
   --explode: 0px;
   --joint: 0px;
   --overhang: 0px;
+  --thickness: 0px;
   --interference: 0px;
   --printbed: 0px;
 }
@@ -2026,9 +2027,79 @@ main {
 .overhangbar .overhang-summary.clear .overhang-dot {
   background: light-dark(#2f9e6b, #4cb681);
 }
+.thicknessbar {
+  top: calc(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px));
+  gap: 4px;
+}
+#viewport:has(> .panel:not([hidden])) .thicknessbar {
+  right: auto;
+  max-width: calc(100% - 336px);
+}
+.thicknessbar .thickness-limit {
+  gap: 2px;
+}
+.thicknessbar .thickness-meta {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.thicknessbar input[type='range'] {
+  width: 96px;
+  margin: 0 6px;
+}
+.thicknessbar .thickness-mm {
+  min-width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  padding-right: 4px;
+  white-space: nowrap;
+  font-weight: 600;
+  color: light-dark(#264d4a, #aed8d4);
+}
+.thicknessbar .thickness-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 3px;
+  border-left: 1px solid light-dark(#dce5e5, #293737);
+  border-right: 1px solid light-dark(#dce5e5, #293737);
+}
+.thicknessbar .thickness-presets button {
+  padding: 5px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.thicknessbar .thickness-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: light-dark(#264d4a, #aed8d4);
+}
+.thicknessbar .thickness-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: light-dark(#2f9e6b, #4cb681);
+}
+.thicknessbar .thickness-summary.warning .thickness-dot {
+  background: light-dark(#d98212, #f5a623);
+}
+.thicknessbar .thickness-summary.critical .thickness-dot {
+  background: light-dark(#d11d45, #ff476f);
+}
+.thicknessbar .thickness-summary.clear {
+  color: light-dark(#4e676a, #9bb5b8);
+}
+.thicknessbar .thickness-off {
+  margin-left: auto;
+}
 .printbedbar {
   /* with more bars open than a short screen has room for, it stands at the bottom, over them, so that Off is always there */
-  top: min(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px), 100% - var(--printbed, 0px));
+  top: min(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--thickness, 0px) + var(--interference, 0px), 100% - var(--printbed, 0px));
   gap: 4px;
 }
 /* a dialog stands to the right: the bar keeps out of its way */
@@ -2100,7 +2171,7 @@ main {
   color: light-dark(#264d4a, #aed8d4);
 }
 .interferencebar {
-  top: calc(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px));
+  top: calc(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--thickness, 0px));
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -2109,7 +2180,7 @@ main {
   width: max-content;
   min-width: 220px;
   max-width: min(360px, calc(100% - 36px));
-  max-height: calc(100% - 104px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--printbed, 0px));
+  max-height: calc(100% - 104px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--thickness, 0px) - var(--printbed, 0px));
   z-index: 3;
   overflow: hidden;
 }
@@ -2239,8 +2310,12 @@ main {
     left: 10px;
     max-width: calc(100% - 20px);
   }
-  .overhangbar input[type='range'] {
+  .overhangbar input[type='range'],
+  .thicknessbar input[type='range'] {
     width: 82px;
+  }
+  #viewport:has(> .panel:not([hidden])) .thicknessbar {
+    max-width: calc(100% - 290px);
   }
   /* beside a dialog there is room for the answer and Off */
   #viewport:has(> .panel:not([hidden])) .printbedbar {
@@ -2374,6 +2449,36 @@ main {
   }
   .overhangbar button {
     flex: none;
+  }
+  .thicknessbar {
+    flex-wrap: wrap;
+    gap: 2px;
+    row-gap: 4px;
+  }
+  .thicknessbar .thickness-limit {
+    flex: 1 1 100%;
+  }
+  .thicknessbar .thickness-meta {
+    flex: 1 1 100%;
+    gap: 3px;
+  }
+  .thicknessbar .thickness-presets {
+    border-left: none;
+    border-right: none;
+    padding: 0;
+  }
+  .thicknessbar .thickness-presets button {
+    padding: 5px 5px;
+  }
+  .thicknessbar .thickness-summary {
+    margin-right: auto;
+    padding: 0 2px;
+    font-size: 10px;
+    white-space: normal;
+  }
+  .thicknessbar button {
+    flex: none;
+    padding: 5px 7px;
   }
   .printbedbar .bed-printer {
     flex: 1 1 100%;
@@ -3035,7 +3140,7 @@ main {
     background: light-dark(#f8fbfa, #1a2222);
     font-size: 12px;
     line-height: 1.4;
-    max-height: calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--printbed, 0px));
+    max-height: calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--thickness, 0px) - var(--printbed, 0px));
     overflow-y: auto;
   }
   .example-note .eyebrow {
@@ -3123,12 +3228,15 @@ main {
   .overhangbar {
     top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px));
   }
+  .thicknessbar {
+    top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px));
+  }
   .printbedbar {
-    top: min(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px), 100% - var(--printbed, 0px));
+    top: min(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--thickness, 0px) + var(--interference, 0px), 100% - var(--printbed, 0px));
   }
   .interferencebar {
-    top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px));
-    max-height: calc(100% - 56px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--printbed, 0px));
+    top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--thickness, 0px));
+    max-height: calc(100% - 56px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--thickness, 0px) - var(--printbed, 0px));
   }
   .interference-list {
     max-height: 110px;
@@ -3147,7 +3255,7 @@ main {
     top: 43px;
   }
   .context-note {
-    top: calc(47px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--interference, 0px) + var(--printbed, 0px));
+    top: calc(47px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--thickness, 0px) + var(--interference, 0px) + var(--printbed, 0px));
   }
   .panel {
     top: 43px;
@@ -3156,13 +3264,13 @@ main {
   .example-note {
     bottom: 6px;
     padding: 7px 34px 7px 12px;
-    max-height: calc(100% - 50px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--interference, 0px) - var(--printbed, 0px));
+    max-height: calc(100% - 50px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--thickness, 0px) - var(--interference, 0px) - var(--printbed, 0px));
     overflow-y: auto;
   }
 }
 @media (max-width: 560px) and (max-height: 440px) {
   .example-note {
-    max-height: calc(100% - 51px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--interference, 0px) - var(--printbed, 0px));
+    max-height: calc(100% - 51px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--thickness, 0px) - var(--interference, 0px) - var(--printbed, 0px));
   }
 }
 /* Folders: the explorer of shared folders and files (src/share/explorer.js). */

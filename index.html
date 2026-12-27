@@ -179,6 +179,14 @@
             Overhangs
           </button
           ><button
+            id="thickness"
+            data-action="thickness"
+            title="Highlight walls thinner than a minimum thickness for 3D printing; hover over the model for local mm readout; never changes the model or exports"
+            hidden
+          >
+            Thin walls
+          </button
+          ><button
             id="interference"
             data-action="interference"
             title="Check whether visible parts overlap each other in the assembled model; never changes the model or exports"
@@ -216,6 +224,7 @@
         <div id="explodebar" class="sectionbar explodebar" role="group" aria-label="Exploded view" hidden></div>
         <div id="jointbar" class="sectionbar jointbar" role="group" aria-label="Animate mechanism" hidden></div>
         <div id="overhangbar" class="sectionbar overhangbar" role="group" aria-label="Overhang analysis" hidden></div>
+        <div id="thicknessbar" class="sectionbar thicknessbar" role="group" aria-label="Wall thickness analysis" hidden></div>
         <div id="interferencebar" class="sectionbar interferencebar" role="region" aria-label="Interference check" hidden></div>
         <div id="printbedbar" class="sectionbar printbedbar" role="group" aria-label="Print bed" hidden></div>
         <button id="agent" class="agent" data-action="connect" title="An agent is at work in this model. Click for the connection." hidden><i></i><span></span></button>

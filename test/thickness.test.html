@@ -1,0 +1,271 @@
+<!doctype html><meta charset="utf-8"><title>Wall thickness analysis</title><script type="module">
+import { test, eq, ok, near, run } from './harness.js';
+import * as Mat from '../src/core/mat.js';
+import {
+  MIN_WALL_MM,
+  MAX_WALL_MM,
+  DEFAULT_WALL_MM,
+  WALL_PRESETS,
+  CRITICAL_RATIO,
+  clampWallMm,
+  formatWallMm,
+  analyzeThickness,
+  measureThicknessAt,
+  formatThicknessSummary,
+} from '../src/view/thickness.js';
+
+/** Outward-wound closed box mesh [x0..x1] × [y0..y1] × [z0..z1] with per-face normals. */
+function makeBoxMesh(x0, y0, z0, x1, y1, z1) {
+  const pos = [],
+    nor = [],
+    idx = [];
+  const quad = (a, b, c, d, n) => {
+    const base = pos.length / 3;
+    for (const p of [a, b, c, d]) {
+      pos.push(...p);
+      nor.push(...n);
+    }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [0, 0, -1]); // bottom (-Z)
+  quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1]); // top (+Z)
+  quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [0, -1, 0]); // front (-Y)
+  quad([x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [0, 1, 0]); // back (+Y)
+  quad([x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [-1, 0, 0]); // left (-X)
+  quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], [1, 0, 0]); // right (+X)
+  return {
+    positions: new Float32Array(pos),
+    normals: new Float32Array(nor),
+    indices: new Uint32Array(idx),
+  };
+}
+
+/** Outward-wound hollow tube along Z: outer radius R, inner radius r, height H, `segs` segments. */
+function makeTubeMesh(rIn, rOut, h, segs = 48) {
+  const pos = [],
+    nor = [],
+    idx = [];
+  const pushQuad = (a, b, c, d, na, nb, nc, nd) => {
+    const base = pos.length / 3;
+    pos.push(...a, ...b, ...c, ...d);
+    nor.push(...na, ...nb, ...nc, ...nd);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2,
+      a1 = ((i + 1) / segs) * Math.PI * 2;
+    const c0 = Math.cos(a0),
+      s0 = Math.sin(a0),
+      c1 = Math.cos(a1),
+      s1 = Math.sin(a1);
+    // Outer wall (+radial normal)
+    pushQuad(
+      [rOut * c0, rOut * s0, 0],
+      [rOut * c1, rOut * s1, 0],
+      [rOut * c1, rOut * s1, h],
+      [rOut * c0, rOut * s0, h],
+      [c0, s0, 0],
+      [c1, s1, 0],
+      [c1, s1, 0],
+      [c0, s0, 0]
+    );
+    // Inner wall (-radial normal, wound outward into the hole)
+    pushQuad(
+      [rIn * c1, rIn * s1, 0],
+      [rIn * c0, rIn * s0, 0],
+      [rIn * c0, rIn * s0, h],
+      [rIn * c1, rIn * s1, h],
+      [-c1, -s1, 0],
+      [-c0, -s0, 0],
+      [-c0, -s0, 0],
+      [-c1, -s1, 0]
+    );
+    // Top cap (+Z)
+    pushQuad(
+      [rIn * c0, rIn * s0, h],
+      [rOut * c0, rOut * s0, h],
+      [rOut * c1, rOut * s1, h],
+      [rIn * c1, rIn * s1, h],
+      [0, 0, 1],
+      [0, 0, 1],
+      [0, 0, 1],
+      [0, 0, 1]
+    );
+    // Bottom cap (-Z)
+    pushQuad(
+      [rOut * c0, rOut * s0, 0],
+      [rIn * c0, rIn * s0, 0],
+      [rIn * c1, rIn * s1, 0],
+      [rOut * c1, rOut * s1, 0],
+      [0, 0, -1],
+      [0, 0, -1],
+      [0, 0, -1],
+      [0, 0, -1]
+    );
+  }
+  return {
+    positions: new Float32Array(pos),
+    normals: new Float32Array(nor),
+    indices: new Uint32Array(idx),
+  };
+}
+
+/** Outward-wound closed open-top shelled box: outer [0..W]×[0..D]×[0..H], uniform wall thickness `t`. */
+function makeOpenShellBox(W, D, H, t) {
+  const pos = [],
+    nor = [],
+    idx = [];
+  const quad = (a, b, c, d, n) => {
+    const base = pos.length / 3;
+    for (const p of [a, b, c, d]) {
+      pos.push(...p);
+      nor.push(...n);
+    }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  // Outer faces
+  quad([0, 0, 0], [0, D, 0], [W, D, 0], [W, 0, 0], [0, 0, -1]); // outer bottom
+  quad([0, 0, 0], [W, 0, 0], [W, 0, H], [0, 0, H], [0, -1, 0]); // outer front
+  quad([W, D, 0], [0, D, 0], [0, D, H], [W, D, H], [0, 1, 0]); // outer back
+  quad([0, D, 0], [0, 0, 0], [0, 0, H], [0, D, H], [-1, 0, 0]); // outer left
+  quad([W, 0, 0], [W, D, 0], [W, D, H], [W, 0, H], [1, 0, 0]); // outer right
+  // Inner cavity faces (outward normals point into cavity)
+  quad([t, t, t], [W - t, t, t], [W - t, D - t, t], [t, D - t, t], [0, 0, 1]); // inner floor (+Z)
+  quad([W - t, t, t], [t, t, t], [t, t, H], [W - t, t, H], [0, 1, 0]); // inner front (+Y)
+  quad([t, D - t, t], [W - t, D - t, t], [W - t, D - t, H], [t, D - t, H], [0, -1, 0]); // inner back (-Y)
+  quad([t, t, t], [t, D - t, t], [t, D - t, H], [t, t, H], [1, 0, 0]); // inner left (+X)
+  quad([W - t, D - t, t], [W - t, t, t], [W - t, t, H], [W - t, D - t, H], [-1, 0, 0]); // inner right (-X)
+  // Top rim (4 strips, +Z normal)
+  quad([0, 0, H], [W, 0, H], [W - t, t, H], [t, t, H], [0, 0, 1]);
+  quad([W, D, H], [0, D, H], [t, D - t, H], [W - t, D - t, H], [0, 0, 1]);
+  quad([0, D, H], [0, 0, H], [t, t, H], [t, D - t, H], [0, 0, 1]);
+  quad([W, 0, H], [W, D, H], [W - t, D - t, H], [W - t, t, H], [0, 0, 1]);
+  return {
+    positions: new Float32Array(pos),
+    normals: new Float32Array(nor),
+    indices: new Uint32Array(idx),
+  };
+}
+
+test('Constants, threshold clamping and formatting', () => {
+  eq(MIN_WALL_MM, 0.4);
+  eq(MAX_WALL_MM, 5.0);
+  eq(DEFAULT_WALL_MM, 1.2);
+  eq(WALL_PRESETS, [0.8, 1.2, 1.6, 2.0]);
+  eq(CRITICAL_RATIO, 0.5);
+
+  eq(clampWallMm(0.1), 0.4);
+  eq(clampWallMm(0.4), 0.4);
+  eq(clampWallMm(1.2), 1.2);
+  eq(clampWallMm(9.0), 5.0);
+  eq(clampWallMm(NaN), 1.2);
+
+  eq(formatWallMm(0.8), '0.8 mm');
+  eq(formatWallMm(1.25), '1.25 mm');
+  eq(formatWallMm(12.34), '12.3 mm');
+  eq(formatWallMm(null), '—');
+
+  eq(formatThicknessSummary(null), '—');
+  eq(formatThicknessSummary({ thinnestMm: null, thinAreaMm2: 0 }), '—');
+  eq(formatThicknessSummary({ thinnestMm: 3.5, thinAreaMm2: 0, affectedCount: 0 }), 'OK · min 3.5 mm');
+  eq(formatThicknessSummary({ thinnestMm: 0.75, thinAreaMm2: 1240, percent: 38, affectedCount: 1 }), 'Min 0.75 mm · 12.4 cm² (38%)');
+  eq(formatThicknessSummary({ thinnestMm: 0.5, thinAreaMm2: 600, percent: 15, affectedCount: 2 }), 'Min 0.5 mm · 6 cm² (15%) · 2 parts');
+});
+
+test('Thick solid block has zero thin walls at all UI thresholds (no false positives at 90 deg corners)', () => {
+  const block = { id: 'b1', part: 'p1', name: 'Block', mesh: makeBoxMesh(0, 0, 0, 40, 30, 20), matrix: Mat.IDENTITY };
+  for (const minMm of [0.4, 0.8, 1.2, 1.6, 2.0, 5.0]) {
+    const res = analyzeThickness([block], { minMm });
+    near(res.thinnestMm, 20, 1e-3, `thick block min thickness at ${minMm} mm`);
+    eq(res.thinAreaMm2, 0, `no thin area at ${minMm} mm`);
+    eq(res.criticalTriangles, 0);
+    eq(res.warningTriangles, 0);
+    eq(res.affectedCount, 0);
+    eq(res.byBody.size, 0);
+    eq(res.parts.length, 1);
+    eq(res.parts[0].thin, false);
+  }
+});
+
+test('Thin plate classifies cleanly into critical vs warning tiers across thresholds', () => {
+  // 40×30×0.9 mm thin plate: top & bottom (2400 mm²) are 0.9 mm thick; sides are 30/40 mm.
+  const plate = { id: 'b1', part: 'p1', name: 'Plate', mesh: makeBoxMesh(0, 0, 0, 40, 30, 0.9), matrix: Mat.IDENTITY };
+
+  // Threshold 0.8 mm: 0.9 mm plate is safe
+  const r08 = analyzeThickness([plate], { minMm: 0.8 });
+  near(r08.thinnestMm, 0.9, 1e-3);
+  eq(r08.thinAreaMm2, 0);
+  eq(r08.byBody.size, 0);
+
+  // Threshold 1.2 mm (critical < 0.6 mm): 0.9 mm plate is WARNING (not critical)
+  const r12 = analyzeThickness([plate], { minMm: 1.2 });
+  near(r12.thinnestMm, 0.9, 1e-3);
+  near(r12.warningAreaMm2, 2400, 1e-2, 'top + bottom faces in warning tier');
+  eq(r12.criticalAreaMm2, 0);
+  eq(r12.warningTriangles, 4);
+  eq(r12.criticalTriangles, 0);
+  eq(r12.affectedCount, 1);
+  eq(r12.byBody.get('b1').warning.length, 12);
+  eq(r12.byBody.get('b1').critical.length, 0);
+
+  // Threshold 2.0 mm (critical < 1.0 mm): 0.9 mm plate is CRITICAL
+  const r20 = analyzeThickness([plate], { minMm: 2.0 });
+  near(r20.criticalAreaMm2, 2400, 1e-2, 'top + bottom faces in critical tier');
+  eq(r20.warningAreaMm2, 0);
+  eq(r20.criticalTriangles, 4);
+  eq(r20.warningTriangles, 0);
+  eq(r20.byBody.get('b1').critical.length, 12);
+});
+
+test('Shelled enclosure detects thin side and bottom walls accurately', () => {
+  const shell = { id: 's1', part: 'p_shell', name: 'Case', mesh: makeOpenShellBox(40, 30, 20, 0.7), matrix: Mat.IDENTITY };
+  const thick = { id: 'k1', part: 'p_block', name: 'Stand', mesh: makeBoxMesh(60, 0, 0, 80, 20, 20), matrix: Mat.IDENTITY };
+
+  const res = analyzeThickness([shell, thick], { minMm: 1.2 });
+  near(res.thinnestMm, 0.7, 1e-3);
+  eq(res.affectedCount, 1, 'only the shelled enclosure is affected');
+  eq(res.parts.length, 2);
+  eq(res.parts[0].part, 'p_shell', 'affected thinnest part sorted first');
+  eq(res.parts[0].thin, true);
+  eq(res.parts[1].part, 'p_block');
+  eq(res.parts[1].thin, false);
+  ok(res.thinAreaMm2 > 4000, 'inner and outer thin walls counted');
+  eq(res.byBody.has('s1'), true);
+  eq(res.byBody.has('k1'), false);
+
+  // Exact threshold at 0.7 mm: wall is NOT falsely flagged (THIN_TOL protects exact nominal walls)
+  const exact = analyzeThickness([shell], { minMm: 0.7 });
+  eq(exact.thinAreaMm2, 0, 'wall modelled at exact threshold is safe');
+});
+
+test('Hollow cylinder measures radial wall thickness accurately and is invariant under rigid placement', () => {
+  const tubeMesh = makeTubeMesh(9.0, 10.0, 25, 64); // 1.0 mm radial wall
+  const placed = {
+    id: 't1',
+    part: 'p1',
+    name: 'Sleeve',
+    mesh: tubeMesh,
+    matrix: Mat.fromPlacement([30, -15, 10], [37, -22, 65]),
+  };
+  const res = analyzeThickness([placed], { minMm: 1.2 });
+  near(res.thinnestMm, 1.0, 0.03, 'hollow cylinder radial wall ~1.0 mm');
+  ok(res.warningTriangles >= 200 && res.criticalTriangles === 0, '1.0 mm tube wall falls in warning tier at 1.2 mm');
+
+  // Local point hover lookup on outer cylindrical wall (triangle 0)
+  const localT = measureThicknessAt(tubeMesh, [10.0, 0.0, 12.5], 0);
+  near(localT, 1.0, 0.03, 'hover thickness at tube midpoint is ~1.0 mm');
+});
+
+test('Empty scene returns clean zero summary', () => {
+  const res = analyzeThickness([], { minMm: 1.2 });
+  eq(res.thinnestMm, null);
+  eq(res.thinAreaMm2, 0);
+  eq(res.totalAreaMm2, 0);
+  eq(res.percent, 0);
+  eq(res.affectedCount, 0);
+  eq(res.parts, []);
+  eq(res.byBody.size, 0);
+});
+
+run();
+</script>

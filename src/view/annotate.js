@@ -20,6 +20,8 @@ export const INK = {
   measure: tones('#0e6b5c', '#ffffff', '#82d2c0', '#141a1a', true), // what the person measured
   pointed: tones('#a35d1c', '#fff6ea', '#e9a36c', '#2a2114', true), // where the mouse rests
   chosen: tones('#ffffff', '#0e7b68', '#0f1c1a', '#68c3ae'), // the number being changed
+  critical: tones('#b01338', '#fff0f4', '#ff7a99', '#34131c', true), // critically thin wall hover readout
+  warning: tones('#9a5200', '#fff7e8', '#ffc466', '#2e220f', true), // near-threshold thin wall hover readout
 };
 const FONT = '12px "SFMono-Regular", Consolas, monospace';
 /** The name of a style: what goes to a page that draws it itself. */

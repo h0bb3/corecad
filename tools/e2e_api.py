@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
-COMMANDS = ('get_state get_selection measure check_interference get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
+COMMANDS = ('get_state get_selection measure check_interference check_thickness get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
@@ -1291,6 +1291,27 @@ def run(p, url='index.html?test=1'):
     assert set(ic_hit['interferences'][0]['names']) == {'Part A', 'Part B'}, ic_hit
     call('load_document', document=ic_before)
     step('check_interference: free touching parts give 0 hits, overlapping parts give exact volume and bounds')
+
+    # ---- wall thickness check: thick block vs shelled enclosure (read-only)
+    th_before = call('get_document')
+    call('new_document', name='Thickness API')
+    p_thick = block('Thick', [30, 30, 20])
+    p_thin = block('Case', [40, 30, 20], position=[60, 0, 0])
+    call('shell', faces={'side': 'top', 'part': p_thin}, thickness=0.9)
+    th12 = call('check_thickness', min_mm=1.2)
+    assert th12['min_mm'] == 1.2 and th12['has_thin_walls'] is True and th12['affected_parts'] == 1 and th12['checked_solids'] == 2, th12
+    near(th12['thinnest_mm'], 0.9, 0.02, 'shelled wall thickness')
+    assert th12['warning_area_mm2'] > 3000 and th12['critical_area_mm2'] == 0, th12
+    by_name = {x['name']: x for x in th12['parts']}
+    assert by_name['Case']['thin'] is True and by_name['Thick']['thin'] is False, by_name
+    th20 = call('check_thickness', min_mm=2.0, show=True)
+    assert th20['critical_area_mm2'] > 3000 and th20['shown'] is True, th20
+    assert call('get_selection')['looking']['thickness']['min_mm'] == 2.0
+    th08 = call('check_thickness', min_mm=0.8, show=False)
+    assert th08['has_thin_walls'] is False and th08['shown'] is False and 'thickness' not in call('get_selection')['looking'], th08
+    fails('check_thickness', 'positive number', min_mm=0)
+    call('load_document', document=th_before)
+    step('check_thickness: thick block vs 0.9 mm shell across thresholds, per-part stats and show toggle')
 
     # ---- drawings: a sheet with views of a part, dimensions measured from the model, a PDF
     was = call('get_document')

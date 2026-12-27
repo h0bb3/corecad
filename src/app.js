@@ -64,6 +64,20 @@ import {
   analyzeOverhangs,
   formatOverhangSummary,
 } from './view/overhang.js';
+import {
+  MIN_WALL_MM,
+  MAX_WALL_MM,
+  DEFAULT_WALL_MM,
+  WALL_STEP_MM,
+  WALL_PRESETS,
+  CRITICAL_RATIO,
+  THIN_TOL,
+  clampWallMm,
+  formatWallMm,
+  analyzeThickness,
+  measureThicknessAt,
+  formatThicknessSummary,
+} from './view/thickness.js';
 import { PRINTERS, MIN_BED, MAX_BED, AXES, validBedSize, parsePrintbedPref, serializePrintbedPref, printbedFor } from './view/printbed.js';
 import { canCheckInterference, formatInterferenceVolume, pairLabel, padFocusBox } from './view/interference.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
@@ -227,6 +241,9 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   explodeMap = new Map(), // partId -> [dx, dy, dz] world translation for the current scene
   overhang = null, // 3D print overhang analysis: { angle: 30..70, axis: '+Z'|'-Z'|'+Y'|'+X' } or null
   overhangResult = null, // last analyzeOverhangs() result for the visible un-exploded scene
+  thickness = null, // 3D print wall thickness analysis: { minMm: 0.4..5.0 } or null
+  thicknessResult = null, // last analyzeThickness() result for the visible un-exploded scene
+  thicknessHover = null, // local thickness readout under cursor while Thin walls is active, or null
   interference = null, // interference inspection mode (null when off; never in document, Undo or CAD exports)
   interferenceSeq = 0, // monotonic run id so superseded async kernel replies are ignored
   printbed = null, // print bed shown: what printbedFor() says of the visible scene (null when off; never in document, Undo or CAD exports)
@@ -393,6 +410,42 @@ const view = createViewport(id('viewport'), {
         view.dirty();
       }
       view.hover(hit);
+      if (thickness && !editor && !draft && !mover && !openSheet) {
+        const faceHit = hit?.type === 'face' ? hit : label || onArrow ? null : view.pick(...p, 'face', e.altKey);
+        const body = faceHit ? pickedBody(faceHit) : null;
+        const mmVal = body ? measureThicknessAt(body.mesh, faceHit.point, faceHit.tri) : null;
+        const nextHover =
+          mmVal !== null
+            ? {
+                body: body.id,
+                part: body.part,
+                mm: mmVal,
+                tier:
+                  mmVal < thickness.minMm * CRITICAL_RATIO - THIN_TOL
+                    ? 'critical'
+                    : mmVal < thickness.minMm - THIN_TOL
+                    ? 'warning'
+                    : 'ok',
+                world: faceHit.world,
+              }
+            : null;
+        if (
+          nextHover?.body !== thicknessHover?.body ||
+          nextHover?.tier !== thicknessHover?.tier ||
+          Math.abs((nextHover?.mm ?? -1) - (thicknessHover?.mm ?? -1)) > 1e-4 ||
+          Math.hypot(
+            (nextHover?.world?.[0] ?? 0) - (thicknessHover?.world?.[0] ?? 0),
+            (nextHover?.world?.[1] ?? 0) - (thicknessHover?.world?.[1] ?? 0),
+            (nextHover?.world?.[2] ?? 0) - (thicknessHover?.world?.[2] ?? 0)
+          ) > 1e-3
+        ) {
+          thicknessHover = nextHover;
+          view.dirty();
+        }
+      } else if (thicknessHover) {
+        thicknessHover = null;
+        view.dirty();
+      }
       // What the mouse comes to rest on is what the person points at; what it only passes over
       // on its way out of the view is not.
       mouse = p;
@@ -408,6 +461,10 @@ const view = createViewport(id('viewport'), {
   leave: () => {
     mouse = null;
     clearTimeout(restTimer);
+    if (thicknessHover) {
+      thicknessHover = null;
+      view.dirty();
+    }
     // With an MCP client connected the thing pointed at stays marked; otherwise nothing is left lit.
     if (!editor && !mover && !draft) view.hover(bridgeOn() ? stillThere(pointed) : null);
   },
@@ -620,6 +677,25 @@ function drawNumbers(ctx) {
   }
   if (dimsOn) drawOverall(ctx, overall);
   if (measureOn) drawMeasured(ctx, measured);
+  if (thickness && thicknessHover && !editor && !draft && !mover) {
+    const s = view.project(thicknessHover.world);
+    const labelText =
+      thicknessHover.tier === 'critical'
+        ? `Wall ${formatWallMm(thicknessHover.mm)} · critical`
+        : thicknessHover.tier === 'warning'
+        ? `Wall ${formatWallMm(thicknessHover.mm)} · thin`
+        : `Wall ${formatWallMm(thicknessHover.mm)}`;
+    const style =
+      thicknessHover.tier === 'critical'
+        ? INK.critical
+        : thicknessHover.tier === 'warning'
+        ? INK.warning
+        : INK.measure;
+    const w = pillWidth(ctx, labelText),
+      x = Math.max(w / 2 + 8, Math.min(view.vp.w - w / 2 - 8, s[0])),
+      y = Math.max(24, Math.min(view.vp.h - 24, s[1] - 24));
+    measured.unshift({ text: labelText, at: [x, y], style, kindOverride: 'thickness' });
+  }
   const placed = [],
     clash = (box) => placed.some((o) => box.x < o.x + o.w + 2 && o.x < box.x + box.w + 2 && box.y < o.y + o.h + 2 && o.y < box.y + box.h + 2);
   for (const l of [...measured, ...driving, ...overall]) {
@@ -637,7 +713,7 @@ function drawNumbers(ctx) {
       placed.push(pill(ctx, l.caption, l.at[0], y + 20, INK.reference));
       drawnNumbers.push({ text: l.caption, kind: 'caption' });
     }
-    drawnNumbers.push({ text: l.text, kind: Object.keys(INK).find((k) => INK[k] === l.style) });
+    drawnNumbers.push({ text: l.text, kind: l.kindOverride ?? Object.keys(INK).find((k) => INK[k] === l.style) });
     if (l.d) dimLabels.push({ box, d: l.d });
   }
 }
@@ -865,6 +941,7 @@ function renderToggles() {
   id('xray').classList.toggle('on', xray);
   id('explode').classList.toggle('on', explode !== null);
   id('overhangs').classList.toggle('on', !!overhang);
+  id('thickness').classList.toggle('on', !!thickness);
   id('interference').classList.toggle('on', !!interference);
   id('printbed').classList.toggle('on', !!printbed);
   id('joints').classList.toggle('on', jointsAll);
@@ -1046,6 +1123,101 @@ id('overhangbar').addEventListener('input', (e) => {
 id('overhangbar').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-overhang-axis]');
   if (btn && overhang) setOverhang({ ...overhang, axis: btn.dataset.overhangAxis });
+});
+/** Clears wall thickness analysis state without refreshing the scene. */
+function clearThicknessState() {
+  if (!thickness && !thicknessResult && !thicknessHover) return false;
+  thickness = null;
+  thicknessResult = null;
+  thicknessHover = null;
+  view.thickness(null);
+  renderToggles();
+  renderThicknessBar();
+  return true;
+}
+/**
+ * Turns 3D print wall thickness analysis on (`{ minMm }`), updates its threshold, or (`null`) turns it off.
+ * Pure display mode: never saved in the project, never in Undo, never affects STL/STEP/3MF exports.
+ */
+function setThickness(next) {
+  if (!next) {
+    if (!clearThicknessState()) return null;
+    return null;
+  }
+  const d = viewDoc(),
+    raw = shownScene(store.state.build?.bodies ?? [], d);
+  if (editor || openSheet || !raw.length) return null;
+  const minMm = clampWallMm(next.minMm ?? next.min_mm ?? thickness?.minMm ?? DEFAULT_WALL_MM);
+  thickness = { minMm };
+  thicknessResult = analyzeThickness(raw, {
+    minMm,
+    partName: (pid) => partById(d, pid)?.name ?? pid,
+  });
+  if (thicknessHover) {
+    thicknessHover = {
+      ...thicknessHover,
+      tier:
+        thicknessHover.mm < minMm * CRITICAL_RATIO - THIN_TOL
+          ? 'critical'
+          : thicknessHover.mm < minMm - THIN_TOL
+          ? 'warning'
+          : 'ok',
+    };
+  }
+  view.thickness(thicknessResult.byBody);
+  renderToggles();
+  renderThicknessBar();
+  return thickness;
+}
+/** Compact wall thickness bar stacked cleanly below #overhangbar. */
+function renderThicknessBar() {
+  const bar = id('thicknessbar'),
+    on = !!thickness && !editor && !openSheet;
+  bar.hidden = !on;
+  if (!on) {
+    id('viewport').style.setProperty('--thickness', '0px');
+    return;
+  }
+  // Built once while open so dragging the threshold slider never replaces it mid-drag.
+  setHTML(
+    'thicknessbar',
+    `<span class="bar-group thickness-limit"><span class="bar-label">Thin walls</span><input id="thickness-slider" type="range" min="${MIN_WALL_MM}" max="${MAX_WALL_MM}" step="${WALL_STEP_MM}" aria-label="Minimum wall thickness in mm" title="Flag walls thinner than this threshold (${MIN_WALL_MM}–${MAX_WALL_MM} mm)"><span id="thickness-mm" class="thickness-mm"></span></span><span class="bar-group thickness-meta"><span class="thickness-presets" role="group" aria-label="Minimum wall thickness presets">${WALL_PRESETS.map(
+      (v) =>
+        `<button data-thickness-preset="${v.toFixed(1)}" aria-pressed="false" title="Set minimum wall thickness to ${v.toFixed(1)} mm">${v.toFixed(1)}</button>`
+    ).join('')}</span><span id="thickness-summary" class="thickness-summary" role="status"><i class="thickness-dot" aria-hidden="true"></i><span id="thickness-text"></span></span><button class="thickness-off" data-action="thickness-off" title="Hide wall thickness analysis">Off</button></span>`
+  );
+  id('thickness-slider').value = String(thickness.minMm);
+  id('thickness-mm').textContent = formatWallMm(thickness.minMm);
+  for (const btn of bar.querySelectorAll('[data-thickness-preset]')) {
+    const active = Math.abs(Number(btn.dataset.thicknessPreset) - thickness.minMm) < 1e-6;
+    btn.classList.toggle('on', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  const summaryEl = id('thickness-summary'),
+    textEl = id('thickness-text'),
+    res = thicknessResult,
+    summaryText = formatThicknessSummary(res);
+  if (textEl.textContent !== summaryText) textEl.textContent = summaryText;
+  const hasCritical = (res?.criticalTriangles ?? 0) > 0,
+    hasThin = (res?.thinTriangles ?? 0) > 0;
+  summaryEl.classList.toggle('critical', hasCritical);
+  summaryEl.classList.toggle('warning', !hasCritical && hasThin);
+  summaryEl.classList.toggle('clear', !hasThin);
+  const affectedList = (res?.parts ?? [])
+    .filter((p) => p.thin)
+    .map((p) => `${p.name} (${formatWallMm(p.thinnestMm)})`)
+    .join(', ');
+  summaryEl.title = hasThin
+    ? `Walls under ${formatWallMm(thickness.minMm)} (critical < ${formatWallMm(thickness.minMm * CRITICAL_RATIO)}). Thinnest: ${formatWallMm(res.thinnestMm)}. Affected: ${affectedList}. Hover over the model for local wall thickness.`
+    : `All measured walls are at least ${formatWallMm(thickness.minMm)} (thinnest: ${formatWallMm(res?.thinnestMm)}). Hover over the model for local wall thickness.`;
+  id('viewport').style.setProperty('--thickness', `${bar.offsetHeight + 8}px`);
+}
+id('thicknessbar').addEventListener('input', (e) => {
+  if (e.target.id === 'thickness-slider' && thickness) setThickness({ minMm: +e.target.value });
+});
+id('thicknessbar').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-thickness-preset]');
+  if (btn && thickness) setThickness({ minMm: Number(btn.dataset.thicknessPreset) });
 });
 /** Clears interference inspection mode without refreshing the scene (caller refreshes if needed). */
 function clearInterferenceState() {
@@ -1515,8 +1687,8 @@ id('printbedbar').addEventListener('change', (e) => {
 id('printbedbar').addEventListener('keydown', (e) => {
   if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
 });
-// These two are as high as their content and the room make them: what stands under them follows.
-for (const name of ['interference', 'printbed'])
+// These bars are as high as their content and the room make them: what stands under them follows.
+for (const name of ['thickness', 'interference', 'printbed'])
   new ResizeObserver(() => {
     const h = id(name + 'bar').offsetHeight;
     id('viewport').style.setProperty('--' + name, h ? `${h + 8}px` : '0px');
@@ -1544,6 +1716,7 @@ function looking() {
     ...(alone ? { alone: { part: alone.part, name: partById(viewDoc(), alone.part)?.name } } : {}),
     ...(explode !== null && !editor ? { explode } : {}),
     ...(overhang && !editor && !openSheet ? { overhang: { angle: overhang.angle, axis: overhang.axis } } : {}),
+    ...(thickness && !editor && !openSheet ? { thickness: { min_mm: thickness.minMm } } : {}),
     ...(printbed && !editor && !openSheet ? { printbed: { volume: printbed.volume, model: printbed.model, fits: printbed.fits, over: printbed.over } } : {}),
   };
 }
@@ -2184,6 +2357,7 @@ function refreshScene({ animating = false } = {}) {
       view.overhangs(overhangResult.byBody);
       renderOverhangBar();
     }
+    if (thicknessHover) thicknessHover = null;
     view.origin(originM ? explodeMatrix(selectedPart, originM) : null);
     return;
   }
@@ -2192,14 +2366,17 @@ function refreshScene({ animating = false } = {}) {
   const raw = shownScene(b?.bodies ?? [], d),
     can = !alone && !editor && canExplode(d, raw),
     canOverhang = !editor && !openSheet && raw.length > 0,
+    canThickness = !editor && !openSheet && raw.length > 0,
     canInterfere = !alone && !editor && !draft && !openSheet && canCheckInterference(raw);
   if (explode !== null && !can) clearExplodeState();
   if (overhang && !canOverhang) clearOverhangState();
+  if (thickness && !canThickness) clearThicknessState();
   if (interference && !canInterfere) clearInterferenceState();
   if (printbed && !canPrintbed(raw)) clearPrintbedState();
   explodeMap = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map();
   if (id('explode').hidden !== !can) id('explode').hidden = !can;
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
+  if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
   if (id('printbed').hidden !== !canPrintbed(raw)) id('printbed').hidden = !canPrintbed(raw);
   const shown = sceneFor(b?.bodies, d),
@@ -2218,11 +2395,24 @@ function refreshScene({ animating = false } = {}) {
     overhangResult = null;
     view.overhangs(null);
   }
+  if (thickness && canThickness) {
+    thicknessHover = null;
+    thicknessResult = analyzeThickness(raw, {
+      minMm: thickness.minMm,
+      partName: (pid) => partById(d, pid)?.name ?? pid,
+    });
+    view.thickness(thicknessResult.byBody);
+  } else {
+    thicknessResult = null;
+    thicknessHover = null;
+    view.thickness(null);
+  }
   view.origin(originM ? explodeMatrix(selectedPart, originM) : null);
   renderSectionBar(); // the slider reaches over the model as it is now
   renderExplodeBar();
   renderJointBar();
   renderOverhangBar();
+  renderThicknessBar();
   renderInterferenceBar();
   if (printbed) updatePrintbed();
   renderMetrics();
@@ -3597,6 +3787,7 @@ store.subscribe((state) => {
     if (modal?.note) closeModal();
     if (clearExplodeState()) refreshScene();
     if (clearOverhangState()) refreshScene();
+    if (clearThicknessState()) refreshScene();
     clearPrintbedState();
     clearInterferenceState();
     jointHot = null;
@@ -3676,6 +3867,8 @@ function enterSketch(plane, existing = null) {
   if (explode !== null) setExplode(null);
   if (overhang) setOverhang(null);
   id('overhangs').hidden = true;
+  if (thickness) setThickness(null);
+  id('thickness').hidden = true;
   clearInterferenceState();
   id('interference').hidden = true;
   clearPrintbedState();
@@ -5231,6 +5424,19 @@ const actions = {
     setOverhang(null);
     view.canvas.focus({ preventScroll: true });
   },
+  thickness: () => {
+    if (thickness) setThickness(null);
+    else {
+      if (openSheet) showSheet(null);
+      if (setThickness({ minMm: DEFAULT_WALL_MM })) {
+        toast('Wall thickness analysis. Thin walls are highlighted (amber near limit, crimson critical); hover over the model for local mm.');
+      }
+    }
+  },
+  'thickness-off': () => {
+    setThickness(null);
+    view.canvas.focus({ preventScroll: true });
+  },
   interference: () => {
     if (interference) {
       clearInterferenceState();
@@ -6001,7 +6207,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'interference-off', 'printbed', 'printbed-off'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'thickness', 'thickness-off', 'interference-off', 'printbed', 'printbed-off'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -6360,6 +6566,7 @@ function showSheet(drawingId) {
   const next = drawingId && drawingById(store.state.doc, drawingId) ? drawingId : null;
   if (next && anim) stopAnimation(false);
   if (next && overhang) clearOverhangState();
+  if (next && thickness) clearThicknessState();
   if (next && interference) clearInterferenceState();
   if (next) clearPrintbedState();
   if (next !== openSheet) {
@@ -6372,13 +6579,16 @@ function showSheet(drawingId) {
   sheetSeen = null;
   const rawSheet = shownScene(store.state.build?.bodies ?? [], viewDoc()),
     canOverhang = !editor && !openSheet && rawSheet.length > 0,
+    canThickness = !editor && !openSheet && rawSheet.length > 0,
     canInterfere = !alone && !editor && !draft && !openSheet && canCheckInterference(rawSheet);
   if (id('overhangs').hidden !== !canOverhang) id('overhangs').hidden = !canOverhang;
+  if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
   if (id('printbed').hidden !== !canPrintbed(rawSheet)) id('printbed').hidden = !canPrintbed(rawSheet);
   renderSheet();
   renderJointBar();
   renderOverhangBar();
+  renderThicknessBar();
   renderBrowser();
 }
 /** Runs a command for the person; says why when it is refused. */
@@ -7182,6 +7392,7 @@ const api = createCommands({
   looking,
   setSection,
   setXray,
+  setThickness,
   /** Shows or hides the numbers that drive the model (for a picture); answers what it was. */
   showDimensions: (on) => {
     const was = dimsOn;
@@ -7989,6 +8200,16 @@ window.corecad = {
     if (!overhang || !overhangResult) return null;
     const { byBody, ...summary } = overhangResult;
     return { ...summary, bodyCount: byBody.size };
+  },
+  /** Live 3D print wall thickness analysis summary, or null when off. */
+  get thickness() {
+    if (!thickness || !thicknessResult) return null;
+    const { byBody, ...summary } = thicknessResult;
+    return { ...structuredClone(summary), bodyCount: byBody.size };
+  },
+  /** Live local wall thickness under the pointer while Thin walls is active, or null. */
+  get thicknessHover() {
+    return structuredClone(thicknessHover);
   },
   /** The print bed as it is shown, or null when off. */
   get printbed() {

@@ -43,6 +43,9 @@ export function createViewport(host, callbacks = {}) {
     overhangMap = null, // overhang analysis: Map<bodyId, Uint32Array> of flagged triangle indices, or null
     overhangCache = new Map(), // bodyId -> { mesh, geo, mat, meshRef, indexBuf, indexAttr, count } for zero-upload updates
     overhangStyle = null, // { xr, cut, color } matching overhangCache materials
+    thicknessMap = null, // wall thickness analysis: Map<bodyId, { critical: Uint32Array, warning: Uint32Array }>, or null
+    thicknessCache = new Map(), // `${bodyId}:${tier}` -> { mesh, geo, mat, meshRef, indexBuf, indexAttr, count }
+    thicknessStyle = null, // { xr, cut, critColor, warnColor } matching thicknessCache materials
     bed = null, // a printer's build volume under the model: { lo, hi, over: [x, y, z] }, or null
     bedKey = '', // the bed that bedGroup holds
     interferenceItems = [], // red overlap solids from checkInterference (empty when off or 0 hits)
@@ -54,7 +57,7 @@ export function createViewport(host, callbacks = {}) {
     lamp = null, // the light of a room, for a headset: from above, and it stays when the model is turned
     queued = false;
   // world: everything of the model, in mm. On the screen it stands where it is; in a headset it is stood in the room.
-  let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, interferenceGroup, bedGroup, cuts, clipPlane, modelClip, world, marks, xr;
+  let T, renderer, scene, camera, solids, overhangGroup, thicknessGroup, highlights, toolGroup, interferenceGroup, bedGroup, cuts, clipPlane, modelClip, world, marks, xr;
   let xrMenu = [], // what the headset has besides the model, as the page says it: the switches of its plate,
     xrJoints = []; // and the joints that have handles there
   /** How the model is looked into. Neither while a sketch is drawn: there the plane of the sketch is what is looked at. */
@@ -282,6 +285,7 @@ export function createViewport(host, callbacks = {}) {
     }
     buildCut();
     buildOverhangs();
+    buildThickness();
     buildInterference();
     dirty();
   }
@@ -290,6 +294,12 @@ export function createViewport(host, callbacks = {}) {
     if (overhangGroup) free(overhangGroup);
     overhangCache.clear();
     overhangStyle = null;
+  }
+  /** Clears and disposes all cached wall-thickness meshes and GPU buffers. */
+  function clearThickness() {
+    if (thicknessGroup) free(thicknessGroup);
+    thicknessCache.clear();
+    thicknessStyle = null;
   }
   function sameIndices(buf, count, idx) {
     if (count !== idx.length) return false;
@@ -389,6 +399,117 @@ export function createViewport(host, callbacks = {}) {
         entry.geo.dispose();
         entry.mat.dispose();
         overhangCache.delete(bid);
+      }
+    }
+  }
+  /** Highlights thin-wall triangles in two severity tiers (critical crimson, warning amber) directly over solids,
+   *  respecting Section clips, X-ray and theme, reusing GPU buffers across threshold drags and Animate frames. */
+  function buildThickness() {
+    if (!T || !thicknessGroup) return;
+    if (!thicknessMap || frame) {
+      clearThickness();
+      return;
+    }
+    const xr = through(),
+      hasCut = !!active(),
+      critColor = shade(0xd91f48, 0xff476f),
+      warnColor = shade(0xe88b14, 0xffae34);
+    if (
+      thicknessStyle &&
+      (thicknessStyle.xr !== xr ||
+        thicknessStyle.cut !== hasCut ||
+        thicknessStyle.critColor !== critColor ||
+        thicknessStyle.warnColor !== warnColor)
+    ) {
+      clearThickness();
+    }
+    thicknessStyle = { xr, cut: hasCut, critColor, warnColor };
+
+    const tiers = [
+      { key: 'critical', color: critColor, emissive: shade(0x700a24, 0x8f1232), renderOrder: 4, offset: 0.35 },
+      { key: 'warning', color: warnColor, emissive: shade(0x733e00, 0x8a4d06), renderOrder: 3, offset: 0.4 },
+    ];
+    const alive = new Set();
+
+    for (const b of bodies) {
+      const rec = thicknessMap.get(b.id);
+      for (const tier of tiers) {
+        const idx = rec?.[tier.key],
+          count = idx?.length ?? 0,
+          cacheKey = `${b.id}:${tier.key}`;
+        let entry = thicknessCache.get(cacheKey);
+        if (entry && entry.meshRef !== b.mesh) {
+          thicknessGroup.remove(entry.mesh);
+          entry.geo.dispose();
+          entry.mat.dispose();
+          thicknessCache.delete(cacheKey);
+          entry = null;
+        }
+        if (!entry) {
+          if (!count) continue;
+          const geo = new T.BufferGeometry();
+          geo.setAttribute('position', new T.BufferAttribute(b.mesh.positions, 3));
+          geo.setAttribute('normal', new T.BufferAttribute(b.mesh.normals, 3));
+          const indexBuf = new Uint32Array(Math.max(b.mesh.indices.length, count));
+          indexBuf.set(idx);
+          const indexAttr = new T.BufferAttribute(indexBuf, 1);
+          geo.setIndex(indexAttr);
+          geo.setDrawRange(0, count);
+          const mat = sharp(
+            new T.MeshStandardMaterial({
+              color: tier.color,
+              emissive: tier.emissive,
+              emissiveIntensity: 0.42,
+              metalness: 0.08,
+              roughness: 0.48,
+              side: xr ? T.DoubleSide : T.FrontSide,
+              polygonOffset: true,
+              polygonOffsetFactor: tier.offset,
+              polygonOffsetUnits: tier.offset,
+              clippingPlanes: clips(),
+              transparent: xr,
+              opacity: xr ? 0.62 : 1,
+              depthWrite: !xr,
+            }),
+            'solid'
+          );
+          const mesh = new T.Mesh(geo, mat);
+          mesh.userData.bodyId = b.id;
+          mesh.renderOrder = tier.renderOrder;
+          thicknessGroup.add(place(mesh, b.matrix));
+          thicknessCache.set(cacheKey, { mesh, geo, mat, meshRef: b.mesh, indexBuf, indexAttr, count });
+          alive.add(cacheKey);
+          continue;
+        }
+        alive.add(cacheKey);
+        place(entry.mesh, b.matrix);
+        entry.mesh.visible = count > 0;
+        if (count > 0) {
+          if (count > entry.indexBuf.length) {
+            entry.indexBuf = new Uint32Array(count);
+            entry.indexBuf.set(idx);
+            entry.indexAttr = new T.BufferAttribute(entry.indexBuf, 1);
+            entry.geo.setIndex(entry.indexAttr);
+            entry.count = count;
+          } else if (!sameIndices(entry.indexBuf, entry.count, idx)) {
+            entry.indexBuf.set(idx);
+            entry.indexAttr.needsUpdate = true;
+            entry.count = count;
+          }
+          entry.geo.setDrawRange(0, count);
+        } else {
+          entry.count = 0;
+          entry.geo.setDrawRange(0, 0);
+        }
+      }
+    }
+
+    for (const [cacheKey, entry] of thicknessCache) {
+      if (!alive.has(cacheKey)) {
+        thicknessGroup.remove(entry.mesh);
+        entry.geo.dispose();
+        entry.mat.dispose();
+        thicknessCache.delete(cacheKey);
       }
     }
   }
@@ -796,6 +917,7 @@ export function createViewport(host, callbacks = {}) {
         body: b.id,
         key: b.key,
         face: front.face,
+        tri: front.tri,
         t: front.t,
         point: front.point,
         world: b.matrix ? Mat.point(b.matrix, front.point) : front.point,
@@ -1020,9 +1142,10 @@ export function createViewport(host, callbacks = {}) {
           place(solids.children[2 * i], bodies[i].matrix);
           place(solids.children[2 * i + 1], bodies[i].matrix);
         }
-        if (overhangGroup?.children.length) {
+        if (overhangGroup?.children.length || thicknessGroup?.children.length) {
           const byId = new Map(bodies.map((b) => [b.id, b.matrix]));
-          for (const c of overhangGroup.children) place(c, byId.get(c.userData.bodyId));
+          if (overhangGroup?.children.length) for (const c of overhangGroup.children) place(c, byId.get(c.userData.bodyId));
+          if (thicknessGroup?.children.length) for (const c of thicknessGroup.children) place(c, byId.get(c.userData.bodyId));
         }
         buildCut();
       } else buildSolids();
@@ -1066,6 +1189,14 @@ export function createViewport(host, callbacks = {}) {
       if (overhangMap === next) return;
       overhangMap = next;
       buildOverhangs();
+      dirty();
+    },
+    /** Highlights thin-wall triangles per body id (`Map<string, { critical, warning }>`), or null to hide. */
+    thickness(map) {
+      const next = map ?? null;
+      if (thicknessMap === next) return;
+      thicknessMap = next;
+      buildThickness();
       dirty();
     },
     /** Highlights interference overlap solids in bright red while dimming other bodies translucent. */
@@ -1166,8 +1297,9 @@ export function createViewport(host, callbacks = {}) {
         // neither is shown while a sketch is drawn
         buildSolids();
         highlightsNow();
-      } else if (overhangMap || overhangCache.size) {
-        buildOverhangs();
+      } else {
+        if (overhangMap || overhangCache.size) buildOverhangs();
+        if (thicknessMap || thicknessCache.size) buildThickness();
       }
       buildBed();
       dirty();
@@ -1260,6 +1392,7 @@ export function createViewport(host, callbacks = {}) {
       scene.add(lamp);
       solids = new T.Group();
       overhangGroup = new T.Group();
+      thicknessGroup = new T.Group();
       highlights = new T.Group();
       toolGroup = new T.Group();
       interferenceGroup = new T.Group();
@@ -1267,7 +1400,7 @@ export function createViewport(host, callbacks = {}) {
       cuts = new T.Group();
       marks = new T.Group();
       world = new T.Group();
-      world.add(bedGroup, solids, overhangGroup, cuts, highlights, toolGroup, interferenceGroup, marks);
+      world.add(bedGroup, solids, overhangGroup, thicknessGroup, cuts, highlights, toolGroup, interferenceGroup, marks);
       scene.add(world);
       xr = createXR({
         T,

@@ -38,6 +38,7 @@ import { faceRefFrom, edgeRefFrom, anyFaceRefFrom, topoOfBody } from '../doc/ref
 import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
 import { sectionText } from '../view/section.js';
+import { DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
 import * as Drawing from '../drawing/model.js';
 import { measureOf, fittingScale, MARGIN, TITLE_BLOCK } from '../drawing/layout.js';
 import { createDrawings, today } from '../drawing/make.js';
@@ -95,7 +96,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_thickness', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -111,6 +112,14 @@ export const TOOLS = [
   tool(
     'check_interference',
     'Checks whether any visible solids overlap each other at their true assembled placements (including current joint positions, independent of Explode). Returns every colliding pair with part ids, names, body ids, overlap volume in mm³ and world bounding box; ignores pure surface contact below 0.001 mm³. Never modifies the model.'
+  ),
+  tool(
+    'check_thickness',
+    'Checks local wall thickness of visible solids for 3D printing by casting inward rays from each surface against the opposite wall of the same solid. Returns the minimum measured thickness in mm, thin surface area and share below min_mm (split into critical < 50% and warning), and per-part results. Optionally toggles Thin walls highlighting in the 3D view. Never modifies the model.',
+    {
+      min_mm: numb(`Minimum wall thickness threshold in mm (default ${DEFAULT_WALL_MM}; common printing limits: 0.8, 1.2, 1.6 or 2.0).`),
+      show: bool('true: show Thin walls highlighting in the 3D view at this threshold. false: hide it. Left out: measure without changing the view.'),
+    }
   ),
   tool('get_document', 'The whole project as JSON: exactly what Save writes to a .corecad file.'),
   tool('load_document', 'Replaces the open project with a document in the .corecad format (as get_document returns). The history of undo steps starts over.', { document: { type: 'object', description: 'The project.' } }, ['document']),
@@ -1709,6 +1718,51 @@ export function createCommands(app) {
           names: [u.nameA, u.nameB],
           bodies: [u.bodyA, u.bodyB],
           error: u.error,
+        })),
+      };
+    },
+    async check_thickness(a) {
+      await settled();
+      const minMm = a.min_mm === undefined ? DEFAULT_WALL_MM : positive(a.min_mm, 'min_mm');
+      if (a.show !== undefined && typeof a.show !== 'boolean') throw Error('"show" must be true or false.');
+      const d = doc(),
+        visible = sceneOf(d, store.state.build?.bodies ?? [], usedUp()),
+        res = analyzeThickness(visible, {
+          minMm,
+          partName: (pid) => partById(d, pid)?.name ?? pid,
+        });
+      let shown = false;
+      if (a.show === true) shown = !!app.setThickness?.({ minMm });
+      else if (a.show === false) app.setThickness?.(null);
+      return {
+        min_mm: round(res.minMm, 4),
+        critical_mm: round(res.criticalMm, 4),
+        thinnest_mm: res.thinnestMm === null ? null : round(res.thinnestMm, 4),
+        has_thin_walls: res.thinTriangles > 0,
+        thin_area_mm2: round(res.thinAreaMm2, 3),
+        critical_area_mm2: round(res.criticalAreaMm2, 3),
+        warning_area_mm2: round(res.warningAreaMm2, 3),
+        total_area_mm2: round(res.totalAreaMm2, 3),
+        thin_share: round(res.share, 4),
+        thin_triangles: res.thinTriangles,
+        critical_triangles: res.criticalTriangles,
+        warning_triangles: res.warningTriangles,
+        checked_solids: visible.length,
+        affected_parts: res.affectedCount,
+        ...(a.show !== undefined ? { shown } : {}),
+        parts: res.parts.map((p) => ({
+          part: p.part,
+          name: p.name,
+          thin: p.thin,
+          thinnest_mm: p.thinnestMm === null ? null : round(p.thinnestMm, 4),
+          thin_area_mm2: round(p.thinAreaMm2, 3),
+          critical_area_mm2: round(p.criticalAreaMm2, 3),
+          warning_area_mm2: round(p.warningAreaMm2, 3),
+          total_area_mm2: round(p.totalAreaMm2, 3),
+          thin_share: round(p.share, 4),
+          thin_triangles: p.thinTriangles,
+          critical_triangles: p.criticalTriangles,
+          warning_triangles: p.warningTriangles,
         })),
       };
     },

@@ -42,7 +42,7 @@ export function buildPickData(mesh) {
  *  a cut is in the half its solid is in, as it is drawn (view/viewport.js, sharp), whichever way the sum falls. */
 const SKIN = 1e-6;
 
-/** The first face a ray meets before tMax: { face, t, point } or null. Both sides of a triangle count. */
+/** The first face a ray meets before tMax: { face, tri, t, point } or null. Both sides of a triangle count. */
 export function pickFace(mesh, pd, ray, tMax = Infinity) {
   const P = mesh.positions,
     I = mesh.indices,
@@ -58,7 +58,8 @@ export function pickFace(mesh, pd, ray, tMax = Infinity) {
     iz = 1 / dz,
     PAD = 1e-6;
   let best = tMax + SKIN,
-    bestFace = -1;
+    bestFace = -1,
+    bestTri = -1;
   const nFace = mesh.faceTris.length / 2;
   for (let f = 0; f < nFace; f++) {
     const b = f * 6; // slab test against the face's box
@@ -119,12 +120,13 @@ export function pickFace(mesh, pd, ray, tMax = Infinity) {
       if (under > 1e-9 && under < tMax && t < best) {
         best = t;
         bestFace = f;
+        bestTri = (k / 3) | 0;
       }
     }
   }
   return bestFace < 0
     ? null
-    : { face: bestFace, t: best, point: [ox + dx * best, oy + dy * best, oz + dz * best] };
+    : { face: bestFace, tri: bestTri, t: best, point: [ox + dx * best, oy + dy * best, oz + dz * best] };
 }
 
 /** Every point of the edge lines on the screen: [sx, sy, depth] each. Made again when the camera or the mesh changes.
