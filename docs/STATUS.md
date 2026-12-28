@@ -51,8 +51,8 @@ What it does:
 - **An example to open with** (2026-12-05): a browser that keeps no project
   opens with an engine an agent made, cut open, to look at, turn and change.
   **New** starts the person's own project, and offers the example again.
-- **Import**: a STEP file as a part of fixed geometry, and the parts of
-  another CoreCAD project with their histories.
+- **Import** brings in STEP solids, a closed STL mesh as a faceted solid in
+  mm, or the parts of another CoreCAD project with their histories.
 - **Shared folders** (live at vibedit.app since 2026-11-29): projects kept by link.
   The browser encrypts shared versions. While the tab is away, the cloud host
   sees the project and the supplied link and encrypts the version itself.
@@ -232,9 +232,9 @@ Not verified:
 
 Operations that the others cannot make up: **shell**, **mirror**,
 **sweep** and **loft**, all done 2026-11-29 in the owner's order (the log,
-"Shell", "Mirror", "Sweep", "Loft"). Next of the list raised on 2026-11-26:
-STL import; a sketch that refers to the body it sits on; an agent's work as
-one thing in the history. None of these is started or ordered.
+"Shell", "Mirror", "Sweep", "Loft"). STL import was added on 2026-12-28.
+Two ideas from 2026-11-26 remain open, a sketch that refers to the body it
+sits on and an agent's work as one thing in the history.
 
 Each of the four was tried in a spike page of its own first
 (`test/spike-shell.test.html`, `spike-mirror`, `spike-sweep`, `spike-loft`)
@@ -248,9 +248,8 @@ description of the tablet holder, not from the holder's files:
 - **Numbers with a name, shared between sketches, with arithmetic**: done
   2026-11-29 (the log, "Named numbers"). Not done with them: a part's place
   or a joint worked out from them.
-- **Import** of STL (a mesh as a solid of triangles): `StlAPI_Reader` is in
-  the kernel build and has not been run here. STEP and CoreCAD projects are
-  imported since 2026-11-27 (the log, "Import").
+- **Import** of STL was added on 2026-12-28 (see "STL as a solid" below).
+  STEP and CoreCAD projects have been imported since 2026-11-27.
 - **A sketch that refers to the body it sits on.** A hole "5 mm from the
   edge" is a number from the origin, and stays where it is when the plate
   grows.
@@ -1158,7 +1157,7 @@ Limits:
 - A STEP file of up to 20 MB of text is taken. The project is autosaved in
   the browser's storage, which holds a few megabytes: a project with a big
   import may not be autosaved (the page says so), and is kept by Save.
-- STL is not imported.
+- STL followed on 2026-12-28.
 
 ## Drawings for the workshop (2026-11-28)
 
@@ -2750,3 +2749,17 @@ says **No cut**. A mesh approximation is marked ≈.
 The tests cover the sides of a step and the floor of a shell, a post inside
 it, a bore cut across and lengthwise, the engine at rest and in a paused
 pose, the downloaded files and both a connected and an away MCP tab.
+
+## STL as a solid (2026-12-28)
+
+**Import** and the agent's `import` command now accept binary and ASCII
+STL. A closed mesh comes in as one fixed part in mm, including any
+separate solids and cavities. Its triangular faces can be selected,
+measured and used in modelling. The original bytes stay in the project.
+The file picker names the new part in the same undo step for STEP and STL.
+
+See [Bringing things in](COMMANDS.md#bringing-things-in) for limits and
+[Reading STL](KERNEL_NOTES.md#reading-stl) for the kernel tests.
+`tools/e2e_stl_import.py` covers the desktop and phone page, inspection,
+printing checks and exports. `tools/e2e_bridge.py` exercises both encodings
+over MCP in a browser and in a local cloud tab.

@@ -55,7 +55,7 @@
         >
           New</button
         ><button data-action="open" title="Open a .corecad project · Ctrl+O">Open</button
-        ><button data-action="import" title="Bring a STEP file, or the parts of another CoreCAD project, into this one">Import</button
+        ><button data-action="import" title="Import a STEP file, a closed STL mesh (mm) or the parts of another CoreCAD project">Import</button
         ><button id="shared-button" data-action="shared" hidden title="Folders: your shared folders and files, kept by link on vibedit.app and sealed in this browser. Open, save, import as linked parts, give links; sign in to have them on every device">Folders</button
         ><button data-action="save" title="Download the editable .corecad project · Ctrl+S">
           Save</button
@@ -381,8 +381,8 @@
     <input
       id="import-input"
       type="file"
-      accept=".step,.stp,.corecad,.json"
-      title="Bring a STEP file or a CoreCAD project into this one"
+      accept=".step,.stp,.stl,.corecad,.json"
+      title="Import STEP, STL (mm) or a CoreCAD project"
       hidden
     />
     <div id="modal-root"></div>

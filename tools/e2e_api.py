@@ -1076,6 +1076,21 @@ def run(p, url='index.html?test=1'):
     bracket = call('get_document')
     plate_volume = 24000 - math.pi * 16 * 10
     step_text = call('export', format='step', part='Plate')['text']
+    # The same plate through STL has a polygonal bore. Its faceted volume is a little larger.
+    mesh = call('export', format='stl', part='Plate')
+    call('new_document', name='STL round trip')
+    before = call('get_document')
+    fails('import', 'ASCII', format='stl', content='not base64!')
+    fails('import', 'open', format='stl', content='solid test\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\nvertex 0 2 0\nendloop\nendfacet\nendsolid test')
+    fails('import', 'link', format='stl', link='example', content=mesh['base64'])
+    assert call('get_document') == before
+    faceted = call('import', format='stl', content=mesh['base64'])
+    assert faceted['status'] == 'ok' and plate_volume < volume(faceted) < plate_volume + 2, faceted
+    assert feature(faceted['id'])['format'] == 'stl' and feature(faceted['id'])['bytes'] == mesh['bytes']
+    assert call('inspect_section', plane='XY', at=5)['holes'] == 1
+    assert not call('undo')['bodies']
+    near(volume(call('redo')), volume(faceted))
+    step('STL import: exported plate with a through-hole, section, Undo, Redo and atomic refusal')
     # into another project, beside what is there
     call('new_document', name='Bench')
     block('Table', [100, 80, 5])

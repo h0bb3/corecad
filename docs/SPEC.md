@@ -339,14 +339,15 @@ extrude, cut on its top face, blend edges, edit history and export. Additional f
 exercise dragging, quick holes, planes, undo and persistence. Screenshots go in
 `.scratch/`; no required source or test may depend on that ignored directory.
 
-Import. `import` is a feature that makes solids without a history:
-`{format: 'step', data: {gzip}, bytes}`. The file is kept in the project as
-it was read, its text gzipped and in base64 (`src/core/pack.js`), and is
-read again by the kernel whenever the feature is built
-(`STEPControl_Reader`); only its solids are taken. Its faces are labelled
-`face/<n>` in the order the kernel gives them, which is the same each time
-the same text is read, so references to them hold. Several solids are one
-body. The parts of another project are put in by `importParts`
+Import. The `import` feature makes fixed geometry from
+`{format: 'step' | 'stl', data: {gzip}, bytes}`. The project stores the
+original STEP text or STL bytes as gzip in base64 (`src/core/pack.js`).
+The size counts STEP characters or STL bytes. `STEPControl_Reader` supplies
+the STEP solids. For STL the worker checks the whole mesh and builds
+solids from triangular faces with shared edges. See
+[KERNEL_NOTES.md](KERNEL_NOTES.md#reading-stl) for limits and winding.
+Several solids are one body. Labels `face/<n>` follow the kernel's stable
+face order on rebuild. The parts of another project are put in by `importParts`
 (`src/doc/parts.js`): new ids for every part and feature, with every id and
 face label inside them renamed, as a copy of a part is made.
 

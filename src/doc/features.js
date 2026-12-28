@@ -1,3 +1,4 @@
+import { STL_BYTES, STL_LIMIT } from '../core/stl.js';
 import { FeatureError } from '../core/errors.js';
 import { validateSketch } from '../sketch/catalogue.js';
 const size = (x) => Number.isFinite(x) && x > 1e-4;
@@ -122,7 +123,8 @@ export function validateFeature(f) {
       check(typeof f.flip === 'boolean', 'The direction of the turn is invalid.');
       break;
     case 'import':
-      check(f.format === 'step', 'What is imported is a STEP file.');
+      check(f.format === 'step' || f.format === 'stl', 'Import a STEP or STL file.');
+      if (f.format === 'stl') check(Number.isSafeInteger(f.bytes) && f.bytes > 0 && f.bytes <= STL_BYTES, STL_LIMIT);
       check(typeof f.data?.gzip === 'string' && f.data.gzip.length > 0, 'What was imported is missing: import the file again.');
       check(Number.isFinite(f.bytes) && f.bytes >= 0, 'The size of what was imported is a number.');
       break;

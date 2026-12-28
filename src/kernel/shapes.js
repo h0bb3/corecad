@@ -1,4 +1,5 @@
 import { kernel, scope, hashOf, listToArray, errorText, isFatal } from './occ.js';
+import { stlShells } from './stl.js';
 import { FeatureError } from '../core/errors.js';
 import { add, sub, mul, len, dot, unit } from '../core/vec.js';
 import * as Mat from '../core/mat.js';
@@ -8,18 +9,38 @@ import { chainPieces } from '../export2d.js';
 import { sortLabels } from '../doc/refs.js';
 import { formatNumber } from '../core/num.js';
 
+// Same order and first orientation as replicad's shape.faces / shape.edges. Its iterTopo
+// compares each item with every previous one. On an STL those are thousands of faces and edges.
+function subshapes(shape, kind) {
+  const { OC, r } = kernel(), items = [], byHash = new Map(),
+    types = OC.TopAbs_ShapeEnum,
+    it = new OC.TopExp_Explorer(shape.wrapped, types['TopAbs_' + kind], types.TopAbs_SHAPE);
+  const find = (raw) => byHash.get(hashOf(raw))?.find(i => items[i].wrapped.IsSame(raw)) ?? -1;
+  try {
+    for (; it.More(); it.Next()) {
+      const raw = it.Current();
+      try {
+        if (find(raw) >= 0) continue;
+        const hash = hashOf(raw);
+        if (!byHash.has(hash)) byHash.set(hash, []);
+        byHash.get(hash).push(items.length);
+        items.push(r.cast(raw));
+      } finally {
+        raw.delete();
+      }
+    }
+    return { items, find };
+  } catch (e) {
+    items.forEach(item => item.delete());
+    throw e;
+  } finally {
+    it.delete();
+  }
+}
+
 export function indexShape(shape) {
-  const faces = shape.faces,
-    byHash = new Map();
-  faces.forEach((f, i) => {
-    const h = f.hashCode;
-    if (!byHash.has(h)) byHash.set(h, []);
-    byHash.get(h).push(i);
-  });
-  return {
-    faces,
-    find: (s) => (byHash.get(hashOf(s)) ?? []).find((i) => faces[i].wrapped.IsSame(s)) ?? -1,
-  };
+  const { items: faces, find } = subshapes(shape, 'FACE');
+  return { faces, find };
 }
 export function dispose(body) {
   if (body.disposed) return;
@@ -448,7 +469,7 @@ function carry(builder, inputs, shape, fresh, fid) {
       });
     fresh?.(sets, find);
     for (const s of sets) if (!s.size) s.add(`${fid}/x`);
-    return { shape, faces, labels: sets.map((s) => sortLabels([...s])) };
+    return { shape, faces, labels: sets.map((s) => sortLabels([...s])), faceted: inputs.some(b => b.faceted) };
   } catch (e) {
     faces.forEach((f) => f.delete());
     shape.delete();
@@ -464,7 +485,8 @@ export function boolean(op, a, b, fid) {
   try {
     builder.Build();
     if (builder.HasErrors()) throw new FeatureError('kernel', 'The boolean operation failed.');
-    builder.SimplifyResult(true, true, 1e-3);
+    // A small angle between STL triangles can be real. Merging them can invalidate a sound cut.
+    builder.SimplifyResult(true, true, a.faceted || b.faceted ? 1e-9 : 1e-3);
     const out = carry(builder, [a, b], r.cast(builder.Shape()), null, fid);
     if (!isValid(out.shape)) {
       dispose(out);
@@ -475,6 +497,80 @@ export function boolean(op, a, b, fid) {
     builder.delete();
   }
 }
+// Neighbours already share exactly two vertices and use their edge in opposite directions.
+// Give OCCT the very same edge twice, reversed on the second face. StlAPI_Reader reads only
+// loose faces and grows the WASM heap with each read (see KERNEL_NOTES.md).
+function addSTLShell(solid, shell) {
+  const { OC } = kernel(), own = scope();
+  try {
+    const builder = own(new OC.TopoDS_Builder()), raw = own(new OC.TopoDS_Shell()),
+      vertices = new Map(), edges = new Map();
+    builder.MakeShell(raw);
+    function vertex(p) {
+      if (!vertices.has(p)) {
+        const point = own(new OC.gp_Pnt(...p.xyz));
+        vertices.set(p, own(own(new OC.BRepBuilderAPI_MakeVertex(point)).Vertex()));
+      }
+      return vertices.get(p);
+    }
+    function edge(a, b) {
+      const back = edges.get(b.id + '/' + a.id);
+      if (back) return own(OC.TopoDS.Edge(own(back.Reversed())));
+      const e = own(own(new OC.BRepBuilderAPI_MakeEdge(vertex(a), vertex(b))).Edge());
+      edges.set(a.id + '/' + b.id, e);
+      return e;
+    }
+    for (const { v: [a, b, c] } of shell.faces) {
+      const wire = own(own(new OC.BRepBuilderAPI_MakeWire(edge(a, b), edge(b, c), edge(c, a))).Wire()),
+        face = own(own(new OC.BRepBuilderAPI_MakeFace(wire, true)).Face());
+      builder.Add(raw, face);
+    }
+    raw.Closed(true);
+    if (shell.cavity) raw.Reverse();
+    solid.Add(raw);
+  } finally {
+    own.end();
+  }
+}
+
+/** As for STEP, separate solids belong to one body and face numbers survive rebuilding. */
+export function stlSolids(fid, bytes) {
+  const { OC, r } = kernel(), own = scope();
+  let shape, faces;
+  try {
+    const groups = stlShells(bytes),
+      compound = groups.length > 1 ? own(new OC.TopoDS_Compound()) : null,
+      builder = compound && own(new OC.TopoDS_Builder());
+    if (compound) builder.MakeCompound(compound);
+    let count = 0;
+    for (const group of groups) {
+      const mk = own(new OC.BRepBuilderAPI_MakeSolid());
+      let expected = 0;
+      for (const shell of group) {
+        addSTLShell(mk, shell);
+        count += shell.faces.length;
+        expected += shell.cavity ? -shell.volume : shell.volume;
+      }
+      const solid = own(new r.Solid(mk.Solid())), v = volume(solid);
+      if (!(v > 0 && Math.abs(v - expected) <= 1e-6 * expected) || !isValid(solid))
+        throw new FeatureError('import-unreadable', 'The STL triangles do not form a valid solid with the expected volume.');
+      if (compound) builder.Add(compound, solid.wrapped);
+      else shape = solid.clone();
+    }
+    shape ??= r.cast(compound);
+    faces = indexShape(shape).faces;
+    if (faces.length !== count) throw new FeatureError('import-unreadable', 'The kernel could not keep every STL triangle.');
+    return { shape, faces, labels: faces.map((_, i) => [`${fid}/face/${i}`]), faceted: true };
+  } catch (e) {
+    faces?.forEach(f => f.delete());
+    shape?.delete();
+    if (isFatal(e) || e instanceof FeatureError) throw e;
+    throw new FeatureError('import-unreadable', 'The kernel could not make a solid from this STL file.', { detail: errorText(e) });
+  } finally {
+    own.end();
+  }
+}
+
 /**
  * The solids of a STEP file. Only its solids: surfaces and curves that stand alone in it are left out.
  * Faces: `fid/face/<n>`, in the order the kernel gives them, which is the same every time the same text
@@ -604,30 +700,22 @@ export function movedShape(shape, m) {
 /** A labelled body in another place: the same faces in the same order, with the same labels. */
 export function placed(body, m) {
   const shape = movedShape(body.shape, m),
-    faces = shape.faces;
+    faces = indexShape(shape).faces;
   if (faces.length !== body.faces.length) {
     faces.forEach((f) => f.delete());
     shape.delete();
     throw new FeatureError('kernel', 'A part could not be placed for the operation.');
   }
-  return { shape, faces, labels: body.labels.map((l) => [...l]) };
+  return { shape, faces, labels: body.labels.map((l) => [...l]), faceted: body.faceted };
 }
 export function edgesOf(body) {
   if (body.edgeTable) return body.edgeTable;
-  const edges = body.shape.edges,
-    byHash = new Map();
-  edges.forEach((e, i) => {
-    if (!byHash.has(e.hashCode)) byHash.set(e.hashCode, []);
-    byHash.get(e.hashCode).push(i);
-  });
-  const adj = edges.map(() => new Set());
+  const { items: edges, find } = subshapes(body.shape, 'EDGE'),
+    adj = edges.map(() => new Set());
   body.faces.forEach((f, i) => {
     for (const e of f.edges) {
-      for (const j of byHash.get(e.hashCode) ?? [])
-        if (edges[j].wrapped.IsSame(e.wrapped)) {
-          adj[j].add(i);
-          break;
-        }
+      const j = find(e.wrapped);
+      if (j >= 0) adj[j].add(i);
       e.delete();
     }
   });
@@ -761,7 +849,7 @@ export function mirrorImage(fid, body, plane) {
       }
     });
     for (const s of sets) if (!s.size) s.add(`${fid}/x`);
-    return { shape, faces, labels: sets.map((s) => sortLabels([...s])) };
+    return { shape, faces, labels: sets.map((s) => sortLabels([...s])), faceted: body.faceted };
   } finally {
     own.end();
   }

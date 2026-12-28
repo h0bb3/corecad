@@ -6,7 +6,7 @@ import { indexSketch } from '../sketch/model.js';
 import { canonicalFrame, toWorld, toLocal, basePlane } from '../core/plane.js';
 import { chainOf } from '../sketch/path.js';
 import { sub, mul, dot } from '../core/vec.js';
-import { prism, revolved, screwed, stepSolids, isValid, boolean, cylinder, blend, thickSolid, mirrorImage, swept, lofted, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
+import { prism, revolved, screwed, stepSolids, stlSolids, isValid, boolean, cylinder, blend, thickSolid, mirrorImage, swept, lofted, edgesOf, bounds, volume, countSolids, boxSolid, cylinderSolid, sphereSolid, placed } from './shapes.js';
 import { topoOf } from './topo.js';
 import { errorText, isFatal } from './occ.js';
 
@@ -440,13 +440,13 @@ export function evaluate(f, state, ctx) {
     };
   }
   if (f.type === 'import') {
-    // ctx.imported: the texts of what was imported, unpacked before the features are built (engine.js)
-    const text = ctx.imported?.get(f.id);
-    if (typeof text !== 'string') fail('import-unreadable', 'What was imported cannot be unpacked. Import the file again.');
-    const solid = own(stepSolids(f.id, text));
+    const data = ctx.imported?.get(f.id), stl = f.format === 'stl';
+    if (stl ? !(data instanceof Uint8Array) || data.length !== f.bytes : typeof data !== 'string')
+      fail('import-unreadable', 'What was imported cannot be unpacked. Import the file again.');
+    const solid = own(stl ? stlSolids(f.id, data) : stepSolids(f.id, data));
     return {
       state: { ...state, bodies: [...state.bodies, body(f.id, solid)] },
-      result: isValid(solid.shape)
+      result: stl || isValid(solid.shape) // STL has already checked each solid against its triangles
         ? {}
         : { code: 'import-faults', message: 'The kernel finds faults in these solids. They can be looked at and measured; cutting or joining them may fail.' },
     };

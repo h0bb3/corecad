@@ -59,7 +59,7 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | a funnel, a square base that becomes a round neck, a hull | a sketch for each outline (`add_sketch` with an `offset` for each height), then `loft` ([Loft](#loft-a-solid-through-outlines)) |
 | a sketch above the ground, beside the front, … | `add_sketch` on an origin plane with an `offset` |
 | a left-hand part from a right-hand one | `copy_part`, then `mirror` the copy with `replace: true` |
-| a part that was made elsewhere | `import` with the text of its STEP file |
+| a part that was made elsewhere | `import` with STEP text, ASCII STL text or binary STL as base64 |
 | the parts of another project | `import` with that project (`get_document` gives one) |
 | a part from a library that follows it | `import` with the link of a shared file, then `update_import` when its file is newer |
 | a shared file copied to change freely | `open_shared`, then `save_shared` to a folder with a new name |
@@ -849,6 +849,19 @@ does that).
   it and an extrusion from there, `fillet` and `chamfer` on its edges,
   `combine` with other parts, colours, export. Surfaces and curves that
   stand alone in the file are left out; a file with no solid is refused.
+- `import { format: "stl", content }` takes the ASCII text or the base64
+  string of a binary STL file. For a single mesh from `export` use the
+  returned `base64` field as `content`. The same command works while the
+  tab is away. STL has no units. CoreCAD reads one unit as one millimetre.
+  A file can contain several closed shells. They form one part, with
+  enclosed shells treated as cavities. Each triangle becomes a flat face.
+  Curved surfaces stay faceted, including in STEP exports. Dimensions,
+  volume, mass and print checks describe that faceted solid.
+  The limits are **2,000,000 bytes** before base64 and **4,000 triangles**
+  per file. Reduce a larger mesh first. Repair open edges, overlapping
+  triangles and degenerate faces before importing. A triangle collapsed
+  onto an existing edge at a pole is skipped. If any shell fails,
+  the project stays as it was.
 - `import { format: "corecad", content }`: `content` is a project, as
   `get_document` gives it (an object, or its JSON text). Its parts are added
   with their histories and can be changed like those that were here. Every
@@ -860,8 +873,8 @@ does that).
 - What comes in stands where it stood in its file. An import is one undo
   step.
 
-The person has the same as the **Import** button, which takes a `.step`,
-`.stp` or `.corecad` file.
+The **Import** button takes `.step`, `.stp`, `.stl` and `.corecad` files.
+It names a STEP or STL part after its file in the same undo step.
 
 ## Shared folders and files
 
@@ -1283,7 +1296,7 @@ Arguments in brackets are optional.
 | `loft` | sketches, [ruled], [operation] | A solid through the one outline of each of two or more sketches, in order, smooth or ruled. |
 | `sweep` | sketch, [profiles], path, [operation] | Carries closed regions of a sketch along the chain of lines and arcs (or the circle) of another: a pipe, a rail, a ring. |
 | `revolve` | [sketch], [profiles], axis, [angle], [rise], [left_handed], [operation], [flip] | Turns regions of a sketch about a line of that sketch: new body, join, cut or intersect. With a `rise` they also move along the line as they turn: a thread. |
-| `import` | format, content or link | Brings a STEP file in as a part of fixed geometry, or the parts of another CoreCAD project with their histories; with a link to a shared file, as a linked import. |
+| `import` | format, content or link | Brings in a STEP or STL part, the parts of another CoreCAD project with their histories, or a linked import from a shared file. |
 | `fillet` | edges, radius | Rounds edges. |
 | `chamfer` | edges, distance | Bevels edges. |
 | `shell` | faces, thickness | Hollows a body out: the faces opened, a wall of the thickness inside the rest. |

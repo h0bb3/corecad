@@ -23,7 +23,8 @@ import { chainOf } from '../sketch/path.js';
 import { createDocument, makeFeature, addFeature, updateFeature, removeFeature, featureById, dependents } from '../doc/model.js';
 import { validateFeature } from '../doc/features.js';
 import { validateDocument, upgrade } from '../doc/schema.js';
-import { gzipText } from '../core/pack.js';
+import { gzipBytes } from '../core/pack.js';
+import { stlBytes, STL_BYTES, STL_TRIANGLES } from '../core/stl.js';
 import { libraryRefusal, importOf, unlinkImport, copyBeside } from '../doc/library.js';
 import { SHARE_READS, createSharedCommands } from './shared.js';
 import { partById, featuresOf, worldOf, makePart, addPart, updatePart, removePart, partDependents, setParent, copyPart, unlinkPart, importParts, sceneOf, contentOf, descendantsOf, ancestorsOf, childrenOf, setPartColor, paintFaces, appearanceOf } from '../doc/parts.js';
@@ -276,10 +277,10 @@ export const TOOLS = [
   ),
   tool(
     'import',
-    'Brings a file into the open project; nothing that is open is replaced (that is load_document). "step": the solids of a STEP file become a new part of fixed geometry: it has no history, and can be measured, cut, joined, combined and built on like any part (its flat faces take sketches, its edges fillets). "corecad" with content: the parts of another CoreCAD project are added with their histories and stay editable; when it has several parts they come in a group named after it. "corecad" with a link to a shared file (where the page has shared folders): a linked import, a group of that file\'s parts as its newest version has them, which cannot be changed here and is brought to a newer version with update_import (unlink_part makes it the project\'s own). What comes in stands where it stood in its file: place it with move_part, name it with edit_part.',
+    'Brings a file into the open project; nothing that is open is replaced (that is load_document). "step": the solids of a STEP file become a new part of fixed geometry: it has no history, and can be measured, cut, joined, combined and built on like any part (its flat faces take sketches, its edges fillets). "stl" brings a closed mesh in as a faceted solid in mm. "corecad" with content: the parts of another CoreCAD project are added with their histories and stay editable; when it has several parts they come in a group named after it. "corecad" with a link to a shared file (where the page has shared folders): a linked import, a group of that file\'s parts as its newest version has them, which cannot be changed here and is brought to a newer version with update_import (unlink_part makes it the project\'s own). What comes in stands where it stood in its file: place it with move_part, name it with edit_part.',
     {
-      format: str('What the content is.', { enum: ['step', 'corecad'] }),
-      content: { description: 'step: the text of the STEP file (it begins with ISO-10303-21;). corecad: the project as get_document gives it, as an object or as its JSON text.' },
+      format: str('What the content is.', { enum: ['step', 'stl', 'corecad'] }),
+      content: { description: `For step give the STEP text (beginning ISO-10303-21;). For stl give ASCII STL text or binary STL as base64, up to ${STL_BYTES / 1e6} MB and ${STL_TRIANGLES} triangles. For corecad give the get_document object or its JSON text.` },
       link: str('corecad, instead of content: the link to a shared file (as list_shared gives it), for a linked import.'),
     },
     ['format']
@@ -2502,13 +2503,27 @@ export function createCommands(app) {
     async import(a) {
       free();
       await settled();
-      if (a.format === 'step') {
-        const text = typeof a.content === 'string' ? a.content : '';
-        if (!/^\s*ISO-10303-21\s*;/.test(text)) throw Error('"content" is not the text of a STEP file: one begins with ISO-10303-21;');
-        if (text.length > MAX_IMPORT) throw Error(`This STEP file is ${(text.length / 1e6).toFixed(1)} MB. The most that is taken is ${MAX_IMPORT / 1e6} MB.`);
-        const part = makePart(doc(), { base: 'Imported' }),
-          placed = addPart(part.doc, part.part),
-          made = makeFeature(placed, 'import', { part: part.part.id, format: 'step', data: { gzip: await gzipText(text) }, bytes: text.length });
+      if (a.format === 'step' || a.format === 'stl') {
+        if (a.link !== undefined) throw Error('A link is imported with format "corecad".');
+        const before = doc(), file = typeof File !== 'undefined' && a.content instanceof File ? a.content : null;
+        let data;
+        if (a.format === 'stl') data = await stlBytes(a.content);
+        else {
+          data = file ? await file.text() : typeof a.content === 'string' ? a.content : '';
+          if (!/^\s*ISO-10303-21\s*;/.test(data)) throw Error('"content" is not the text of a STEP file: one begins with ISO-10303-21;');
+          if (data.length > MAX_IMPORT) throw Error(`This STEP file is ${(data.length / 1e6).toFixed(1)} MB. The most that is taken is ${MAX_IMPORT / 1e6} MB.`);
+        }
+        // The file picker names the part in the same undo step. There is no name argument for agents.
+        const name = file?.name.replace(/\.[^.]+$/, '').trim(),
+          part = makePart(before, { base: 'Imported' });
+        if (name) part.part.name = name === part.part.id ? file.name : name;
+        const placed = addPart(part.doc, part.part),
+          made = makeFeature(placed, 'import', { part: part.part.id, format: a.format, data: { gzip: await gzipBytes(data) }, bytes: data.length });
+        const unchanged = () => {
+          if (doc() !== before) throw Error('The project changed during import. Try again.');
+          free();
+        };
+        unchanged();
         // as any feature: built first, and kept only when it could be built
         const next = addFeature(made.doc, made.feature),
           errors = validateFeature(made.feature);
@@ -2516,6 +2531,7 @@ export function createCommands(app) {
         store.preview(next);
         const st = await settled(),
           r = st.build?.features.find((x) => x.id === made.feature.id);
+        unchanged();
         if (st.error || !r || r.status === 'error') {
           const why = st.error || (r ? [r.message, r.detail].filter(Boolean).join(' ') : 'What was imported could not be built.');
           store.cancelPreview();
@@ -2550,7 +2566,7 @@ export function createCommands(app) {
         await commit(merged.doc, 'Import ' + (other.meta?.name || 'a project'), null, at);
         return partOutcome(at, { parts: merged.parts, group: merged.group });
       }
-      throw Error('"format" is "step" or "corecad".');
+      throw Error('"format" is "step", "stl" or "corecad".');
     },
     fillet: (a) => blend('fillet', a),
     chamfer: (a) => blend('chamfer', a),

@@ -64,7 +64,7 @@ test('Several solids in one file are one part; what is not a STEP file, or canno
  for(const [bad,why] of [['ISO-10303-21;\nHEADER;\nthis is not much of a file',/not a STEP file that the kernel can read|no solid/],['hello',/not a STEP file that the kernel can read|no solid/]]){
   const x=await imported(bad),rb=await k.rebuild(x.d),st=status(rb,x.f);eq(st.status,'error',bad.slice(0,20));ok(why.test(st.message),st.message);eq(rb.bodies.length,0);}
  const broken=updateFeature(two.d,two.f,{data:{gzip:btoa('not gzip at all')}}),rb=await k.rebuild(broken);eq(status(rb,two.f).status,'error');ok(/cannot be unpacked/.test(status(rb,two.f).message));
- const f=two.d.features[0];for(const bad of [{data:null},{data:{}},{data:{gzip:''}},{format:'stl'},{bytes:'many'}]) ok(validateFeature({...f,...bad}).length,JSON.stringify(bad));
+ const f=two.d.features[0];for(const bad of [{data:null},{data:{}},{data:{gzip:''}},{format:'obj'},{bytes:'many'}]) ok(validateFeature({...f,...bad}).length,JSON.stringify(bad));
 });
 test('The parts of another project come in with new ids, and everything in them that names one of them goes with it',async()=>{
  // the other project: the plate (a sketch on a face of its own box), a peg, a linked copy of the peg, and the pegs cut out of the plate

@@ -10,7 +10,8 @@ import { dispose, movedShape, bounds, intersectSolids, facesDistance, faceContou
 import { MIN_INTERFERENCE_VOLUME, boxesOverlap, sortInterferences } from '../view/interference.js';
 import { DEFAULT_CLEARANCE_MM, MESH_DEVIATION, boxesWithin, classifyClearance, indexMesh, meshDistance, nearFaces, sortClearances } from '../view/clearance.js';
 import { kernel, heapBytes, errorText, isFatal, scope } from './occ.js';
-import { gunzipText } from '../core/pack.js';
+import { gunzipBytes, gunzipText } from '../core/pack.js';
+import { STL_BYTES } from '../core/stl.js';
 import { BBOX_GROW } from '../core/tol.js';
 
 /** A colour as the kernel must be given it for a STEP file to hold the colour that was meant: the kernel
@@ -72,7 +73,7 @@ export function createEngine(post) {
         owned.delete(b);
       }
   }
-  /** The texts of what was imported, by how they are kept in the project. */
+  /** Unpacked imports by format and packed content, shared by copies of a part. */
   const unpacked = new Map();
   async function rebuild(job, exporting = false) {
     const doc = upgrade(job.doc),
@@ -87,16 +88,22 @@ export function createEngine(post) {
     const world = worldOf(doc),
       consumed = consumedIn(doc),
       { order, cyclic } = buildOrder(doc);
-    // What was imported is kept small in the project: it is unpacked here, once for each text, before the
-    // features are built (they are built without waiting for anything).
-    const imported = new Map();
+    // Features are built synchronously. Unpack once before the build, even with several copies.
+    const imported = new Map(), needed = new Set();
     for (const f of features) {
       const packed = f.type === 'import' ? f.data?.gzip : null;
       if (typeof packed !== 'string') continue;
-      if (!unpacked.has(packed)) unpacked.set(packed, await gunzipText(packed).catch(() => null));
-      imported.set(f.id, unpacked.get(packed));
+      const key = f.format + ':' + packed;
+      needed.add(key);
+      if (!unpacked.has(key)) {
+        const stl = f.format === 'stl';
+        if (stl && packed.length > 2 * STL_BYTES) continue;
+        const data = stl ? gunzipBytes(packed, STL_BYTES) : gunzipText(packed);
+        unpacked.set(key, await data.catch(() => null));
+      }
+      imported.set(f.id, unpacked.get(key));
     }
-    for (const packed of [...unpacked.keys()]) if (!features.some((f) => f.data?.gzip === packed)) unpacked.delete(packed);
+    for (const key of unpacked.keys()) if (!needed.has(key)) unpacked.delete(key);
     const results = new Map(),
       keys = [],
       final = new Map(), // part id -> { state, key }

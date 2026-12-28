@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT, chrome_path  # noqa: E402
+from e2e_stl_import import brick  # noqa: E402
 
 
 
@@ -161,6 +162,16 @@ def run(p, relay_port=None):
     assert all(t['inputSchema']['type'] == 'object' and len(t['description']) > 20 for t in tools)
     p.wait('document.getElementById("welcome").hidden', timeout=10)
     step('initialize and tools/list: %d tools; the start screen goes when the agent comes' % len(names))
+
+    stl_tool = next(t for t in tools if t['name'] == 'import')
+    assert 'stl' in stl_tool['inputSchema']['properties']['format']['enum']
+    ascii_stl, binary_stl = brick()
+    encoded = base64.b64encode(binary_stl).decode()
+    for data in (ascii_stl, encoded):
+        imported = ok(mcp.call('import', format='stl', content=data))
+        assert imported['status'] == 'ok' and imported['bodies'][0]['volume'] == 800
+        assert ok(mcp.call('undo'))['bodies'] == []
+    step('ASCII and binary STL through import over MCP')
 
     assert ok(mcp.call('add_part'))['part']['kind'] == 'empty'
     assert p.js('document.getElementById("welcome").hidden'), 'the start screen gives way to what the agent makes'
@@ -310,7 +321,8 @@ def run(p, relay_port=None):
         parts = len(ok(agent.call('get_state'))['parts'])
         p.call('Page.navigate', url='about:blank')  # the tab is closed
         time.sleep(0.5)
-        r = agent.call('add_part')
+        r = agent.call('import', format='stl', content=encoded)
+        assert ok(r)['bodies'][-1]['volume'] == 800
         assert not r.get('isError') and r['content'][0]['text'].startswith('Note: the CoreCAD tab is away'), r
         assert len(ok(agent.call('get_state'))['parts']) == parts + 1
         assert 'The CoreCAD tab is away' in agent.call('corecad_status')['content'][0]['text']
@@ -337,6 +349,7 @@ def run(p, relay_port=None):
         assert 'your agent worked on in the cloud: 3 commands' in p.js('document.getElementById("toast").textContent'), p.js('document.getElementById("toast").textContent')
         r = agent.call('get_state')
         assert not r['content'][0]['text'].startswith('Note'), 'the tab answers again'
+        assert ok(r)['bodies'][-1]['volume'] == 800 and ok(r)['features'][-1]['format'] == 'stl'
         ok(agent.call('undo'))
         assert len(ok(agent.call('get_state'))['parts']) == parts, 'the work from the cloud is one step'
         step('the tab closed: the agent works on in the cloud; opened again, the tab gets the work as one undo step')
@@ -374,6 +387,9 @@ def run(p, relay_port=None):
         time.sleep(0.5)
         assert ok(agent.call('get_selection'))['tab'] == 'away'
         engine = json.loads((ROOT / 'assets' / 'engine.corecad').read_text(encoding='utf-8'))
+        imported = ok(agent.call('import', format='stl', content=ascii_stl))
+        assert imported['status'] == 'ok' and imported['bodies'][-1]['volume'] == 800
+        step('binary STL from the cloud returned to the page, ASCII STL also builds while away')
         ok(agent.call('load_document', document=engine))
         com = ok(agent.call('center_of_mass', show=True))
         assert com['balanced'] and com['margin_mm'] > 40 and com['support_z'] == -55 and not com['shown'], com

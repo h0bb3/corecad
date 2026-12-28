@@ -58,9 +58,9 @@
  *              targets: string[] | null }} ExtrudeFeature
  *  flip false: the direction is the sketch plane's normal; true: against it. targets null: every body the tool reaches. */
 
-/** @typedef {FeatureBase & { type: 'import', format: 'step', data: { gzip: string }, bytes: number }} ImportFeature
- *  Solids that were made somewhere else: a STEP file, kept in the project as it was read (its text, gzip in
- *  base64: core/pack.js; bytes: how long the text is). They have no history. The faces are labelled
+/** @typedef {FeatureBase & { type: 'import', format: 'step'|'stl', data: { gzip: string }, bytes: number }} ImportFeature
+ *  Fixed geometry from a STEP or STL file, kept as gzip in base64 (core/pack.js). The size counts
+ *  STEP text characters or STL bytes. The faces are labelled
  *  `face/<n>` in the order the file gives them, which is the same every time it is read. */
 
 /** @typedef {FeatureBase & { type: 'revolve', sketch: string, profiles: ProfileRef[], axis: string, angle: number,

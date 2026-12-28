@@ -395,3 +395,54 @@ OC.FS.unlink('/in.step');
 - Not tried: a file from another CAD program, an assembly with parts placed
   inside each other, a file in inches, a file of megabytes.
 
+
+## Reading STL
+
+In `test/spike-stl.test.html`, `StlAPI_Reader.Read(raw, file)` gives
+12 faces and **zero solids** for a 20 × 10 × 4 mm brick. This holds for
+ASCII, binary and binary with a header beginning with `solid`. Sewing the
+faces gives a shell with no free edges and a solid of 800 mm³. Remove a
+triangle and the reader still succeeds, but sewing finds three free edges.
+The reader returns false for the broken file.
+
+- `src/kernel/stl.js` recognises binary by the record count and length
+  (allowing a final newline). It checks every facet and finite vertex.
+  Winding comes from the vertices, so an undefined normal is harmless.
+  One unit is one mm. Refuse more than 2,000,000 bytes or 4,000 triangles
+  before building. Coordinates must lie within ±1,000,000 mm.
+- Match vertices on a 0.000001 mm grid so a seam near zero can close.
+  OCCT's STL export of a sphere writes a triangle with two coincident
+  corners at each pole. These count against the limit. Omit one only
+  when its remaining segment is an edge of the closed mesh. Reject
+  other triangles with an altitude of 0.000001 mm or less.
+- Neighbours must be orientable and every edge must have two faces.
+  A pair of shells meeting only at a vertex is invalid too. Check for
+  intersections. A shell inside another at odd nesting depth is a
+  cavity, identified by solid angle. Separate solids go in one compound.
+- In this build, repeated `StlAPI_Reader` calls grew the WASM heap by
+  about 10 MB per shell. A file of 333 bricks fits the triangle limit
+  and took 3.5 GB. Instead, `addSTLShell` in `shapes.js` builds faces
+  with shared vertices and opposite uses of the same edge. With the
+  same input the heap measured 105 MB after building the solid and
+  541 MB after meshing for display. `BRepBuilderAPI_MakeSolid` takes the
+  outer shell and reversed cavities. Verify validity, face count and
+  positive volume against the signed tetrahedra of the mesh. Keep
+  the original file bytes for the next build.
+- replicad 1.2.1's `iterTopo` compares each candidate with every earlier
+  item via `IsSame`. On the test cylinder with 5,000 triangles a rebuild
+  including topology and the display mesh took about 76 seconds. Using
+  `TopExp_Explorer` with hash buckets and checking `IsSame` within each
+  bucket took about 5.5 seconds in the same probe. Keep the order of the
+  first occurrence for labels, colours and edge references.
+- Keep `faceted` on bodies made from STL, including after placing,
+  mirroring and carrying faces into a new result. On a 30 × 20 × 10 mm
+  rounded box (radius 2, STL deflection 0.1, angle 0.5), both a 6 mm
+  bore and a rectangular pocket give valid cuts. `SimplifyResult` at
+  0.001 radians merges slightly tilted faces and invalidates both.
+  Use 1e-9 radians when either operand has STL faces. Both solids then
+  stay valid and lose the expected 90π and 420 mm³ respectively.
+- `test/kernel-stl.test.html` checks these cuts, cuts a block with an
+  STL solid and reads its STEP export back at the same volume. Boolean operations and STEP
+  export work on the individual triangles. Large numbers of coplanar
+  faces and slivers can make booleans slow or cause them to fail. STEP
+  retains the facets. A polygonal bore has no analytic cylinder for Holes.

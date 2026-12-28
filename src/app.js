@@ -5811,18 +5811,18 @@ async function exportFile(format, only = null) {
     toast(e.message);
   }
 }
-/** A file brought into the open project: a STEP file as a part, another project's parts as they are. */
+/** A file brought into the open project: a STEP or STL part, or the parts of another project. */
 async function importFile(file) {
   if (!file) return;
   if (editor || draft || mover) return toast('Finish or cancel the current edit before importing.');
-  if (file.size > 20 * 1024 * 1024) return toast('This file is more than 20 MB: too large to import.');
-  const text = await file.text(),
-    step = /\.(step|stp)$/i.test(file.name) || /^\s*ISO-10303-21\s*;/.test(text), // by its name, or by how it begins
-    name = file.name.replace(/\.[^.]+$/, '');
+  const stl = /\.stl$/i.test(file.name);
+  if (!stl && file.size > 20 * 1024 * 1024) return toast('This file is more than 20 MB: too large to import.');
+  const format = stl ? 'stl'
+    : /\.(step|stp)$/i.test(file.name) || /^\s*ISO-10303-21\s*;/.test(await file.slice(0, 256).text()) ? 'step' : 'corecad';
   toast(`Importing ${file.name}…`);
-  const r = await api.run('import', step ? { format: 'step', content: text } : { format: 'corecad', content: text });
-  if (r.ok && step) await api.run('edit_part', { part: r.result.part, name }); // a part from a file is called what the file is called
-  toast(r.ok ? `Imported ${file.name}. It stands where it stood in its file: Move places it.` : `${file.name} could not be imported: ${r.error}`);
+  const r = await api.run('import', { format, content: format === 'corecad' ? await file.text() : file });
+  const units = format === 'stl' ? ' in millimetres' : '';
+  toast(r.ok ? `Imported ${file.name}${units}. It stands where it stood in its file. Move places it.` : `${file.name} could not be imported: ${r.error}`);
   if (r.ok) view.fit();
 }
 async function openFile(file) {

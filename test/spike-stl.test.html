@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>CoreCAD kernel spike: STL</title>
+<script type="module">
+import { test, ok, eq, near, run } from './harness.js';
+import { loadKernel, scope, errorText } from '../src/kernel/occ.js';
+import { brick, binary, ascii } from './fixtures/stl.js';
+import { bounds, isValid, volume } from '../src/kernel/shapes.js';
+
+async function read(data) {
+  const {OC, r} = await loadKernel(), own = scope();
+  try {
+    OC.FS.writeFile('/spike.stl', data);
+    const raw = own(new OC.TopoDS_Shape());
+    if (!own(new OC.StlAPI_Reader()).Read(raw, 'spike.stl') || raw.IsNull()) return null;
+    const shape = own(r.cast(raw));
+    const sew = own(new OC.BRepBuilderAPI_Sewing(1e-6, true, true, false, false));
+    sew.Add(raw);
+    sew.Perform();
+    const shell = own(r.cast(own(sew.SewedShape())));
+    const info = {faces: shape.faces.map(own).length, solids: shape.solids.map(own).length, free: sew.NbFreeEdges()};
+    if (!info.free && shell instanceof r.Shell) {
+      const solid = own(r.cast(own(own(new OC.ShapeFix_Solid()).SolidFromShell(shell.wrapped))));
+      Object.assign(info, {volume: volume(solid), valid: isValid(solid), box: bounds(solid)});
+    }
+    return info;
+  } catch (e) {
+    throw Error(errorText(e));
+  } finally {
+    OC.FS.unlink('/spike.stl');
+    own.end();
+  }
+}
+
+for (const [name, data] of [['ASCII', ascii()], ['binary', binary()], ['binary starting with solid', binary(brick(), 'solid block')]]) {
+  test(name + ' gives faces, then a sewn solid in millimetres', async () => {
+    const info = await read(data);
+    eq(info.faces, 12);
+    eq(info.solids, 0);
+    eq(info.free, 0);
+    ok(info.valid);
+    near(info.volume, 800);
+    near(info.box, [[0,0,0], [20,10,4]]);
+  });
+}
+test('the reader also accepts an open shell, but sewing finds its three free edges', async () => {
+  eq((await read(ascii(brick().slice(1)))).free, 3);
+});
+test('unreadable file', async () => eq(await read('broken'), null));
+run();
+</script>

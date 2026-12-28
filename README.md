@@ -132,9 +132,10 @@ and its own place.
   live, points at it and moves parts on their joints (a headset that cannot scan opens `view.html` and
   reads the code there through its own camera); the model, the kernel and the agent stay in the
   tab ([bridge/README.md](bridge/README.md)).
-- **Import** brings a STEP file in as a part (its solids as they are, with
-  no history: it is measured, cut, joined and built on like any part), or
-  the parts of another CoreCAD project with their histories.
+- **Import** brings in STEP solids, a closed STL mesh as a faceted solid,
+  or the parts of another CoreCAD project with their histories. CoreCAD
+  reads ASCII and binary STL in millimetres, up to 2 MB and 4,000 triangles
+  per file. Reduce larger meshes before importing.
 - **Drawings** for the workshop: views of a part on one sheet or several
   with its sizes and tolerances, sections and details, thread sizes,
   datums and geometric tolerances, a title block and notes, made by an agent
@@ -341,6 +342,7 @@ python tools/e2e_more.py
 python tools/e2e_parts.py
 python tools/e2e_api.py
 python tools/e2e_export.py
+python tools/e2e_stl_import.py  # ASCII and binary STL, print checks and export
 python tools/e2e_bom.py     # parts, materials, 3D focus and CSV downloads on desktop and phone
 python tools/e2e_bridge.py   # the MCP bridge; this one needs Node
 python tools/e2e_share.py    # shared folders, with a store on this computer; Node too
