@@ -974,6 +974,30 @@ the page (Section and X-ray in the view bar) and for an agent:
   (`flip: true`: what lies below it); the cut through each solid is filled in
   with the part's own colour, darker. `at` left out is the middle of the
   model; `plane: null` puts the model back whole.
+- `inspect_section { plane: "XY", at: 5 }` measures a cut without moving
+  the one in the picture. Leave out the plane to use the active section,
+  optionally overriding `at` or `flip`. With a plane, the defaults are the
+  middle of the visible solids and `flip: false`. At a face exactly in the
+  plane it measures the material on the side that stays.
+- The result gives `section`, `area_mm2`, `perimeter_mm` (including holes),
+  closed contour counts (`loops`, `outer`, `holes`), `width_mm` and `height_mm`
+  along the two letters of the plane and a breakdown by cut part in `parts`.
+  Visible solids count separately, even at a shared edge or overlap.
+  **Show alone** and the current mechanism pose apply in the browser.
+  Explode offsets never apply. The cloud uses the project's pose.
+  Whole circles across cylinders use their exact radii. When `approximate`
+  is true some curves follow the display mesh. An empty cut returns zeros
+  and an empty parts list. An open contour gives an error.
+- To get the same outlines at 1:1 in mm, pass the section to `export`.
+  A cut with no material cannot be exported.
+
+```js
+const cut = await corecad.commands.inspect_section({ plane: 'XZ', at: 12, flip: true });
+await corecad.commands.export({ format: 'dxf', section: cut.section, download: true });
+// With Section already open, use its present plane and position.
+await corecad.commands.export({ format: 'svg', section: {}, download: true });
+```
+
 - `set_xray { on: true }` draws the solids see-through, with every edge
   showing.
 - Both change how the model is shown, in the page and in `screenshot`. They
@@ -998,7 +1022,7 @@ the page (Section and X-ray in the view bar) and for an agent:
 - The person can also look at one part alone (**Show alone** on a selected
   part). Then `looking` has `"alone": { "part": "o7", "name": "Piston" }`, and
   `screenshot` shows only that part and says so. It hides nothing in the
-  project and leaves nothing out of `export`. There is no command for it: the
+  project and leaves nothing out of 3D exports. There is no command for it: the
   person goes back with **Back to model**, and a change to another part
   brings the others back by itself.
 
@@ -1210,7 +1234,11 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   each part instead.
 - `export { format: "step" }` has exact solids, named and coloured.
 - `export { format: "pdf", drawing }` is a drawing ([Drawings](#drawings-for-the-workshop)).
-- `export { format: "dxf", face }` or `export { format: "svg", face }` (or `sketch` instead of `face`) exports the 1:1 mm 2D contours (outer outline and inner holes) of a flat face or a sketch for laser cutting, vinyl cutting, waterjet or 2.5D CNC. DXF uses ASCII R12 (`LINE`, `ARC`, `CIRCLE`, `POLYLINE`) on layers `OUTER` and `HOLES`; SVG uses true `mm` width, height and `viewBox` with hairline strokes and no background fill. Omit both `face` and `sketch` to use the currently selected flat face or sketch.
+- `export` with `format: "dxf"` or `"svg"` takes one of `face`, `sketch` or
+  [`section`](#looking-inside) for 1:1 mm outlines, holes first. Omit all
+  three to use the selected flat face or sketch. DXF uses ASCII R12
+  (`LINE`, `ARC`, `CIRCLE`, `POLYLINE`) on layers `OUTER` and `HOLES`.
+  SVG uses mm width, height and `viewBox` with hairline strokes and no fill.
 - `export { part: "Plate" }` (with 3D formats) exports only that
   part and what stands under it; `part: "this"` the part the person has
   selected.
@@ -1274,9 +1302,10 @@ Arguments in brackets are optional.
 | `delete_part` | [part], [with_dependents] | Deletes a part with its history and what is under it. |
 | `undo`, `redo` | - | As the buttons. |
 | `cancel_edit` | - | Closes a sketch or dialog that is open in the page, discarding. |
-| `export` | [format], [drawing], [part], [per_part], [face], [sketch], [download] | 3MF (an object for each part, named and coloured), STL or STEP; a drawing as PDF; a flat face or sketch as 1:1 mm 2D DXF (R12, `OUTER`/`HOLES` layers) or SVG. |
+| `export` | [format], [drawing], [part], [per_part], [face], [sketch], [section], [download] | 3MF, STL or STEP, a drawing as PDF, a flat face, sketch or section as 1:1 mm DXF (R12, `OUTER`/`HOLES` layers) or SVG. |
 | `screenshot` | [max], [dimensions], [drawing], [sheet] | The 3D view as it stands, as a PNG data URL, with the driving numbers on it if asked; or a sheet of a drawing. |
 | `set_view` | [view], [fit] | Turns the camera to a standard view and fits the model. |
+| `inspect_section` | [plane], [at], [flip] | Measures the [cross section](#looking-inside) of visible solids, including holes, without changing the view. |
 | `set_section` | plane, [at], [flip] | Cuts the model open along a plane to look inside, or (plane null) shows it whole again. |
 | `set_xray` | on | Draws the solids see-through, or solid again. |
 | `add_drawing` | [part] | An empty sheet (A4, frame and title block) for views of a part, at the scale its views fit. |

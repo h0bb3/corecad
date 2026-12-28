@@ -21,7 +21,7 @@ COMMANDS = ('get_state get_selection measure check_interference check_clearance 
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
-            'undo redo reload_app cancel_edit export screenshot set_view set_section set_xray '
+            'undo redo reload_app cancel_edit export screenshot set_view inspect_section set_section set_xray '
             'add_drawing edit_drawing edit_drawing_dimension delete_drawing add_view add_section_view add_detail_view add_revision add_surface_symbol move_view align_view add_drawing_dimension add_datum add_geometric_tolerance remove_from_drawing get_drawing '
             'list_notes add_note edit_note delete_note').split()
 # Shared folders (src/api/shared.js): the page has them where it has a store, the one at vibedit.app or ?store=.
@@ -275,6 +275,37 @@ def run(p, url='index.html?test=1'):
     # ---- combine: where the parts stand; the tool is kept under the part it changed
     cut = call('combine', part='Plate', operation='cut', **{'with': ['Pin']})
     near(vol(cut, 'o1'), 28800 - math.pi * 25 * 12, what='plate with a hole')
+    saved = call('get_document')
+    fails('inspect_section', 'no active section')
+    profile = call('inspect_section', plane='xy')
+    assert profile['section'] == dict(plane='XY', at=6, flip=False) and not profile['approximate'], profile
+    assert (profile['loops'], profile['outer'], profile['holes']) == (2, 1, 1)
+    assert [q['name'] for q in profile['parts']] == ['Plate']
+    near(profile['area_mm2'], 2400 - 25 * math.pi, 1e-6)
+    near(profile['perimeter_mm'], 200 + 10 * math.pi, 1e-6)
+    assert call('get_selection')['looking']['section'] is None
+    call('set_section', plane='XY', at=6)
+    assert call('inspect_section') == profile
+    outside = call('inspect_section', at=100)
+    assert [outside[k] for k in ('loops', 'area_mm2', 'perimeter_mm', 'width_mm', 'height_mm')] == [0] * 5 and not outside['parts']
+    assert call('inspect_section', plane='XZ', at=0)['area_mm2'] == 600
+    dxf = call('export', format='dxf', section={})
+    assert dxf['filename'] == 'Parts-section-XY-6mm.dxf' and 'CIRCLE' in dxf['text'] and dxf['holes'] == 1
+    svg = call('export', format='svg', section=dict(plane='XY', at=3.25, flip=True))
+    assert svg['filename'] == 'Parts-section-XY-3.25mm.svg' and 'width="60mm" height="40mm"' in svg['text']
+    assert svg['text'].index('id="HOLES"') < svg['text'].index('id="OUTER"')
+    fails('inspect_section', '"XY", "XZ" or "YZ"', plane='top')
+    fails('inspect_section', 'number', plane='XY', at=None)
+    fails('inspect_section', 'true or false', flip='false')
+    fails('export', 'only one', format='svg', section={}, face='top')
+    fails('export', 'only one', format='dxf', section={}, sketch='f1')
+    fails('export', 'for 2d formats', format='stl', section={})
+    fails('export', 'object', format='dxf', section='XY')
+    fails('export', 'object', format='dxf', section={'offset': 2})
+    fails('export', 'No cut', format='svg', section={'at': 100})
+    assert call('inspect_section') == profile and call('get_document') == saved
+    call('set_section', plane=None)
+    step('inspect_section and DXF/SVG on a real cut, active and explicit, with no view or document change')
     assert row(cut, 'Pin')['tool_of'] == 'o1' and row(cut, 'Pin')['parent'] == 'o1' and cut['type'] == 'combine' and cut['part'] == 'o1', cut
     assert [b.get('shown', True) for b in cut['bodies']] == [True, False]
     assert [f['part'] for f in call('list_faces')] == ['o1'], 'a tool that was used up is not listed unless asked for'
@@ -749,6 +780,11 @@ def run(p, url='index.html?test=1'):
     assert r['status'] == 'ok' and r['type'] == 'shell', r
     sid = r['id']
     near(vol(r, tray), 60 * 40 * 20 - 56 * 36 * 18, 1e-3, 'a tray with 2 mm walls, inside the block it was')
+    # Exactly on the tray floor, Flip changes the side of the material being measured.
+    floor_cut = call('inspect_section', plane='XY', at=2)
+    assert (floor_cut['loops'], floor_cut['area_mm2'], floor_cut['perimeter_mm']) == (1, 2400, 200)
+    walls = call('inspect_section', plane='XY', at=2, flip=True)
+    assert (walls['outer'], walls['holes'], walls['area_mm2'], walls['perimeter_mm']) == (1, 1, 384, 384)
     faces = call('list_faces', part=tray)[0]['faces']
     assert len(faces) == 11, len(faces)
     floor = next(f for f in faces if f.get('normal') == [0, 0, 1] and abs(f['center'][2] - 2) < 1e-6)
@@ -756,6 +792,9 @@ def run(p, url='index.html?test=1'):
     call('add_to_sketch', sketch=s2['id'], shapes=[{'type': 'circle', 'center': [0, 0], 'diameter': 10}])
     post = call('extrude', sketch=s2['id'], distance=5)
     near(vol(post, tray), 11712 + math.pi * 25 * 5, 1e-2, 'a post that stands on the floor inside')
+    island = call('inspect_section', plane='XY', at=4)
+    assert (island['outer'], island['holes']) == (2, 1)
+    near(island['area_mm2'], 384 + 25 * math.pi, 1e-6)
     # its wall as a formula; the post goes down with the floor
     call('set_number', name='wall', value=2)
     out = call('edit_feature', id=sid, thickness='wall * 1.5')
@@ -1266,8 +1305,11 @@ def run(p, url='index.html?test=1'):
     p.click('[data-plane="XY"]')
     p.wait('corecad.editing')
     assert call('get_selection')['looking']['section'] is None, 'no cut while a sketch is drawn'
+    assert p.js('document.getElementById("sectionbar").hidden')
+    fails('inspect_section', 'no active section')
     call('cancel_edit')
     assert call('get_selection')['looking']['section'] == cut, 'and cut open again when the sketch is closed'
+    assert not p.js('document.getElementById("sectionbar").hidden')
     assert call('set_section', plane=None) == {'section': None}
     assert call('set_xray', on=True) == {'xray': True} and call('get_selection')['looking']['xray'] is True
     fails('set_xray', 'true or false', on='yes')
@@ -1958,7 +2000,8 @@ def run(p, url='index.html?test=1'):
     assert names == COMMANDS, sorted(set(names) ^ set(COMMANDS))
     takes = p.js('Object.fromEntries(corecad.tools.map(t => [t.name, Object.keys(t.input.properties)]))')
     assert takes['add_part'] == [] and takes['add_group'] == [] and takes['copy_part'] == ['part', 'linked'] and takes['add_sketch'] == ['plane', 'part', 'offset'], takes
-    assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing', 'sheet'] and takes['export'] == ['format', 'drawing', 'part', 'per_part', 'face', 'sketch', 'download'], takes
+    assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing', 'sheet'] and takes['export'] == ['format', 'drawing', 'part', 'per_part', 'face', 'sketch', 'section', 'download'], takes
+    assert takes['inspect_section'] == ['plane', 'at', 'flip']
     assert [t for t in names if 'name' in takes[t] and t not in SHARED] == ['new_document', 'edit_document', 'set_number', 'edit_feature', 'edit_part', 'edit_drawing'], 'a name is given in one place (a named number is known by it)'
     assert [t for t in SHARED if 'name' in takes[t]] == ['add_shared_folder', 'save_shared', 'edit_shared'], 'a shared folder or file is named where it is made, and renamed'
     assert [t for t in names if 'description' in takes[t]] == ['edit_document', 'set_number', 'edit_feature', 'edit_part', 'add_revision'], "a description is given where the name is (a revision has one too: what changed)"

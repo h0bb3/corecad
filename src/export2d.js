@@ -1,6 +1,6 @@
 // Pure 2D export (1:1 mm) for laser cutting, vinyl cutting, waterjet and 2.5D CNC.
 // Takes closed 2D loops of analytic pieces (line, circle, arc) or fine polylines in mm,
-// extracted either from a CoreCAD sketch or from a planar face of an OpenCascade solid.
+// extracted from a sketch, a planar face or the cross section of a model.
 // Produces:
 //   - ASCII DXF R12 (AC1009) with LINE, ARC, CIRCLE and POLYLINE entities on OUTER / HOLES layers
 //   - 1:1 mm SVG with true mm width/height, exact viewBox, hairline strokes and no background fill
@@ -71,7 +71,7 @@ function cleanPiece(p) {
 }
 
 /** Merge consecutive collinear lines and co-circular arcs that complete a full circle. */
-function simplifyChain(chain) {
+export function simplifyChain(chain) {
   if (chain.length <= 1) return chain;
   // Full circle split into multiple co-circular arcs (common after OCCT booleans)
   if (chain.every((p) => p.kind === 'arc')) {

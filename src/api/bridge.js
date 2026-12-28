@@ -45,6 +45,7 @@ export const INSTRUCTIONS =
   'When the user says "this", "here" or "that": they have clicked something in the page or hold their mouse on it. get_selection tells what; ' +
   'and the word "this" can be given wherever a command takes a face, edges, a part or a feature id. ' +
   'measure tells how big something is and how far apart two things are; check_interference reports any overlapping solids in the assembled model with their overlap volume in mm³ and world bounds; check_clearance finds parts closer to each other than a printing gap, with the least distance in mm and the nearest points; check_thickness measures local wall thickness for 3D printing and reports thin areas per part; check_draft measures draft angles against a mould\'s pull direction and reports walls that are too steep and undercuts; recommend_orientation ranks the six ways to lay the model on a 3D printer\'s plate by overhang, plate contact and height. ' +
+  'inspect_section measures area, perimeter, loops and extents through the visible solids. Use export with section for the same cut. ' +
   'inspect_holes lists every cylindrical hole with diameter, depth, axis, position and the metric screw it is near, for a drill table. ' +
   'center_of_mass checks whether the visible assembly balances on its base and reports its mass and signed margin in mm. ' +
   'get_bom lists visible parts with sizes, colors and material totals at 100% infill. Set a part’s material with edit_part. ' +
@@ -53,7 +54,7 @@ export const INSTRUCTIONS =
   'The user has the same in the page, and get_selection says how they are looking ("looking"): what they point at may be inside. ' +
   'import brings a STEP file in as a part of fixed geometry, or the parts of another CoreCAD project with their histories. ' +
   'Where the page has shared folders (list_shared is among the tools), projects are kept by link: list_shared looks, open_shared and save_shared open and save, and import with a link brings a shared file in as a linked import, kept as its file has it until update_import. A link is a key: pass on only links made for that (share_link). ' +
-  'set_color colours a part or single faces. For printing, export as "3mf": every part is then an object of its own in the slicer, with its name and colours. For laser cutting or 2.5D CNC, export a flat face or sketch as 1:1 mm "dxf" or "svg". ' +
+  'set_color colours a part or single faces. For printing, export as "3mf": every part is then an object of its own in the slicer, with its name and colours. For laser cutting or 2.5D CNC, export a flat face, sketch or section as 1:1 mm "dxf" or "svg". ' +
   'CoreCAD is updated often: get_state says under "app" when a newer one is published, and reload_app loads it.';
 
 /** Where the relay is. ?bridge=ws://localhost:… overrides it, for development only: never another host. */

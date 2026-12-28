@@ -43,7 +43,9 @@ What it does:
   and the Dimensions view, where a number is clicked and typed over.
 - **Looking inside**: Section cuts the model open along a plane, with the
   cuts filled in, and X-ray draws it see-through; what is inside is pointed
-  at and measured like the outside.
+  at and measured like the outside. Section measures the cut and saves it
+  at 1:1 as DXF or SVG. An agent uses [`inspect_section`](COMMANDS.md#looking-inside)
+  and `export` with `section`.
 - **Light or dark**: as the device asks, or as chosen with the button in the
   top bar (2026-12-05).
 - **An example to open with** (2026-12-05): a browser that keeps no project
@@ -95,9 +97,9 @@ What it does:
 - **Best orientation** under **Overhangs** ranks the six ways to lay the model
   on a printer's plate by overhang, contact with the plate and height. An agent
   asks with [`recommend_orientation`](COMMANDS.md#the-best-way-to-lay-a-print).
-- **For an agent**: 79 commands behind `window.corecad.run`, 87 where the page has a store
+- **For an agent**: 80 commands behind `window.corecad.run`, 88 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 88 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 89 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -2736,3 +2738,15 @@ Verification: `test/overhang.test.html` (known areas, ties, a turned part, the
 print bed), `tools/e2e_overhang.py` (the list by mouse and keyboard, with the
 slider, Animate and Print bed, at 1440 × 900, 844 × 390 and 390 × 844 in both
 themes), and the API and bridge tests, including the cloud tab.
+
+## The area of a cut (2026-12-28)
+
+Section reads out area, perimeter, loop count and outside dimensions as the
+cut moves. The bar saves that cross section as DXF or SVG at 1:1 in mm. The
+agent has the same measurements through `inspect_section` and can pass
+`section` to `export` without changing the view. A cut with no material
+says **No cut**. A mesh approximation is marked ≈.
+
+The tests cover the sides of a step and the floor of a shell, a post inside
+it, a bore cut across and lengthwise, the engine at rest and in a paused
+pose, the downloaded files and both a connected and an away MCP tab.

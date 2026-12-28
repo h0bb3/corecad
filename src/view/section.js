@@ -1,6 +1,9 @@
 // Looking inside: the model cut open along a plane square to an axis. It changes what is drawn and
 // what can be pointed at, never the model. Pure: numbers in, numbers out.
 import { dot } from './camera-math.js';
+import * as Mat from '../core/mat.js';
+import { distance, loopArea, pieceMid, pointInLoop, TAU } from '../sketch/geom2d.js';
+import { contoursBounds, simplifyChain } from '../export2d.js';
 
 /** The planes a section can lie along, with the axis each is square to (0 x, 1 y, 2 z). */
 export const SECTION_PLANES = { XY: 2, XZ: 1, YZ: 0 };
@@ -15,8 +18,9 @@ const tidy = (v) => Math.round(v * 1000) / 1000;
  */
 export function checkSection(s) {
   const plane = typeof s?.plane === 'string' ? s.plane.toUpperCase() : s?.plane;
-  if (!(plane in SECTION_PLANES)) throw Error('"plane" is "XY", "XZ" or "YZ".');
-  if (!Number.isFinite(s.at)) throw Error('"at" is a number of millimetres along the axis of the plane.');
+  if (typeof plane !== 'string' || !Object.hasOwn(SECTION_PLANES, plane)) throw Error('"plane" is "XY", "XZ" or "YZ".');
+  if (!Number.isFinite(s.at) || !Number.isFinite(tidy(s.at))) throw Error('"at" is a number of millimetres along the axis of the plane.');
+  if (s.flip !== undefined && typeof s.flip !== 'boolean') throw Error('"flip" must be true or false.');
   return { plane, at: tidy(s.at), flip: !!s.flip };
 }
 
@@ -76,9 +80,11 @@ const inPlane = (half) => 1e-6 * Math.max(10, Math.abs(half.d));
  * half that stays; and the rim of every face that lies in the plane and stays (it faces the half that is taken
  * away: triangles are wound so that they are seen anticlockwise from outside the solid). A solid that only
  * touches the plane from the half that is taken away leaves no line.
- * @returns {Float32Array}
+ * For measurement, pass an array to receive the index of the triangle behind each segment. Use the
+ * boundary approached from the kept side only: no extra rims (e.g. the foot of a step in the plane).
+ * @returns {Float32Array | number[]}
  */
-export function cutOutline(mesh, half) {
+export function cutOutline(mesh, half, triangles = null) {
   const P = mesh.positions,
     I = mesh.indices,
     [nx, ny, nz] = half.n,
@@ -97,6 +103,7 @@ export function cutOutline(mesh, half) {
       above = s.filter((x) => x > 0).length,
       below = s.filter((x) => x < 0).length;
     if (above && below) {
+      triangles?.push(k / 3);
       // through the plane: from where one side crosses it to where the other does, or to a corner that lies in it
       for (let a = 0; a < 3; a++) {
         const b = (a + 1) % 3;
@@ -107,6 +114,7 @@ export function cutOutline(mesh, half) {
         }
       }
     } else if (!above && below === 1) {
+      triangles?.push(k / 3);
       // up to the plane from the half that stays, and no further: its side in the plane
       for (let a = 0; a < 3; a++) {
         const b = (a + 1) % 3;
@@ -115,7 +123,7 @@ export function cutOutline(mesh, half) {
           put(v[b]);
         }
       }
-    } else if (!above && !below) {
+    } else if (!triangles && !above && !below) {
       // in the plane: of a face that stays when it faces what is taken away
       const [a, b, c] = v,
         ux = P[b] - P[a],
@@ -141,7 +149,7 @@ export function cutOutline(mesh, half) {
       put(p);
       put(q);
     }
-  return new Float32Array(out);
+  return triangles ? out : new Float32Array(out);
 }
 
 /**
@@ -183,4 +191,185 @@ export function reachAlong(plane, boxes) {
   const axis = SECTION_PLANES[plane];
   if (!boxes.length) return null;
   return [Math.min(...boxes.map((b) => b[0][axis])), Math.max(...boxes.map((b) => b[1][axis]))];
+}
+
+/** Through the middle when the plane alone is given, just as on opening Section. */
+export function resolveSection(s, bodies) {
+  if (s?.at !== undefined) return checkSection(s);
+  const { plane } = checkSection({ ...s, at: 0 }),
+    boxes = bodies.map((b) => (b.matrix ? Mat.box(b.matrix, b.bbox) : b.bbox)),
+    reach = reachAlong(plane, boxes) ?? [0, 0];
+  return checkSection({ ...s, at: Math.round((reach[0] + reach[1]) * 5) / 10 });
+}
+
+// Keep the source surfaces of a cut: a whole ring on a cylinder normal to the plane can be
+// measured and exported as the true circle. Never fit a circle to an arbitrary polygon.
+const byTriangle = new WeakMap();
+function faceIndex(mesh) {
+  if (!mesh.faces || !mesh.faceTris) return [];
+  if (!byTriangle.has(mesh)) {
+    const index = new Int32Array(mesh.indices.length / 3).fill(-1);
+    for (let i = 0; i < mesh.faces.length; i++) {
+      const first = mesh.faceTris[2 * i] / 3;
+      index.fill(i, first, first + mesh.faceTris[2 * i + 1] / 3);
+    }
+    byTriangle.set(mesh, index);
+  }
+  return byTriangle.get(mesh);
+}
+
+// A cut along a cylinder between two flat ends is straight. A mesh chord can put that line
+// too far in, even on a diameter. Use the true distance from the axis on both sides.
+function cylinderSides(path, project, half) {
+  const points = path.map(({ a }) => a.p);
+  let approximate = false;
+  for (let i = 0; i < path.length; i++) {
+    const face = path[i].face;
+    if (!face || face.plane) continue;
+    const cyl = face.cyl;
+    if (!cyl || Math.abs(dot(half.n, cyl.dir)) > 1e-10) {
+      approximate = true;
+      continue;
+    }
+    if (path.at(i - 1).face === face) continue;
+    let end = (i + 1) % path.length;
+    while (path[end].face === face) end = (end + 1) % path.length;
+    const square = (f) => f?.plane && Math.abs(dot(f.plane.n, cyl.dir)) > 1 - 1e-12;
+    if (!square(path.at(i - 1).face) || !square(path[end].face)) {
+      approximate = true;
+      continue;
+    }
+    const c = project(cyl.p), q = project(cyl.p.map((x, j) => x + cyl.dir[j])),
+      nx = c[1] - q[1], ny = q[0] - c[0],
+      d = dot(half.n, cyl.p) - half.d,
+      reach = Math.sqrt(Math.max(0, cyl.r ** 2 - d ** 2));
+    for (let j = i; ; j = (j + 1) % path.length) {
+      const p = points[j], fromAxis = (p[0] - c[0]) * nx + (p[1] - c[1]) * ny,
+        shift = Math.sign(fromAxis) * reach - fromAxis;
+      points[j] = [p[0] + nx * shift, p[1] + ny * shift];
+      if (j === end) break;
+    }
+  }
+  return { points, approximate };
+}
+
+function ringOf(path, project, half) {
+  const { points, approximate } = cylinderSides(path, project, half),
+    lines = points.map((a, i) => ({ kind: 'line', a, b: points[(i + 1) % points.length] })),
+    cylinder = path[0].face?.cyl, normal = half.n;
+  if (cylinder && Math.abs(dot(normal, cylinder.dir)) > 1 - 1e-12) {
+    const c = project(cylinder.p), r = cylinder.r;
+    if (path.every(({ face }) => {
+      const f = face?.cyl;
+      return f === cylinder || (f && Math.abs(f.r - r) < 1e-7 && Math.abs(dot(normal, f.dir)) > 1 - 1e-12 && distance(project(f.p), c) < 1e-7);
+    }) && pointInLoop(c, lines)) {
+      return { pieces: [{ kind: 'circle', c, r }], area: Math.PI * r * r, length: TAU * r, approximate: false };
+    }
+  }
+  const pieces = simplifyChain(lines);
+  return {
+    pieces,
+    area: Math.abs(loopArea(pieces)),
+    length: pieces.reduce((n, p) => n + distance(p.a, p.b), 0),
+    approximate,
+  };
+}
+
+/** Join the segments in linear time. Each solid is separate, even where two parts touch. */
+function ringsOf({ mesh, matrix = Mat.IDENTITY }, half, u, v) {
+  const own = halfSpaceIn(half, matrix),
+    triangles = [],
+    outline = cutOutline(mesh, own, triangles),
+    faces = faceIndex(mesh),
+    project = (p) => {
+      const world = matrix ? Mat.point(matrix, p) : p;
+      return [world[u], world[v]];
+    };
+  // Each face has its own vertices. Weld across face seams, including a seam on a cylinder.
+  const nodes = new Map(), tol = 1e-6;
+  function vertex(i) {
+    const p = project(outline.slice(i, i + 3)),
+      x = Math.floor(p[0] / tol), y = Math.floor(p[1] / tol);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      const node = nodes.get([x + dx, y + dy].join());
+      if (node && Math.abs(node.p[0] - p[0]) <= tol && Math.abs(node.p[1] - p[1]) <= tol) return node;
+    }
+    const made = { p, edges: new Map() };
+    nodes.set([x, y].join(), made);
+    return made;
+  }
+  for (let i = 0; i < outline.length; i += 6) {
+    const a = vertex(i), b = vertex(i + 3);
+    if (a === b) continue;
+    if (a.edges.has(b)) {
+      // Two triangles on the kept side meet along the plane: a tangent edge, no material boundary.
+      a.edges.delete(b);
+      b.edges.delete(a);
+    } else {
+      const face = mesh.faces?.[faces[triangles[i / 6]]];
+      a.edges.set(b, face);
+      b.edges.set(a, face);
+    }
+  }
+  // An open wire is never closed by guessing the missing edge, especially for a cutter.
+  for (const n of nodes.values()) if (n.edges.size % 2) return null;
+  const rings = [];
+  for (let a of nodes.values()) {
+    if (!a.edges.size) continue;
+    const path = [], at = new Map();
+    while (a.edges.size) {
+      const [b, face] = a.edges.entries().next().value;
+      a.edges.delete(b);
+      b.edges.delete(a);
+      at.set(a, path.length);
+      path.push({ a, b, face });
+      if (at.has(b)) {
+        // A vertex visited twice closes a loop, even if another loop touches it there.
+        const cycle = path.splice(at.get(b));
+        for (const e of cycle) at.delete(e.a);
+        const ring = ringOf(cycle, project, own);
+        if (ring.area > tol * tol) rings.push(ring);
+      }
+      a = b;
+    }
+  }
+  return rings;
+}
+
+/** Visible assembled solids, in the pose being inspected. Width and height follow the two
+ * letters of the plane, independent of Flip. Sum material per solid, including islands inside
+ * holes, and count every rim in the perimeter. The same contours go straight to export2d. */
+export function analyzeSection(bodies, section) {
+  const cut = checkSection(section), half = halfSpace(cut),
+    [u, v] = [...cut.plane.toLowerCase()].map((a) => AXES.indexOf(a)),
+    totals = () => ({ area_mm2: 0, perimeter_mm: 0, loops: 0, outer: 0, holes: 0 }),
+    total = totals(), parts = new Map(), contours = [];
+  let approximate = false, incomplete = false;
+  for (const body of bodies) {
+    const rings = ringsOf(body, half, u, v);
+    if (!rings) {
+      incomplete = true;
+      continue;
+    }
+    if (!rings.length) continue;
+    if (!parts.has(body.part)) parts.set(body.part, { part: body.part, ...totals() });
+    const row = parts.get(body.part);
+    for (const ring of rings) {
+      const sample = pieceMid(ring.pieces[0]);
+      let depth = 0;
+      for (const other of rings) if (other.area > ring.area && pointInLoop(sample, other.pieces)) depth++;
+      const hole = depth % 2 === 1;
+      contours.push({ role: hole ? 'hole' : 'outer', pieces: ring.pieces });
+      approximate ||= ring.approximate;
+      for (const t of [total, row]) {
+        t.area_mm2 += hole ? -ring.area : ring.area;
+        t.perimeter_mm += ring.length;
+        t.loops++;
+        if (hole) t.holes++;
+        else t.outer++;
+      }
+    }
+  }
+  const bounds = contoursBounds(contours);
+  return { ...total, width_mm: bounds?.width ?? 0, height_mm: bounds?.height ?? 0, approximate, incomplete, parts: [...parts.values()], contours };
 }

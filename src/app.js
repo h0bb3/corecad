@@ -50,7 +50,7 @@ import { sizeOf, spansOf, between, total, boxOf } from './api/measure3d.js';
 import { sidesOf } from './api/select.js';
 import { dimensionsOf } from './api/dimensions.js';
 import { pill, pillWidth, line as inkLine, inBox, INK, kindOf, between2, beside } from './view/annotate.js';
-import { checkSection, halfSpace, sectionText, sectionAxis, reachAlong, SECTION_PLANES } from './view/section.js';
+import { analyzeSection, checkSection, resolveSection, halfSpace, sectionText, sectionAxis, reachAlong, SECTION_PLANES } from './view/section.js';
 import { DEFAULT_EXPLODE, clampExplode, canExplode, explodeOffsets, applyExplode } from './view/explode.js';
 import {
   MIN_OVERHANG_ANGLE,
@@ -987,6 +987,7 @@ const checksOn = () => [overhang, thickness, draftAngle, interference, clearance
  * free under the bars, and the camera from before comes back with the last check, unless somebody has moved it since.
  */
 function keepClearOfBars() {
+  measureSectionBar(); // the first frame cannot wait for the ResizeObserver
   if (overhang) measureOverhangBars(); // another bar may have come or gone since: the camera needs them where they will stand
   const checks = checksOn(),
     any = checks.includes('1'),
@@ -1055,6 +1056,19 @@ function frameUnderBars() {
   view.view = frameWithin(corners, { left, right, top, bottom }, before);
   barCamera = { before, after: view.view };
 }
+/** A deliberate Fit, also when the example opens. With Section alone the starter note
+ * stays visible. Fit between the two and let subsequent checks return to this camera. */
+function fitModel() {
+  view.fit();
+  barCamera = null;
+  if (!smallView.matches || openSheet) return;
+  if (checksOn().includes('1')) return frameUnderBars();
+  if (!section) return;
+  const room = freeOfBars(), note = id('example-note'), corners = cornersOf(shownBoxes());
+  if (note.offsetHeight) room.bottom = Math.min(room.bottom, note.offsetTop - 6);
+  if (corners.length && room.bottom - room.top >= 70 && room.right - room.left >= 70)
+    view.view = frameWithin(corners, room, view.view);
+}
 /** The middle of what is in the picture. */
 function shownCentre() {
   const boxes = shownBoxes();
@@ -1066,11 +1080,7 @@ function shownCentre() {
  * @param {{ plane: string, at?: number, flip?: boolean } | null} next
  */
 function setSection(next) {
-  if (next) {
-    const plane = checkSection({ ...next, at: 0 }).plane, // says what is wrong with the plane
-      reach = reachAlong(plane, shownBoxes()) ?? [0, 0];
-    section = checkSection({ ...next, at: next.at ?? Math.round((reach[0] + reach[1]) * 5) / 10 });
-  } else section = null;
+  section = next ? resolveSection(next, sectionSolids()) : null;
   sectionDrag = null;
   clearSurfaceHover(); // the surface it was read on may be the side that is cut away
   view.section(section ? halfSpace(section) : null);
@@ -2108,28 +2118,64 @@ function planeForView() {
   for (const plane of ['YZ', 'XY']) if (back[SECTION_PLANES[plane]] > back[SECTION_PLANES[best]] + 0.05) best = plane;
   return best;
 }
-/** Where the cut is, under the view bar: the plane, a slider over the model, the number, the other half, whole again. */
+// The same pose for the controls, the reading and both commands. Explode moves only the picture.
+const sectionSolids = () => shownScene(store.state.build?.bodies ?? [], viewDoc());
+function measureSectionBar() {
+  const h = id('sectionbar').offsetHeight;
+  id('viewport').style.setProperty('--section', h ? `${h + 8}px` : '0px');
+}
+
 function renderSectionBar() {
   const bar = id('sectionbar');
-  id('viewport').classList.toggle('sectioning', !!section);
-  bar.hidden = !section;
-  if (!section) return;
-  const reach = reachAlong(section.plane, shownBoxes()) ?? [-50, 50],
+  bar.hidden = !section || !!editor;
+  if (bar.hidden) return;
+  const solids = sectionSolids(),
+    reach = reachAlong(section.plane, solids.map((b) => Mat.box(b.matrix, b.bbox))) ?? [-50, 50],
     room = Math.max(1, (reach[1] - reach[0]) * 0.05),
     lo = Math.min(Math.floor(reach[0] - room), Math.floor(section.at)),
     hi = Math.max(Math.ceil(reach[1] + room), Math.ceil(section.at)),
     step = [0.01, 0.05, 0.1, 0.5, 1, 5, 10].find((s) => (hi - lo) / s <= 400) ?? 10,
     axis = sectionAxis(section);
-  // Built again only when the plane or the reach changes: a slider that is replaced while it is dragged lets go.
+  // Keep the controls through drags and typed changes, even when the reach or the answer changes.
   setHTML(
     'sectionbar',
-    `<span class="bar-group"><span class="bar-label">Cut along</span>${Object.keys(SECTION_PLANES)
-      .map((p) => `<button data-action="section-${p}" data-on="${p}" title="Cut along the ${p} plane; the cut moves along ${'xyz'[SECTION_PLANES[p]]}">${p}</button>`)
-      .join('')}<input id="section-slider" type="range" min="${lo}" max="${hi}" step="${step}" title="Where the cut is. Drag here, or drag the arrow on the cut in the view."></span><span class="bar-group"><label class="bar-field" title="Where the cut is along ${axis}, in mm"><span>${axis} =</span><input id="section-at" inputmode="decimal" title="Where the cut is along ${axis}, in mm. Type a number or arithmetic, then Enter."></label><button data-action="section-flip" data-on="flip" title="Show the other half">Flip</button><button data-action="section-off" title="Put the model back whole">Whole</button></span>`
+    `<span class="bar-group section-plane"><span class="bar-label">Cut along</span>${Object.keys(SECTION_PLANES)
+      .map((p) => `<button data-action="section-${p}" data-on="${p}" title="Cut along the ${p} plane. The cut moves along ${'xyz'[SECTION_PLANES[p]]}.">${p}</button>`)
+      .join('')}<input id="section-slider" type="range" aria-label="Cut position in mm" title="Drag here, or drag the arrow on the cut in the view."></span>
+    <span class="bar-group section-position"><label class="bar-field"><span id="section-axis"></span><input id="section-at" inputmode="decimal" title="Position in mm. Type a number or arithmetic, then Enter."></label><button data-action="section-flip" data-on="flip" title="Show the other half">Flip</button><button data-action="section-off" title="Put the model back whole">Whole</button></span>
+    <span class="section-result"><output id="section-summary" for="section-at section-slider"></output>
+      <button data-action="section-dxf" title="Download the section as 1:1 mm DXF">2D DXF</button>
+      <button data-action="section-svg" title="Download the section as 1:1 mm SVG">2D SVG</button></span>`
   );
-  for (const b of bar.querySelectorAll('[data-on]')) b.classList.toggle('on', b.dataset.on === 'flip' ? section.flip : b.dataset.on === section.plane);
-  id('section-slider').value = section.at;
+  for (const b of bar.querySelectorAll('[data-on]')) {
+    const on = b.dataset.on === 'flip' ? section.flip : b.dataset.on === section.plane;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  id('section-axis').textContent = axis + ' =';
+  Object.assign(id('section-slider'), { min: lo, max: hi, step, value: section.at });
   if (document.activeElement !== id('section-at')) id('section-at').value = fmt(section.at);
+  renderSectionResult(solids);
+}
+
+function renderSectionResult(solids) {
+  const r = analyzeSection(solids, section),
+    summary = id('section-summary'),
+    empty = r.incomplete || !r.loops;
+  for (const b of id('sectionbar').querySelectorAll('.section-result button')) b.disabled = empty;
+  if (empty) {
+    summary.textContent = r.incomplete ? 'Open contour' : 'No cut';
+    summary.title = r.incomplete ? 'Move the cut slightly to get a closed contour.' : 'Move the cut through a solid to measure or export it.';
+    return;
+  }
+  const value = (n) => (n > 0 && n < 0.005 ? '<0.005' : fmt(n, 2)),
+    area = r.area_mm2 >= 10000 ? `${value(r.area_mm2 / 100)} cm²` : `${value(r.area_mm2)} mm²`,
+    measures = `Area ${r.approximate ? '≈' : ''}${area} · Perimeter ${value(r.perimeter_mm)} mm`,
+    size = `${r.loops} ${r.loops === 1 ? 'loop' : 'loops'} · ${value(r.width_mm)} × ${value(r.height_mm)} mm`;
+  if (!summary.childElementCount) summary.replaceChildren(document.createElement('span'), document.createElement('span'));
+  if (summary.firstChild.textContent !== measures) summary.firstChild.textContent = measures;
+  if (summary.lastChild.textContent !== size) summary.lastChild.textContent = size;
+  summary.title = `${fmt(r.area_mm2)} mm² (${fmt(r.area_mm2 / 100)} cm²) · ${r.outer} outer · ${r.holes} holes. Visible solids counted separately in the assembled pose.${r.approximate ? ' Curved cuts follow the display mesh.' : ''}`;
 }
 id('sectionbar').addEventListener('input', (e) => {
   if (e.target.id === 'section-slider' && section) setSection({ ...section, at: +e.target.value });
@@ -2449,8 +2495,11 @@ id('printbedbar').addEventListener('keydown', (e) => {
 });
 // These bars are as high as their content and the room make them: what stands under them follows.
 // in the next frame: what it sets changes the height of what is observed
-const overhangBars = new ResizeObserver(() => requestAnimationFrame(measureOverhangBars));
-for (const name of ['viewport', 'overhangbar', 'orientationbar', 'thicknessbar', 'combar', 'printbedbar']) overhangBars.observe(id(name));
+const overhangBars = new ResizeObserver(() => requestAnimationFrame(() => {
+  measureSectionBar();
+  measureOverhangBars();
+}));
+for (const name of ['viewport', 'sectionbar', 'overhangbar', 'orientationbar', 'thicknessbar', 'combar', 'printbedbar']) overhangBars.observe(id(name));
 for (const name of ['thickness', 'draft', 'com', 'interference', 'clearance', 'holes', 'printbed'])
   new ResizeObserver(() => {
     const h = id(name + 'bar').offsetHeight;
@@ -3124,6 +3173,7 @@ function refreshScene({ animating = false } = {}) {
     const shown = sceneFor(b?.bodies, d),
       originM = selectedPart && !editor ? worldOf(d).get(selectedPart) : null;
     view.setBodies(shown, null, shown, []);
+    if (section) renderSectionResult(raw);
     if (overhang && !editor && !openSheet) {
       measureOverhangs(raw, { animating });
       renderOverhangBar();
@@ -4632,7 +4682,7 @@ store.subscribe((state) => {
     refreshScene();
     repoint();
     if (fitNext && !state.busy && b?.bodies.length) {
-      view.fit();
+      fitModel();
       fitNext = false;
     }
     if (draft && ['fillet', 'chamfer'].includes(draft.feature.type))
@@ -4725,6 +4775,7 @@ function enterSketch(plane, existing = null) {
     coordinates: (p) => (id('coordinates').textContent = `X ${fmt(p[0], 2)}   Y ${fmt(p[1], 2)}`),
   });
   view.setFrame(frame, editor.box());
+  renderSectionBar(); // a sketch shows the model whole
   view.planes(false);
   view.dirty();
   renderWelcome();
@@ -5683,20 +5734,18 @@ async function exportPng() {
     toast(String(e?.message ?? e));
   }
 }
-/** Saves a selected planar face or sketch as 1:1 mm 2D DXF (R12) or hairline SVG through commands.js export(). */
-async function export2d(format) {
-  const target = export2dTarget();
+/** Saves a section, planar face or sketch as 1:1 mm DXF or SVG through the export command. */
+async function export2d(format, target = export2dTarget()) {
   if (target.kind === 'none') {
     toast(target.reason);
     return;
   }
   try {
     toast(`Preparing 2D ${format.toUpperCase()}…`);
-    const args =
-      target.kind === 'sketch'
-        ? { format, sketch: target.open ? 'this' : target.sketch.id, download: true }
-        : { format, face: 'this', download: true };
-    const r = await api.run('export', args);
+    const source = target.kind === 'section' ? { section: target.section }
+      : target.kind === 'sketch' ? { sketch: target.open ? 'this' : target.sketch.id }
+      : { face: 'this' };
+    const r = await api.run('export', { format, ...source, download: true });
     if (!r.ok) throw Error(r.error);
     const res = r.result,
       holeText = res.holes ? `, ${res.holes} ${res.holes === 1 ? 'hole' : 'holes'}` : '';
@@ -6162,6 +6211,8 @@ const actions = {
   'section-YZ': () => setSection({ plane: 'YZ', flip: flipFor('YZ') }),
   'section-flip': () => section && setSection({ ...section, flip: !section.flip }),
   'section-off': () => setSection(null),
+  'section-dxf': () => section && export2d('dxf', { kind: 'section', section }),
+  'section-svg': () => section && export2d('svg', { kind: 'section', section }),
   alone: () => {
     if (!partById(store.state.doc, selectedPart)) return;
     if (openSheet) showSheet(null);
@@ -6667,9 +6718,7 @@ const actions = {
   },
   fit: () => {
     if (editor) return view.fitSketch(editor.box());
-    view.fit();
-    barCamera = null;
-    if (smallView.matches && !openSheet && checksOn().includes('1')) frameUnderBars();
+    fitModel();
   },
   projection: () => {
     id('projection').textContent = view.toggleProjection() ? 'Ortho' : 'Perspective';
@@ -8351,6 +8400,7 @@ const api = createCommands({
   /** How the person is looking at the model, and the two ways of looking inside. */
   looking,
   setSection,
+  sectionSolids,
   setXray,
   setThickness,
   setDraftAngle,

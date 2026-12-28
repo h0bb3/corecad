@@ -48,6 +48,19 @@ test('a cloud tab builds a part; a new one goes on from the project it was given
       assert.ok(!r.isError, `${name}: ${textOf(r)}`);
     }
     assert.ok(doc && Buffer.from(doc, 'base64')[0] === 0x1f, 'the project comes back packed (gzip)');
+    const saved = doc;
+    const middle = await run('set_section', { plane: 'xy' });
+    assert.deepEqual(middle.scene.section, { plane: 'XY', at: 6, flip: false });
+    const section = JSON.parse(textOf(await run('inspect_section')));
+    assert.deepEqual([section.area_mm2, section.perimeter_mm, section.loops], [2400, 200, 1]);
+    const svg = JSON.parse(textOf(await run('export', { format: 'svg', section: { plane: 'XZ', at: 10 } })));
+    assert.match(svg.text, /width="60mm" height="12mm"/);
+    const dxf = await run('export', { format: 'dxf', section: {}, download: true });
+    assert.match(dxf.metadata.filename, /-section-XY-6mm\.dxf$/);
+    assert.match(Buffer.from(dxf.file, 'base64').toString(), /AC1009/);
+    assert.equal(doc, saved, 'inspection and export leave the project alone');
+    await run('set_section', { plane: null });
+    assert.ok((await run('inspect_section')).isError);
     if (process.env.CORECAD_CHROME || process.env.BROWSER_BIN) {
       const shot = await run('screenshot');
       assert.ok(shot.content.some((c) => c.type === 'image' && c.data.startsWith('iVBOR')), textOf(shot));

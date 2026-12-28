@@ -9,7 +9,7 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
 
 - [docs/STATUS.md](docs/STATUS.md): where it stands, what is decided, what
   is open for the owner, what is next, and the log of all work.
-- [docs/COMMANDS.md](docs/COMMANDS.md): the 79 commands (87 with shared
+- [docs/COMMANDS.md](docs/COMMANDS.md): the 80 commands (88 with shared
   folders), and the rule of one way to do each thing.
 - [docs/KERNEL_NOTES.md](docs/KERNEL_NOTES.md) before touching the kernel:
   OpenCascade gets several things wrong without saying so (threads, see
@@ -34,9 +34,9 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
   `python tools/pair_colours.py` after adding one, then look at the dark page
   (`tools/shot.py ... --dark`). What a script draws asks `shade()`
   (`src/theme.js`). STATUS.md "Light or dark".
-- Tests: `python tools/run_tests.py` (369 tests in 49 pages), then
+- Tests: `python tools/run_tests.py` (373 tests in 49 pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`,
-  `e2e_api.py`, `e2e_bom.py`, `e2e_com.py`, `e2e_printbed.py`, `e2e_interference.py`, `e2e_clearance.py`, `e2e_draft.py`, `e2e_holes.py`, `e2e_smallview.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
+  `e2e_api.py`, `e2e_bom.py`, `e2e_com.py`, `e2e_printbed.py`, `e2e_interference.py`, `e2e_clearance.py`, `e2e_draft.py`, `e2e_holes.py`, `e2e_section.py`, `e2e_smallview.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
   `e2e_bridge.py`, `e2e_view.py`, `e2e_share.py` and `e2e_move.py` (also openssl); `e2e_joints.py`, `e2e_numbers.py`, `e2e_example.py`, `e2e_alone.py`, `e2e_headset.py`, `e2e_notes.py` (Node for its shared-folder part). Set `PYTHONIOENCODING=utf-8`; where headless Chrome gets no WebGL (a Linux machine without a GPU for it), also `CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader'`.
 - The tests open the page with `?test`: it then starts from the empty
   project. Without it, a browser that keeps no project opens with the

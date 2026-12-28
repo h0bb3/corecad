@@ -206,6 +206,12 @@ see [bridge/README.md](bridge/README.md), "The store".
   bar under the view bar chooses the plane (XY, XZ, YZ), where the cut is (a
   slider and a number), the other half (**Flip**) and the model whole again
   (**Whole**). The arrow on the cut drags it, in steps of 1 mm (Shift: 0.1).
+- The bar shows the area of material, total perimeter including holes, number
+  of closed loops and outside dimensions. **2D DXF** and **2D SVG** save the
+  section at 1:1 in mm, holes first. The axes follow the plane's name.
+  **Show alone** isolates a part for measuring and cutting. Solids count
+  separately, so check for overlapping outlines before sending a file to a
+  cutter. An ≈ marks a cut with curves approximated by the display mesh.
 - The cut through each part is filled in with its colour, darker. A face
   that lies exactly in the plane of the cut is whole when its part is in
   the half that stays, and gone with a part that is taken away. What the

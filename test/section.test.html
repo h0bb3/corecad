@@ -3,6 +3,8 @@ import {test,eq,ok,near,throws,run} from './harness.js';
 import {checkSection,halfSpace,halfSpaceIn,rayRange,cutOutline,edgesGone,reachAlong,sectionText,sectionAxis,sectionOf} from '../src/view/section.js';
 import {buildPickData,pickFace,pickEdge,countHits} from '../src/view/pick3d.js';
 import * as Mat from '../src/core/mat.js';
+import {analyzeSection} from '../src/view/section.js';
+import {contoursToDXF,contoursToSVG} from '../src/export2d.js';
 
 // A box from lo to hi as the kernel hands a mesh over: six faces of two triangles, each with vertices of its own,
 // its triangles seen anticlockwise from outside. Face 4 is its bottom, face 5 its top.
@@ -105,6 +107,10 @@ test('A face that lies in the plane of a cut stays with a solid that stays, and 
  ok([...Array(low.length/6).keys()].some(i=>[low[i*6],low[i*6+3]].every(x=>x===30)&&Math.abs(low[i*6+1]-low[i*6+4])===40),'the foot of the riser is a line');
  // the other half: what is cut is the higher part alone, 30 by 40; the tread is gone with what was under it
  eq(once(cutOutline(step,{n:[0,0,-1],d:-20})).length,140);
+ const lowCut=analyzeSection([{mesh:step}],{plane:'XY',at:20});
+ eq([lowCut.area_mm2,lowCut.perimeter_mm,lowCut.loops],[2400,200,1],'the step is drawn but its foot is not a cut');
+ const highCut=analyzeSection([{mesh:step}],{plane:'XY',at:20,flip:true});
+ eq([highCut.area_mm2,highCut.perimeter_mm,highCut.loops],[1200,140,1]);
  // The edges of the box that lie in the plane (its four upper ones are 2, 3, 6 and 7) are there with the box, and
  // gone with it: then they cannot be pointed at either
  eq([...edgesGone(mesh,{n:[0,0,1],d:30})],[]);eq([...edgesGone(mesh,{n:[0,0,-1],d:-30})].sort(),[2,3,6,7]);eq([...edgesGone(mesh,{n:[0,0,1],d:20})],[],'none lies in this plane');
@@ -153,6 +159,58 @@ test('An edge in the half that is taken away cannot be taken',()=>{
  const cut=pickEdge(mesh,proj,30,0.5,8,{n:[0,0,1],d:20});
  eq(cut.edge,0,'cut at z = 20: only the bottom one is left');near(cut.point,[30,0,0],1e-6);
  eq(pickEdge(mesh,proj,30,0.5,8,{n:[0,0,1],d:-1}),null,'everything is taken away');
+});
+test('Section in world axes, turned and placed, both halves and a coincident face',()=>{
+ const mesh=box([0,0,0],[60,40,12]),body={part:'a',mesh,matrix:Mat.fromPlacement([100,-20,3],[0,0,90])};
+ for(const [plane,at,w,h] of [['XY',8,40,60],['XZ',0,40,12],['YZ',80,60,12],['XY',15,40,60]]){
+  const s=analyzeSection([body],{plane,at});
+  eq([s.loops,s.outer,s.holes,s.incomplete,s.parts[0].part],[1,1,0,false,'a']);
+  near([s.area_mm2,s.perimeter_mm,s.width_mm,s.height_mm],[w*h,2*(w+h),w,h],1e-8);
+  eq(s.contours[0].pieces.length,4,'no triangulation diagonals or split straight lines');
+ }
+ const other={part:'b',mesh,matrix:Mat.fromPlacement([120,0,3])},both=analyzeSection([body,other],{plane:'XY',at:7,flip:true});
+ eq([both.area_mm2,both.perimeter_mm,both.width_mm,both.parts.length],[4800,400,120,2]);
+ const tilted=analyzeSection([{mesh,matrix:Mat.fromPlacement([0,0,1],[0,0,45])}],{plane:'XY',at:6});
+ near([tilted.width_mm,tilted.height_mm,tilted.area_mm2],[100/Math.SQRT2,100/Math.SQRT2,2400],1e-8);
+});
+test('A hollow shell with an island, and a separate part inside it',()=>{
+ // Join meshes without sharing vertices. Orientation of an inner wire cannot decide its role.
+ const shell=box([-10,-8,-6],[10,8,6]),voidBox=box([-8,-6,-4],[8,6,4]),island=box([-2,-2,-1],[2,2,1]);
+ const mesh={positions:[...shell.positions,...voidBox.positions,...island.positions],indices:[
+  ...shell.indices,...Array.from(voidBox.indices,i=>i+24),...Array.from(island.indices,i=>i+48)]};
+ const body={part:'shell',mesh},cut=analyzeSection([body],{plane:'XY',at:0});
+ eq([cut.loops,cut.outer,cut.holes,cut.area_mm2,cut.perimeter_mm],[3,2,1,144,144]);
+ const top=analyzeSection([body],{plane:'XY',at:5});
+ eq([top.loops,top.area_mm2,top.perimeter_mm],[1,320,72]);
+ const pin={mesh:box([4,1,-1],[6,3,1]),part:'pin'};
+ eq(analyzeSection([body,pin],{plane:'XY',at:0}).area_mm2,148);
+});
+test('A pipe normal to the cut gives exact circles, even on a coarse display mesh. Both files cut the hole first',()=>{
+ const sides=[],faces=[];
+ for(const r of [12,5]){
+  const p=(i,z)=>[r*Math.cos(i*Math.PI/6),r*Math.sin(i*Math.PI/6),z];
+  for(let i=0;i<12;i++){
+   sides.push([p(i,0),p(i+1,0),p(i+1,10),p(i,10)]);
+   faces.push({cyl:{p:[0,0,0],dir:[0,0,1],r}});
+  }
+ }
+ const body={mesh:{...solid(sides),faces},matrix:Mat.fromPlacement([20,-5,2],[90,0,0]),part:'tube'};
+ const s=analyzeSection([body],{plane:'XZ',at:-10});
+ eq([s.loops,s.outer,s.holes,s.width_mm,s.height_mm,s.approximate],[2,1,1,24,24,false]);
+ near([s.area_mm2,s.perimeter_mm],[119*Math.PI,34*Math.PI],1e-9);
+ const dxf=contoursToDXF(s.contours).text,svg=contoursToSVG(s.contours).text;
+ ok(/CIRCLE\r\n8\r\nHOLES[\s\S]*CIRCLE\r\n8\r\nOUTER/.test(dxf));
+ ok(/width="24mm" height="24mm" viewBox="0 0 24 24"/.test(svg));
+ ok(/id="HOLES"[\s\S]*r="5"[\s\S]*id="OUTER"[\s\S]*r="12"/.test(svg));
+});
+test('An empty cut, a removed solid touching the plane, and a broken boundary',()=>{
+ const mesh=box([0,0,0],[60,40,30]);
+ for(const at of [0,31,-1]){
+  const s=analyzeSection([{mesh}],{plane:'XY',at});
+  eq([s.area_mm2,s.perimeter_mm,s.loops,s.width_mm,s.height_mm,s.contours,s.parts,s.incomplete],[0,0,0,0,0,[],[],false]);
+ }
+ const broken={...mesh,indices:mesh.indices.slice(3)};
+ ok(analyzeSection([{mesh:broken}],{plane:'XY',at:4}).incomplete);
 });
 run();
 </script>

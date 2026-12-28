@@ -37,7 +37,7 @@ import { amountOf, setNumber, describeNumber, renameNumber, removeNumber, number
 import { faceRefFrom, edgeRefFrom, anyFaceRefFrom, topoOfBody } from '../doc/refs.js';
 import { canonicalFrame, toLocal } from '../core/plane.js';
 import { STANDARD } from '../view/camera-math.js';
-import { sectionText } from '../view/section.js';
+import { analyzeSection, resolveSection, sectionText } from '../view/section.js';
 import { MIN_WALL_MM, MAX_WALL_MM, DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
 import { MIN_DRAFT_ANGLE, MAX_DRAFT_ANGLE, DEFAULT_DRAFT_ANGLE, DEFAULT_DRAFT_AXIS, DRAFT_AXES, DRAFT_TIERS, isDraftAxis, normalizeDraftAxis, analyzeDraft } from '../view/draft.js';
 import { MIN_OVERHANG_ANGLE, MAX_OVERHANG_ANGLE, DEFAULT_OVERHANG_ANGLE, rankOrientations } from '../view/overhang.js';
@@ -68,6 +68,11 @@ const numb = (description) => ({ type: 'number', description });
 /** A size that may be worked out from named numbers. */
 const amount = (description) => ({ type: ['number', 'string'], description: `${description} Or a formula of named numbers (set_number), such as "wall * 2": worked out again whenever they change.` });
 const bool = (description) => ({ type: 'boolean', description });
+const SECTION_ARGS = {
+  plane: str('XY, XZ or YZ. Omit to use the active section.', { enum: PLANES }),
+  at: numb('Position in mm along the remaining axis. Defaults to the middle when giving a plane.'),
+  flip: bool('Keep the side above the plane instead of below. This matters at a face exactly on the plane.'),
+};
 const SKETCH_ARG = str('The sketch\'s feature id, such as "f1"; or "this": the sketch the person has selected, or the one behind the extrusion they selected or point at. Left out: the newest sketch.');
 const BODY_ARG = str('The body\'s id (the id of the feature that made it). Left out: the body of the current part, or the only body.');
 const PART_ARG = str('The part: its id, such as "o2", or its name; or "this": the part the person has selected, or else points at ("selected" and "pointed" say which of the two). Left out: the current part (get_state says which).');
@@ -103,7 +108,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'check_draft', 'recommend_orientation', 'inspect_holes', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'check_draft', 'recommend_orientation', 'inspect_holes', 'inspect_section', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -433,7 +438,7 @@ export const TOOLS = [
   tool('cancel_edit', 'Closes a sketch or a feature dialog that is open in the page without keeping its changes. The commands that change the model need this to be closed.'),
   tool(
     'export',
-    'The model or a 2D profile as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. "dxf" and "svg": 1:1 mm 2D contours (outer outline and inner holes) of a flat face or a sketch for laser cutting, vinyl cutting, waterjet or 2.5D CNC (ASCII DXF R12 on OUTER and HOLES layers; SVG with true mm width/height/viewBox, hairline strokes, no background). Hidden parts are left out of 3D formats. Returned as text (step, dxf, svg) or base64 (3mf, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
+    'The model or a 2D profile as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. "dxf" and "svg": 1:1 mm 2D contours (outer outline and inner holes) of a flat face, sketch or section for laser cutting, vinyl cutting, waterjet or 2.5D CNC (ASCII DXF R12 on OUTER and HOLES layers; SVG with true mm width/height/viewBox, hairline strokes, no background). Hidden parts are left out of 3D formats. Returned as text (step, dxf, svg) or base64 (3mf, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
     {
       format: str('Default "step".', { enum: ['3mf', 'step', 'stl', 'pdf', 'dxf', 'svg'] }),
       drawing: str('For "pdf": the drawing, by id such as "d1" or by name. Left out: the newest drawing.'),
@@ -441,6 +446,7 @@ export const TOOLS = [
       per_part: bool('For "stl" with several parts: a .zip with one STL file for each part, named after it.'),
       face: { description: `For "dxf" or "svg": a flat face of a solid to export at 1:1 mm scale. ${FACE_ARG.description}` },
       sketch: str('For "dxf" or "svg": a sketch to export at 1:1 mm scale, by feature id such as "f1", or "this" (the selected or currently open sketch).'),
+      section: { type: 'object', properties: SECTION_ARGS, additionalProperties: false, description: 'For "dxf" or "svg", give { "plane": "XY", "at": 5 } or {} for the active cut. Same visible solids and curve approximations as inspect_section.' },
       download: bool('true: browser download, or a private fileId while away. GET the same MCP endpoint with X-CoreCAD-File: <fileId>. Required over 64 KiB.'),
     }
   ),
@@ -455,6 +461,11 @@ export const TOOLS = [
     }
   ),
   tool('set_view', 'Turns the camera to a standard view and fits the model in the picture.', { view: str('The view. Left out: the camera stays turned as it is.', { enum: VIEWS }), fit: bool('Fit the model (default true).') }),
+  tool(
+    'inspect_section',
+    'Measure the cross section of visible solids without moving the cut. Give a plane or use the active section. Returns area_mm2, perimeter_mm including holes, loop counts (loops, outer, holes), width_mm and height_mm along the named axes, and parts. Solids count separately. Uses the displayed pose without Explode offsets. Curved cuts follow the mesh (approximate) except full circles across cylinders. Export with format "dxf" or "svg" and section.',
+    SECTION_ARGS
+  ),
   tool(
     'set_section',
     'Cuts the model open to look inside, along a plane square to an axis: what lies beyond the plane is not drawn, the cut through each solid is filled in, and the faces inside can be seen, pointed at and measured. It changes how the model is shown, in the page and in screenshot, never the model. The person has the same in the page (Section); get_selection says how they are looking.',
@@ -665,6 +676,7 @@ export const TOOLS = [
  *   Also `dimension`: the number on the model they clicked, { feature, key, value, text, what, unit, change }.
  * @param {(on: boolean) => boolean} app.showDimensions   draws the driving numbers on the model or not; answers what it was
  * @param {() => { camera: object, section: object | null, xray: boolean, alone?: { part: string, name: string } }} app.looking   how the person is looking at the model
+ * @param {() => object[]} app.sectionSolids   visible solids at their assembled placements in the displayed pose
  * @param {(section: { plane: string, at?: number, flip?: boolean } | null) => object | null} app.setSection   cuts the model open (view/section.js)
  * @param {(on: boolean) => boolean} app.setXray   draws the solids see-through
  * @param {(blob: Blob, name: string) => void} app.download
@@ -677,6 +689,19 @@ export function createCommands(app) {
   const drawings = app.drawings ?? createDrawings(store.kernel);
   const doc = () => store.state.doc;
   const usedUp = () => new Map(Object.entries(store.state.build?.used ?? {}));
+  /** The bar and both commands inspect the same pose, including a paused mechanism. */
+  function sectionOf(args) {
+    if (store.state.error) throw Error(store.state.error);
+    if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some((k) => !Object.hasOwn(SECTION_ARGS, k)))
+      throw Error('Give "section" as an object with optional "plane", "at" and "flip".');
+    const active = args.plane === undefined ? app.looking().section : null;
+    if (!active && args.plane === undefined) throw Error('No active section. Give "plane" or turn Section on.');
+    const solids = app.sectionSolids(),
+      section = resolveSection({ ...active, ...args }, solids),
+      result = analyzeSection(solids, section);
+    if (result.incomplete) throw Error('The section has an open contour. Move the cut slightly and try again.');
+    return { section, ...result };
+  }
   /** Every body the kernel built, with where its part stands; `away` when it is not in the picture (hidden, or used up as a tool). */
   function bodies() {
     const d = doc(),
@@ -1933,6 +1958,11 @@ export function createCommands(app) {
         })),
       };
     },
+    async inspect_section(a) {
+      await settled();
+      const { contours, incomplete, parts, ...summary } = sectionOf(a);
+      return { ...summary, parts: parts.map((p) => ({ ...p, name: partById(doc(), p.part)?.name ?? p.part })) };
+    },
     async inspect_holes(a) {
       if (a.show !== undefined && typeof a.show !== 'boolean') throw Error('"show" must be true or false.');
       const state = await settled();
@@ -2903,14 +2933,16 @@ export function createCommands(app) {
       if (!['3mf', 'step', 'stl', 'pdf', 'dxf', 'svg'].includes(format))
         throw Error('"format" is "3mf", "step", "stl", "pdf", "dxf" or "svg". (The project itself is get_document.)');
       if (a.drawing !== undefined && format !== 'pdf') throw Error('"drawing" is for format "pdf".');
-      if ((a.face !== undefined || a.sketch !== undefined) && format !== 'dxf' && format !== 'svg')
-        throw Error('"face" and "sketch" are for 2D formats "dxf" and "svg".');
+      if ((a.face !== undefined || a.sketch !== undefined || a.section !== undefined) && format !== 'dxf' && format !== 'svg')
+        throw Error('"face", "sketch" and "section" are for 2D formats "dxf" and "svg".');
       if (format === 'dxf' || format === 'svg') {
         if (a.part !== undefined || a.per_part !== undefined)
-          throw Error('For 2D DXF/SVG export, give "face" or "sketch", not "part" or "per_part".');
+          throw Error('For 2D DXF/SVG export, give "face", "sketch" or "section". Omit "part" and "per_part".');
         if (a.face !== undefined && a.sketch !== undefined)
           throw Error('Give either "face" or "sketch" for 2D export, not both.');
-        let loops, title, name;
+        if (a.section !== undefined && (a.face !== undefined || a.sketch !== undefined))
+          throw Error('Give only one of "section", "face" and "sketch" for 2D export.');
+        let loops, title, name, sectionMeta;
         const openSk = app.openSketch?.() ?? null;
         const exportSketch = (sk) => {
           const live = openSk && openSk.id === sk.id ? openSk : sk;
@@ -2938,7 +2970,14 @@ export function createCommands(app) {
           title = `${doc().meta.name} - ${p?.name ?? body.id} - ${faceLabel}`;
           name = app.filename({ meta: { name: title } }) + '.' + format;
         };
-        if (a.sketch !== undefined) {
+        if (a.section !== undefined) {
+          const { section, contours, approximate } = sectionOf(a.section);
+          if (!contours.length) throw Error('No cut. Move the section through a solid to export it.');
+          loops = contours;
+          title = `${doc().meta.name} - Section ${section.plane} at ${section.at} mm`;
+          name = `${app.filename(doc())}-section-${section.plane}-${section.at}mm.${format}`;
+          sectionMeta = { section, approximate };
+        } else if (a.sketch !== undefined) {
           const sk = theirWord(a.sketch) && openSk ? openSk : sketchOf(a.sketch);
           exportSketch(sk);
         } else if (a.face !== undefined) {
@@ -2978,6 +3017,7 @@ export function createCommands(app) {
             height: round(out.height, 4),
             outer: out.outer,
             holes: out.holes,
+            ...sectionMeta,
           };
         if (a.download) {
           app.download(new Blob([out.text], { type: mime }), name);
@@ -3059,7 +3099,7 @@ export function createCommands(app) {
         return { section: null };
       }
       await settled(); // "through the middle" is the middle of the model as it is now
-      const s = app.setSection({ plane: a.plane, ...(a.at !== undefined ? { at: a.at } : {}), flip: a.flip === true });
+      const s = app.setSection(a);
       return { section: { ...s, text: sectionText(s) } };
     },
     async set_xray(a) {

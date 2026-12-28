@@ -219,6 +219,7 @@ test('an agent at work: what the person is told, and for how long', () => {
   eq(activity({ status: 'on', busy: 0, last: { name: 'extrude', ok: true, at } }, reads, 1_000_000 + QUIET_MS), null, 'and after a while of nothing it is not');
   ok([...READS].every(name => [...TOOLS, ...SHARE_TOOLS].some(t => t.name === name)), 'the commands that only look are commands');
   ok(!READS.has('extrude') && !READS.has('undo') && !READS.has('load_document') && READS.has('screenshot') && READS.has('set_section'));
+  ok(READS.has('inspect_section'));
 });
 
 test('the bridge: it knows what is being done for an agent, and what was done last', async () => {

@@ -6,8 +6,8 @@ import { SHARE_TOOLS } from '../../src/api/shared.js';
 import { readFileSync } from 'node:fs';
 
 const src = (p) => import(new URL(`../../src/${p}`, import.meta.url).href);
-const [{ createStore }, { createCommands }, { featureById }, { partById }, { parse, serialize }, { gzipText, gunzipText }, { toContent }, { BUILD }] = await Promise.all(
-  ['store.js', 'api/commands.js', 'doc/model.js', 'doc/parts.js', 'doc/schema.js', 'core/pack.js', 'api/bridge.js', 'version.js'].map(src)
+const [{ createStore }, { createCommands }, { featureById }, { partById, sceneOf }, { resolveSection }, { parse, serialize }, { gzipText, gunzipText }, { toContent }, { BUILD }] = await Promise.all(
+  ['store.js', 'api/commands.js', 'doc/model.js', 'doc/parts.js', 'view/section.js', 'doc/schema.js', 'core/pack.js', 'api/bridge.js', 'version.js'].map(src)
 );
 
 // The kernel here must be the one the page loads: the versions in src/kernel/occ.js and the packages installed.
@@ -55,6 +55,7 @@ export async function createCloudTab(packed, context = {}, send) {
     places: () => [],
   };
   const d = () => store.state.doc;
+  const sectionSolids = () => sceneOf(d(), store.state.build?.bodies ?? [], new Map(Object.entries(store.state.build?.used ?? {})));
   function homePart() {
     const p = partById(d(), selectedPart);
     if (p?.group) return null;
@@ -69,7 +70,8 @@ export async function createCloudTab(packed, context = {}, send) {
     currentPart: () => (partById(d(), selectedPart) ? selectedPart : homePart()),
     chosen: () => ({ selected: [], pointed: null, part: partById(d(), selectedPart) ? selectedPart : null, feature: selectedFeature }),
     looking: () => ({ camera: { view: 'isometric', towards: [-0.577, -0.577, -0.577], up: [0, 0, 1], projection: 'perspective' }, section, xray }),
-    setSection: (s) => (section = s ?? null),
+    sectionSolids,
+    setSection: (s) => (section = s ? resolveSection(s, sectionSolids()) : null),
     setXray: (on) => (xray = !!on),
     showDimensions: () => false,
     homePart,
