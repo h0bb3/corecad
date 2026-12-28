@@ -156,6 +156,10 @@ def run_layout(p):
             m, c = g['model'], g['card']
             assert m['l'] >= c['r'] and m['t'] >= g['thin']['b'] and (m['l'] >= g['bed']['r'] or m['b'] <= g['bed']['t']), (w, 'the model is beside them all', g)
             p.screenshot(ROOT / '.scratch' / f'e2e_orientation_all_{w}.png')
+            for printer in ('180', 'custom', '256'): # a wider bar of Print bed
+                p.js(f'(() => {{ const s = document.getElementById("printbed-printer"); s.value = "{printer}"; s.dispatchEvent(new Event("change", {{ bubbles: true }})); }})()')
+                time.sleep(.3)
+                clear(look(), (w, 'all, printer', printer))
         press('#thickness')
         time.sleep(.3)
         clear(look(), (w, 'print bed again, after Thin walls'))
@@ -181,6 +185,21 @@ def run_layout(p):
         press('#joints')
         for s in ('#printbed', '#overhangs'):
             press(s)
+        time.sleep(.2)
+
+    # without the card nothing is less free than before it: the bar is one row between a phone and the tree too
+    for w, h in ((568, 390), (610, 450), (740, 390)):
+        size(w, h)
+        press('#overhangs')
+        is_open(False)
+        g = look()
+        assert g['bar']['b'] - g['bar']['t'] <= 48 and g['model']['t'] >= g['bar']['b'], (w, h, g)
+        press('#printbed')
+        time.sleep(.3)
+        g = look()
+        assert h < 440 or g['model']['t'] >= g['bed']['b'], (w, h, 'print bed', g)
+        press('#printbed')
+        press('#overhangs')
         time.sleep(.2)
 
     # a phone with every check of these on: the card is shorter, and the model stands under it

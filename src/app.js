@@ -1004,7 +1004,7 @@ function keepClearOfBars() {
   else if (printbedCamera && view.view === printbedCamera.after) framePrintbed();
 }
 /** The least room (px) beside a card in which the model is framed. */
-const BESIDE = 210;
+const BESIDE = 200;
 /** Where the picture is free of bars: under those that reach past its middle, and beside a card that does not. */
 function freeOfBars() {
   const { w, h } = view.vp,
@@ -1016,8 +1016,8 @@ function freeOfBars() {
         // in a low window the card of Best orientation is a little past the middle, and so may Print bed be: there is room beside them
         return { right, top: el.offsetTop, bottom, beside: right <= w / 2 || (!!orientations && smallView.matches && w - right >= BESIDE) };
       }),
-    // with many bars the last of them stands at the lower edge
-    low = (e) => !e.beside && e.top > h / 2 && h - e.bottom < 12;
+    // with the card and many bars the last of them stands at the lower edge
+    low = (e) => !!orientations && !e.beside && e.top > h / 2 && h - e.bottom < 12;
   return {
     left: 6 + Math.max(0, ...ends.filter((e) => e.beside).map((e) => e.right)),
     right: w - 6,

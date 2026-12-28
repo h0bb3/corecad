@@ -2200,6 +2200,15 @@ main {
 #viewport.card-over .printbedbar {
   top: calc(100% - var(--printbed, 0px));
 }
+/* narrower, so that the model has room beside it */
+@media (min-width: 561px) {
+  .card-over .printbedbar :is(.bar-label, #printbed-size) {
+    display: none;
+  }
+  .card-over .printbedbar:has(.bed-custom:not([hidden])) select {
+    max-width: 76px;
+  }
+}
 .orientation-toggle:disabled {
   opacity: 0.5;
 }
@@ -3855,8 +3864,8 @@ main {
     overflow-y: auto;
   }
 }
-/* a low window beside the tree, narrower than 844 px: Overhangs stays one row */
-@media (min-width: 761px) and (max-width: 843px) and (max-height: 520px) {
+/* a low window narrower than 844 px: Overhangs stays one row */
+@media (min-width: 561px) and (max-width: 843px) and (max-height: 520px) {
   .overhangbar .bar-label {
     display: none;
   }
