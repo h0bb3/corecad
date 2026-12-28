@@ -86,12 +86,15 @@ What it does:
 - **Draft** colours every surface by its draft angle against a pull direction,
   for casting, injection moulding and vacuum forming. An agent asks with
   [`check_draft`](COMMANDS.md#draft-angles-for-a-mould).
+- **Holes** lists the cylindrical holes of the visible parts with diameter,
+  depth, axis and position, and the metric screw each is near, as a table and
+  as CSV. An agent asks with [`inspect_holes`](COMMANDS.md#the-holes-of-a-part).
 - **Parts list / BOM** under **Export** gives the visible parts, local
   dimensions, colours, volume, area and mass. Each material has a subtotal.
   The list is available as CSV and through [`get_bom`](COMMANDS.md#parts-list-and-materials).
-- **For an agent**: 77 commands behind `window.corecad.run`, 85 where the page has a store
+- **For an agent**: 78 commands behind `window.corecad.run`, 86 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 86 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 87 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -2695,3 +2698,22 @@ Verification: `test/draft.test.html` (known angles, a turned part, cylinders
 of 12 to 90 strips, a cone at its limit), `tools/e2e_draft.py` (the Engine and
 solids of known angles, both themes, 1440 × 900, 844 × 390 and 390 × 844),
 and the API and bridge tests, including the cloud tab.
+
+## A table of holes (2026-12-28)
+
+**Holes** beside Clearance lists the cylindrical holes of the visible parts:
+through, blind, counterbore, stepped and countersink, with diameter, depth,
+axis and position. Holes of one size and kind are one row; choose it to see
+each of them. A row turns the walls blue in the model, draws the centre line
+and frames the hole, and **Focus** goes back to it. **Export CSV** gives one
+row for each hole. `inspect_holes` gives an agent the same.
+
+`~M3 clearance`, `~M5 tap drill` and the like name the nearest usual metric
+size, M2 to M10. It is a guess from the diameter; the model does not say which
+screw is meant.
+
+Verification: `test/holes.test.html` (known holes of each kind, what is no
+hole, a modelled thread, turned and linked parts, the Engine, a plate with
+225 holes), `tools/e2e_holes.py` (the page at 1440 × 900, 844 × 390 and
+390 × 844 in both themes, with a real download), and the API and bridge
+tests, including the cloud tab.

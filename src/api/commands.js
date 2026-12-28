@@ -41,6 +41,7 @@ import { sectionText } from '../view/section.js';
 import { MIN_WALL_MM, MAX_WALL_MM, DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
 import { MIN_DRAFT_ANGLE, MAX_DRAFT_ANGLE, DEFAULT_DRAFT_ANGLE, DEFAULT_DRAFT_AXIS, DRAFT_AXES, DRAFT_TIERS, isDraftAxis, normalizeDraftAxis, analyzeDraft } from '../view/draft.js';
 import { DEFAULT_CLEARANCE_MM, MIN_CLEARANCE_MM, MAX_CLEARANCE_MM, validClearance } from '../view/clearance.js';
+import { analyzeHoles, holeText } from '../view/holes.js';
 import { analyzeBalance } from '../view/com.js';
 import { billOfMaterials } from '../doc/bom.js';
 import { MATERIALS, materialFor, setPartMaterial } from '../doc/properties.js';
@@ -101,7 +102,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'check_draft', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'check_draft', 'inspect_holes', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -138,6 +139,14 @@ export const TOOLS = [
       axis: str(`The direction the part is pulled out of the mould, in space (default ${DEFAULT_DRAFT_AXIS}).`, { enum: [...DRAFT_AXES] }),
       min_angle_deg: numb(`The least draft a side wall must have, in degrees (default ${DEFAULT_DRAFT_ANGLE}; common: 1, 2, 3 or 5; above 0 and below 90, ${MIN_DRAFT_ANGLE}–${MAX_DRAFT_ANGLE} when show is true).`),
       show: bool('true: show Draft in the 3D view with this direction and angle. false: hide it. Left out: measure without changing the view.'),
+    }
+  ),
+  tool(
+    'inspect_holes',
+    'Lists the cylindrical holes of the visible solids, for a drill table: through, blind, counterbore (one wider step where it opens), stepped and countersink. Each has diameter_mm (its narrowest step), depth_mm (the whole hole, without the point of a drill), axis (X, Y, Z or a vector), center halfway down its axis and entry where it opens (world mm), direction into the material, its steps from the entry, and body and faces to give to measure or list_faces. groups counts holes of the same size and kind. reference is the nearest usual ISO metric tap drill (coarse) or clearance hole, M2 to M10: a hint from the diameter only, the model does not say which screw is meant. A modelled thread counts as one hole at its crests; slots, notches and rounded corners are left out. Never modifies the model.',
+    {
+      part: str('Only this part\'s own solids, or for a group those of everything in it: an id or a name, or "this". Left out: every visible part.'),
+      show: bool('true: open Holes in the 3D view for the same parts. false: close it. Left out: list without changing the view.'),
     }
   ),
   tool(
@@ -1882,6 +1891,31 @@ export function createCommands(app) {
         checked_solids: visible.length,
         ...(a.show !== undefined ? { shown } : {}),
         parts: res.parts.map((p) => ({ part: p.part, name: p.name, ...numbers(p) })),
+      };
+    },
+    async inspect_holes(a) {
+      if (a.show !== undefined && typeof a.show !== 'boolean') throw Error('"show" must be true or false.');
+      const state = await settled();
+      if (state.error) throw Error(state.error);
+      const d = doc(),
+        part = a.part === undefined ? null : partOf(a.part),
+        inside = part && new Set([part.id, ...(part.group ? descendantsOf(d, part.id) : [])]),
+        solids = app.holeSolids?.(part?.id) ?? sceneOf(d, state.build?.bodies ?? [], usedUp()).filter((b) => !inside || inside.has(b.part)),
+        res = analyzeHoles(solids, { partName: (pid) => partById(d, pid)?.name ?? pid }),
+        size = (x) => ({ type: x.type, through: x.through, diameter_mm: x.diameter, depth_mm: x.depth }),
+        more = (x) => ({
+          ...(x.steps.length > 1 ? { steps: x.steps.map((s) => ({ diameter_mm: s.diameter, depth_mm: s.depth })) } : {}),
+          ...(x.countersink ? { countersink: { diameter_mm: x.countersink.diameter, depth_mm: x.countersink.depth } } : {}),
+          reference: x.reference,
+        }),
+        shown = a.show === undefined ? null : !!app.setHoles?.(a.show ? { part: part?.id } : null);
+      return {
+        count: res.holes.length,
+        checked_solids: res.solids,
+        ...(part ? { part: part.id } : {}),
+        ...(shown === null ? {} : { shown }),
+        groups: res.groups.map((g) => ({ text: g.text, count: g.count, ...size(g), ...more(g), holes: g.holes })),
+        holes: res.holes.map((h) => ({ id: h.id, part: h.part, name: h.name, text: holeText(h), ...size(h), axis: h.axis, center: h.center, entry: h.entry, direction: h.direction, ...more(h), body: h.body, faces: h.faces })),
       };
     },
     async add_drawing(a) {

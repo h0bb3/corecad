@@ -16,7 +16,7 @@ from browser import Browser, ROOT  # noqa: E402
 
 SHOTS = ROOT / '.scratch'
 BUILT = 'window.corecadReady && window.corecad && !corecad.busy && corecad.build && corecad.build.bodies.length === 8'
-CHECKS = ['draft', 'thickness', 'overhangs', 'clearance', 'interference', 'com', 'printbed']
+CHECKS = ['draft', 'thickness', 'overhangs', 'clearance', 'interference', 'holes', 'com', 'printbed']
 # The outline of the model, the lower edge of the bars across it, the note and the toast, all from the view's corner.
 LOOK = '''(() => {
   const v = document.getElementById('viewport').getBoundingClientRect(),

@@ -64,7 +64,7 @@ export function billOfMaterials(doc, solids, pref) {
 
 // Keep imported names as text even if a spreadsheet splits the file on a
 // different separator or treats an embedded line break as a fresh row.
-function csvCell(value) {
+export function csvCell(value) {
   if (typeof value !== 'string') return value ?? '';
   const text = value.replace(/(^|[,;\t\r\n])(?=[^\S\t\r\n]*[=+@\-＝＋＠－])/gu, "$1'")
     .replace(/^(?=[\t\r\n])/, "'");

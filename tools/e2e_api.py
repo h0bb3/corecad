@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
-COMMANDS = ('get_state get_selection measure check_interference check_clearance check_thickness check_draft center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
+COMMANDS = ('get_state get_selection measure check_interference check_clearance check_thickness check_draft inspect_holes center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
@@ -1375,6 +1375,39 @@ def run(p, url='index.html?test=1'):
     fails('check_draft', '"axis" is one of', axis='-X')
     call('load_document', document=dr_before)
     step('check_draft: upright walls, chamfers from above and below, show and refusals')
+
+    # ---- the holes of a part: through, blind and with a counterbore
+    ho_before = call('get_document')
+    call('new_document', name='Holes API')
+    plate = block('Plate', [60, 40, 10])
+    box = call('get_state')['bodies'][0]
+    lo, hi = box['box'] if 'box' in box else box['bbox']
+    x, y, z = [(a + b) / 2 for a, b in zip(lo, hi)]
+
+    def drill(d, at, z0, z1):
+        s = call('add_sketch', plane='XY', part=plate, offset=z0)
+        call('add_to_sketch', sketch=s['id'], shapes=[{'type': 'circle', 'center': at, 'diameter': d}])
+        call('extrude', sketch=s['id'], distance=z1 - z0, operation='cut')
+
+    if lo[2]:
+        raise AssertionError(('the plate stands on the ground', lo, hi))
+    drill(3.4, [x - 20, y], 0, 10)
+    drill(3.4, [x + 20, y], 0, 10)
+    drill(4.2, [x, y - 12], 4, 10)
+    drill(5.5, [x, y + 8], 0, 10)
+    drill(10, [x, y + 8], 4.5, 10)
+    ho = call('inspect_holes')
+    assert ho['count'] == 4 and ho['checked_solids'] == 1 and 'shown' not in ho, ho
+    assert [(g['count'], g['type'], g['diameter_mm']) for g in ho['groups']] == [(2, 'through', 3.4), (1, 'blind', 4.2), (1, 'counterbore', 5.5)], ho['groups']
+    one = ho['holes'][2]
+    assert one['reference']['thread'] == 'M5' and one['reference']['use'] == 'tap' and one['depth_mm'] == 6 and one['center'] == [x, y - 12, 7], one
+    assert [s['diameter_mm'] for s in ho['holes'][3]['steps']] == [10, 5.5] and ho['holes'][3]['through'], ho['holes'][3]
+    assert call('inspect_holes', part='Plate', show=True)['shown'] and call('get_selection')['looking']['holes'] == {'count': 4, 'part': plate}
+    assert not call('inspect_holes', show=False)['shown'] and 'holes' not in call('get_selection')['looking']
+    fails('inspect_holes', 'no part', part='Nobody')
+    fails('inspect_holes', 'true or false', show='on')
+    call('load_document', document=ho_before)
+    step('inspect_holes: through, blind and counterbore with sizes, places and references, one part, show and refusals')
 
     # ---- drawings: a sheet with views of a part, dimensions measured from the model, a PDF
     was = call('get_document')

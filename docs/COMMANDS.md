@@ -534,6 +534,29 @@ Omit `show` to leave the view alone. `show: true` draws the center,
 plumb line and footprint. `show: false` hides them. Both return `shown`
 with the resulting state, always false without a 3D view.
 
+## The holes of a part
+
+`inspect_holes` lists the cylindrical holes of the visible solids, as a drill
+table. It changes nothing.
+
+```js
+const { groups, holes } = (await corecad.run('inspect_holes', { part: 'Base' })).result;
+// groups[0]: { text: '4× Ø 9 × 8 mm Through', count: 4, type: 'through', through: true, diameter_mm: 9, depth_mm: 8, reference: {...}, holes: [...] }
+// holes[0]:  { id, part, name, axis: 'Z', center: [-60, -32, -51], entry, direction, body, faces, ... }
+```
+
+- `type` is `through`, `blind`, `counterbore` (one wider step where it
+  opens), `stepped` or `countersink`. `through` says whether it goes all the
+  way; `steps` gives each diameter and depth from the entry.
+- `diameter_mm` is the narrowest step. `depth_mm` is the whole hole, without
+  the point of a drill. `center` is halfway down the axis, `entry` where it
+  opens and `direction` points into the material.
+- `reference` is the nearest usual metric tap drill (coarse) or clearance
+  hole, M2 to M10, or null. It is a hint from the diameter only.
+- A modelled thread is one hole, at its crests. Slots, notches and rounded
+  corners are no holes, nor is a hollow that opens nowhere.
+- `show: true` opens Holes for the same parts, `false` closes it.
+
 ## Draft angles for a mould
 
 `check_draft` sorts the surfaces of the visible solids by how much they lean
@@ -1175,6 +1198,7 @@ Arguments in brackets are optional.
 | `check_clearance` | [min_mm] | Finds visible solids closer to each other than `min_mm` (0.01 to 10, default 0.2 mm), which fuse when printed in place. Returns the pairs, tightest first: `status` (`overlap`, `touching` or `tight`), `distance_mm` on the true curved surfaces and the nearest points `point_a` and `point_b` in world mm. A gap of `min_mm` itself passes. Parts are measured where the project has them, as by `check_interference`: neither Explode nor a paused Animate moves them. `approximate: true` marks a distance measured on the display mesh, and `unchecked` lists pairs that could not be compared. |
 | `check_thickness` | [min_mm], [show] | Checks local wall thickness of visible solids for 3D printing (default 1.2 mm); returns minimum measured thickness, thin surface area and share (critical < 50% vs warning), per-part results, and optionally toggles Thin walls in the 3D view. |
 | `check_draft` | [axis], [min_angle_deg], [show] | Checks the [draft angles](#draft-angles-for-a-mould) of visible solids against the direction they are pulled out of a mould: area and share that is `positive`, `insufficient` or `undercut`, the lowest angle, and the same per part. |
+| `inspect_holes` | [part], [show] | Lists the [cylindrical holes](#the-holes-of-a-part) of visible solids: kind, diameter, depth, axis, position and the metric screw each is near, and the same grouped by size. |
 | `center_of_mass` | [show] | Reports [center of mass and balance](#center-of-mass-and-balance) for the visible assembly, with signed margin in mm. |
 | `get_bom` | - | Lists [visible parts and material totals](#parts-list-and-materials) at 100% infill. |
 | `get_document` | - | The whole project as JSON, as Save writes it. |

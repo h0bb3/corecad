@@ -211,6 +211,14 @@
             Clearance
           </button
           ><button
+            id="holes"
+            data-action="holes"
+            title="List the cylindrical holes of the visible parts with diameter, depth, axis and position, and the metric screw each is near; never changes the model or exports"
+            hidden
+          >
+            Holes
+          </button
+          ><button
             id="printbed"
             data-action="printbed"
             title="Show a 3D printer's build plate and build volume under the model, and whether it fits; never changes the model or exports"
@@ -272,6 +280,15 @@
             >
           </div>
           <div id="clearance-list" class="interference-list" hidden></div>
+        </div>
+        <div id="holesbar" class="sectionbar interferencebar clearancebar holesbar" role="region" aria-label="Holes" hidden>
+          <div class="interference-head">
+            <span id="holes-title" class="interference-title" role="status"></span
+            ><button id="holes-focus" data-action="holes-focus" title="Frame the chosen holes in the view" hidden>Focus</button
+            ><button id="holes-csv" data-action="holes-csv" title="Download the holes as a CSV file, one row for each">Export CSV</button
+            ><button class="interference-done" data-action="holes-off" title="Close Holes">Done</button>
+          </div>
+          <div id="holes-list" class="interference-list" hidden></div>
         </div>
         <div id="printbedbar" class="sectionbar printbedbar" role="group" aria-label="Print bed" hidden></div>
         <button id="agent" class="agent" data-action="connect" title="An agent is at work in this model. Click for the connection." hidden><i></i><span></span></button>

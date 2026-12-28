@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<meta charset="utf-8" />
+<title>holes tests</title>
+<script type="module">
+  import { test, ok, eq, near, run } from './harness.js';
+  import { ISO_HOLES, analyzeHoles, axisLabel, holeFocusBox, holeText, holesCSV, isoReference, typeText } from '../src/view/holes.js';
+  import * as Mat from '../src/core/mat.js';
+  import { createStore } from '../src/store.js';
+  import { createCommands } from '../src/api/commands.js';
+  import { sceneOf, partById } from '../src/doc/parts.js';
+
+  // The real store, kernel and commands without a page, as a cloud tab has them.
+  const store = createStore();
+  let current = null;
+  const api = createCommands({
+    store,
+    view: { fit() {}, standard() {}, select() {}, hover() {}, dirty() {}, snapshot() {} },
+    editing: () => false,
+    currentPart: () => current,
+    homePart: () => current,
+    chosen: () => ({ selected: [], pointed: null, part: current, feature: null }),
+    looking: () => ({}),
+    showDimensions: () => false,
+    cancelEdit() {},
+    ready() {},
+    notesChanged() {},
+    shown: (fid, pid = null) => (current = pid ?? store.state.doc.features.find((f) => f.id === fid)?.part ?? current),
+  });
+  const call = async (name, args = {}) => {
+    const r = await api.run(name, args);
+    if (!r.ok) throw Error(`${name} ${JSON.stringify(args)}: ${r.error}`);
+    return r.result;
+  };
+  const solids = () => sceneOf(store.state.doc, store.state.build.bodies, new Map(Object.entries(store.state.build.used ?? {}))),
+    found = () => analyzeHoles(solids(), { partName: (pid) => partById(store.state.doc, pid).name });
+  const fresh = async () => {
+    await call('new_document', { name: 'Holes' });
+    current = null;
+  };
+  async function part(name, more = {}) {
+    current = (await call('add_part')).part.id;
+    await call('edit_part', { part: current, name });
+    if (Object.keys(more).length) await call('move_part', { part: current, ...more });
+    return current;
+  }
+  async function solid(pid, shapes, distance, more = {}) {
+    const s = await call('add_sketch', { plane: 'XY', part: pid, ...(more.offset ? { offset: more.offset } : {}) });
+    await call('add_to_sketch', { sketch: s.id, shapes });
+    return call('extrude', { sketch: s.id, distance, ...(more.operation ? { operation: more.operation } : {}) });
+  }
+  const plate = (pid, w, d, h) => solid(pid, [{ type: 'rectangle', center: [0, 0], width: w, height: d }], h);
+  const bore = (pid, diameter, at, from, to) => solid(pid, [{ type: 'circle', center: at, diameter }], to - from, { offset: from, operation: 'cut' });
+  /** Cuts what an outline in the XZ plane, [[x, z], ...], sweeps when it is turned about the line x = `x`. */
+  async function turned(pid, x, outline) {
+    const s = await call('add_sketch', { plane: 'XZ', part: pid }),
+      made = await call('add_to_sketch', {
+        sketch: s.id,
+        shapes: [
+          { type: 'polyline', points: outline, closed: true },
+          { type: 'line', from: [x, -50], to: [x, 50], construction: true },
+        ],
+      }),
+      axis = made.sketch.entities.find((e) => e.construction);
+    return call('revolve', { sketch: s.id, axis: axis.id, operation: 'cut' });
+  }
+  const only = (r) => {
+    eq(r.holes.length, 1, JSON.stringify(r.holes.map(holeText)));
+    return r.holes[0];
+  };
+
+  test('metric references: tap drills, clearances and heads, and nothing in between', () => {
+    eq(isoReference(3.2).text, '~M3 clearance');
+    eq([isoReference(3.2).fit, isoReference(3.4).fit], ['close', 'medium']);
+    eq(isoReference(2.5).text, '~M3 tap drill');
+    eq(isoReference(3.3).text, '~M4 tap drill', 'the exact one goes before those 0.1 mm away');
+    eq(isoReference(4.2).text, '~M5 tap drill');
+    eq(isoReference(4.3).text, '~M4 clearance');
+    eq(isoReference(8.5).text, '~M10 tap drill');
+    for (const row of ISO_HOLES) for (const k of ['tap', 'close', 'medium']) eq([isoReference(row[k]).thread, isoReference(row[k]).nominal_mm], [row.thread, row[k]]);
+    for (const d of [1, 3, 4, 7.5, 12, 22]) eq(isoReference(d), null, `Ø ${d}`);
+    eq(isoReference(3.4, { diameter: 6.5, depth: 3.4 }).text, '~M3 clearance + socket head');
+    for (const bore of [{ diameter: 5, depth: 3.4 }, { diameter: 8, depth: 3.4 }, { diameter: 6.5, depth: 1 }]) ok(!isoReference(3.4, bore).socket_head, 'a head does not fit, or is lost in it');
+    ok(!isoReference(2.5, { diameter: 6.5, depth: 4 }).socket_head, 'no head goes on a tap drill');
+  });
+
+  test('axes and boxes', () => {
+    eq([axisLabel([0, 0, -1]), axisLabel([1, 0, 0]), axisLabel([0, 1, 1e-9])], ['Z', 'X', 'Y']);
+    eq(axisLabel([-Math.SQRT1_2, 0, -Math.SQRT1_2]), '(0.707, 0, 0.707)');
+    const [lo, hi] = holeFocusBox([0, 0, 0], [0, 0, 10], 2);
+    ok(lo[0] < -2 && hi[2] > 10);
+  });
+
+  test('through and blind holes in a plate, and what is no hole', async () => {
+    await fresh();
+    const pid = await part('Plate');
+    await plate(pid, 80, 40, 8);
+    for (const at of [[-30, -10], [30, -10], [-30, 10], [30, 10]]) await bore(pid, 3.2, at, 0, 8);
+    await bore(pid, 2.5, [0, 0], 2, 8);
+    let r = found();
+    eq(r.groups.map((g) => g.text), ['1× Ø 2.5 × 6 mm Blind', '4× Ø 3.2 × 8 mm Through']);
+    eq(r.groups.map((g) => g.reference.text), ['~M3 tap drill', '~M3 clearance']);
+    const [blind, hole] = r.holes;
+    eq(holeText(hole), 'Ø 3.2 × 8 mm · Through · ~M3 clearance');
+    eq([blind.type, blind.center, blind.entry, blind.direction, blind.axis], ['blind', [0, 0, 5], [0, 0, 8], [0, 0, -1], 'Z']);
+    eq([hole.through, hole.depth, hole.center, hole.name], [true, 8, [-30, -10, 4], 'Plate']);
+    // a slot and a notch in the edge have cylinders too
+    await solid(pid, [
+      { type: 'line', from: [-15, 10], to: [-5, 10] },
+      { type: 'arc', center: [-5, 12], from: [-5, 10], to: [-5, 14] },
+      { type: 'line', from: [-5, 14], to: [-15, 14] },
+      { type: 'arc', center: [-15, 12], from: [-15, 14], to: [-15, 10] },
+    ], 8, { operation: 'cut' });
+    eq(found().holes.length, 5, 'the ends of a slot are no holes');
+    await solid(pid, [{ type: 'circle', center: [0, 20], diameter: 8 }], 8, { operation: 'cut' });
+    eq(found().holes.length, 5, 'half a hole in the edge is a notch');
+  });
+
+  test('a counterbore for a socket head, a step in the floor of a pocket, and a blind stepped hole', async () => {
+    await fresh();
+    const pid = await part('Block');
+    await plate(pid, 100, 40, 10);
+    await bore(pid, 3.4, [-30, 0], 0, 10);
+    await bore(pid, 6.5, [-30, 0], 6.6, 10);
+    let h = only(found());
+    eq(holeText(h), 'Ø 3.4 × 10 mm · Counterbore Ø 6.5 × 3.4 · Through · ~M3 clearance + socket head');
+    near([h.steps[0].diameter, h.steps[0].depth, h.steps[1].diameter, h.steps[1].depth], [6.5, 3.4, 3.4, 6.6], 1e-4);
+    eq([h.direction, h.entry], [[0, 0, -1], [-30, 0, 10]], 'made from the side of the head');
+    eq(h.faces.length >= 2, true);
+    // from below: the same hole the other way up
+    await bore(pid, 3.4, [0, 0], 0, 10);
+    await bore(pid, 6.5, [0, 0], 0, 3.4);
+    const r = found();
+    eq(r.groups.map((g) => g.count), [2], 'one group, whichever side it is made from');
+    eq(r.holes.find((x) => x.center[0] === 0).direction, [0, 0, 1]);
+    await bore(pid, 20, [30, 0], 5, 10);
+    await bore(pid, 3, [30, 0], 0, 5);
+    h = found().holes.find((x) => x.center[0] === 30);
+    eq([h.type, h.through, h.diameter, typeText(h)], ['stepped', true, 3, 'Stepped Ø 20 / 3 · Through']);
+    await fresh();
+    const deep = await part('Deep');
+    await plate(deep, 30, 30, 20);
+    await bore(deep, 10, [0, 0], 12, 20);
+    await bore(deep, 6, [0, 0], 4, 12);
+    h = only(found());
+    eq([h.type, h.through, h.depth, h.steps.map((s) => [s.diameter, s.depth])], ['counterbore', false, 16, [[10, 8], [6, 8]]]);
+  });
+
+  test('a countersink, the point of a drill and a broken edge', async () => {
+    await fresh();
+    const pid = await part('Plate');
+    await plate(pid, 100, 30, 10);
+    // Ø 4.5 through with a 90 degree countersink to Ø 9 at the top
+    await turned(pid, -30, [[-30, 0], [-27.75, 0], [-27.75, 7.75], [-25.5, 10], [-30, 10]]);
+    let h = only(found());
+    eq(holeText(h), 'Ø 4.5 × 10 mm · Countersink Ø 9 · Through · ~M4 clearance');
+    near(h.countersink.depth, 2.25, 1e-4);
+    eq(h.direction, [0, 0, -1]);
+    // Ø 5, 6 mm deep, and the point of the drill below that
+    await turned(pid, 0, [[0, 2.5], [2.5, 4], [2.5, 10], [0, 10]]);
+    h = found().holes.find((x) => Math.abs(x.center[0]) < 1e-6);
+    eq([h.type, h.depth, h.reference.text], ['blind', 6, '~M6 tap drill'], 'the point is not counted');
+    // Ø 6.6 through with its edges broken by 0.5 mm on both sides
+    await turned(pid, 30, [[30, 0], [33.8, 0], [33.3, 0.5], [33.3, 9.5], [33.8, 10], [30, 10]]);
+    h = found().holes.find((x) => Math.abs(x.center[0] - 30) < 1e-6);
+    eq([h.type, h.depth, h.steps.length], ['through', 10, 1], 'a broken edge belongs to the hole');
+  });
+
+  test('a groove round a core or round a hole is no hole, nor is a hollow without an opening', async () => {
+    await fresh();
+    const pid = await part('Lid');
+    await plate(pid, 60, 60, 10);
+    await solid(pid, [{ type: 'circle', center: [0, 0], diameter: 30 }, { type: 'circle', center: [0, 0], diameter: 29.4 }], 4, { offset: 6, operation: 'cut' }).catch((e) => ok(false, e.message));
+    eq(found().holes.map(holeText), [], 'a core that nearly fills it');
+    await bore(pid, 5, [0, 0], 0, 10);
+    eq(only(found()).diameter, 5);
+    await fresh();
+    const block = await part('Block');
+    await plate(block, 30, 30, 30);
+    await bore(block, 10, [0, 0], 10, 20);
+    eq(found().holes, [], 'a hollow');
+    await bore(block, 4, [0, 0], 20, 30);
+    eq([only(found()).type, only(found()).through], ['stepped', false], 'wider inside than where it opens');
+  });
+
+  test('a wall crossed by another bore, two walls on one axis, and a bore with a keyway', async () => {
+    await fresh();
+    const pid = await part('Channel');
+    await plate(pid, 40, 40, 30);
+    await solid(pid, [{ type: 'rectangle', center: [0, 0], width: 40, height: 20 }], 25, { offset: 5, operation: 'cut' });
+    const s = await call('add_sketch', { plane: 'XZ', part: pid, offset: -30 });
+    await call('add_to_sketch', { sketch: s.id, shapes: [{ type: 'circle', center: [0, 18], diameter: 6.4 }] });
+    await call('extrude', { sketch: s.id, distance: 60, operation: 'cut' });
+    let r = found();
+    eq(r.holes.map((h) => [h.axis, h.through, h.depth]), [['Y', true, 10], ['Y', true, 10]], 'one hole in each wall');
+    near(r.holes.map((h) => h.center[1]).sort((a, b) => a - b), [-15, 15], 1e-4);
+    await fresh();
+    const hub = await part('Hub');
+    await plate(hub, 40, 40, 12);
+    await bore(hub, 16, [0, 0], 0, 12);
+    await solid(hub, [{ type: 'rectangle', center: [0, 8], width: 5, height: 5 }], 12, { operation: 'cut' });
+    const h = only(found());
+    eq([h.diameter, h.type, h.depth], [16, 'through', 12]);
+    await bore(hub, 3, [14, 0], 0, 12);
+    eq(found().holes.length, 2);
+  });
+
+  test('where parts stand: turned, moved, a linked copy, a hidden part; names and CSV', async () => {
+    await fresh();
+    const pid = await part('=Bracket, left');
+    await plate(pid, 20, 20, 6);
+    await bore(pid, 5.5, [4, 0], 0, 6);
+    await call('move_part', { part: pid, position: [100, 0, 0], rotation: [0, 90, 0] });
+    let h = only(found());
+    eq(h.axis, 'X');
+    near(h.center, [103, 0, -4], 1e-4);
+    const copy = await call('copy_part', { part: pid, linked: true });
+    const cid = copy.part.id;
+    await call('move_part', { part: cid, position: [0, 50, 0], rotation: [0, 45, 0] });
+    let r = found();
+    eq([r.holes.length, r.solids, r.groups.length], [2, 2, 1]);
+    h = r.holes.find((x) => x.part === cid);
+    eq(h.axis, '(0.707, 0, 0.707)');
+    near(Math.hypot(...h.direction), 1, 1e-6);
+    ok(r.holes[0].faces.join() === r.holes[1].faces.join() && r.holes[0].id !== r.holes[1].id, 'the walls are found once for a mesh, the ids are each solid’s own');
+    const csv = holesCSV(r).trimEnd().split('\r\n');
+    eq(csv.length, 3);
+    ok(csv[0].startsWith('Hole,Part ID,Part,Type,Ends,Diameter (mm),Depth (mm)'), csv[0]);
+    ok(csv[1].includes(`"'=Bracket, left",Through,Through,5.5,6,,,X,103,0,-4,~M5 clearance`), csv[1]);
+    await call('edit_part', { part: pid, hidden: true });
+    eq(found().holes.map((x) => x.part), [cid], 'a hidden part is left out');
+    eq(analyzeHoles([]), { holes: [], groups: [], solids: 0 });
+  });
+
+  test('a nut: its modelled thread is one hole, not two', async () => {
+    await fresh();
+    const pid = await part('Nut');
+    await plate(pid, 20, 20, 10);
+    await bore(pid, 8, [0, 0], 0, 10);
+    const s = await call('add_sketch', { plane: 'XZ', part: pid }),
+      made = await call('add_to_sketch', { sketch: s.id, shapes: [{ type: 'polyline', points: [[3.9, -3], [5, -2.5], [5, -2.1], [3.9, -1.6]], closed: true }, { type: 'line', from: [0, -20], to: [0, 20], construction: true }] });
+    await call('revolve', { sketch: s.id, axis: made.sketch.entities.find((e) => e.construction).id, rise: 2, angle: 360 * 7, operation: 'cut' });
+    const h = only(found());
+    eq([h.diameter, h.through], [8, true]);
+    near(h.depth, 10, 0.05);
+  });
+
+  test('the engine, and a plate with many holes, in good time', async () => {
+    const doc = await (await fetch('../assets/engine.corecad')).json();
+    await call('load_document', { document: doc });
+    let t0 = performance.now();
+    const r = found(),
+      first = performance.now() - t0;
+    t0 = performance.now();
+    found();
+    window.__took = { first, again: performance.now() - t0, engine: r.holes.map((h) => `${h.name}: ${holeText(h)} · ${h.axis} (${h.center})`), groups: r.groups.map((g) => g.text) };
+    ok(r.holes.length > 3, JSON.stringify(window.__took));
+    await fresh();
+    const pid = await part('Grid');
+    await solid(pid, [{ type: 'rectangle', center: [0, 0], width: 170, height: 170 }, ...Array.from({ length: 225 }, (_, i) => ({ type: 'circle', center: [(i % 15) * 11 - 77, Math.floor(i / 15) * 11 - 77], diameter: 4.5 }))], 5);
+    t0 = performance.now();
+    const g = found();
+    window.__took.grid = performance.now() - t0;
+    eq(g.groups.map((x) => x.text), ['225× Ø 4.5 × 5 mm Through']);
+    ok(window.__took.grid < 3000 && first < 1500, JSON.stringify(window.__took));
+  });
+
+  run().finally(() => {
+    window.__tests.lines.push(JSON.stringify(window.__took));
+  });
+</script>

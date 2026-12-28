@@ -9,6 +9,7 @@ import { shade, onTheme } from '../theme.js';
 import { bedLines } from './printbed.js';
 import { drawBalance } from './com.js';
 import { PAIR_COLORS, drawClearance } from './clearance-line.js';
+import { drawHoleAxes, holeColor } from './hole-line.js';
 
 const GRID = () => shade('#dce4e5', '#2a3738'); // the squares under a sketch
 
@@ -51,6 +52,7 @@ export function createViewport(host, callbacks = {}) {
     interferenceItems = [], // red overlap solids from checkInterference (empty when off or 0 hits)
     interferenceFocus = null, // index of the focused interference pair, or null for all equal
     clearance = null, // the pair of solids that is looked at in Clearance: { bodyA, bodyB, pointA, pointB, ... }
+    holeMarks = null, // the holes shown by Holes: { chosen, marks: [{ body, mesh, faces, a, b, r, text? }] }, each in its solid's own frame
     geometries = [], // of the bodies as they are drawn, for their cut surfaces
     marked = [], // numbers and lines in space (labels()), for a headset and for a page that only shows
     markedText = '[]',
@@ -58,13 +60,14 @@ export function createViewport(host, callbacks = {}) {
     lamp = null, // the light of a room, for a headset: from above, and it stays when the model is turned
     queued = false;
   // world: everything of the model, in mm. On the screen it stands where it is; in a headset it is stood in the room.
-  let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, interferenceGroup, bedGroup, cuts, clipPlane, modelClip, world, marks, xr;
+  let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, interferenceGroup, holeGroup, bedGroup, cuts, clipPlane, modelClip, world, marks, xr;
   let xrMenu = [], // what the headset has besides the model, as the page says it: the switches of its plate,
     xrJoints = []; // and the joints that have handles there
   /** How the model is looked into. Neither while a sketch is drawn: there the plane of the sketch is what is looked at. */
   const active = () => (frame ? null : cut),
     through = () => seeThrough && !frame,
-    interferenceDim = () => !frame && interferenceItems.length > 0,
+    /** The solids stand back for what is inside them: overlaps, or the walls of a chosen hole. */
+    standBack = () => !frame && (interferenceItems.length > 0 || !!holeMarks?.chosen),
     clearancePair = () => (frame || !clearance ? '' : `${clearance.bodyA} ${clearance.bodyB}`),
     /** With draft angles shown the solids are plain grey: a part of its own green or red would read as an answer. */
     plain = () => !frame && !!draftLayer.map,
@@ -172,7 +175,7 @@ export function createViewport(host, callbacks = {}) {
       !extra.length &&
       !ghosts.length &&
       solidMeta.xr === through() &&
-      solidMeta.dimmed === interferenceDim() &&
+      solidMeta.dimmed === standBack() &&
       solidMeta.pair === clearancePair() &&
       solidMeta.plain === plain() &&
       solidMeta.cut === !!active() &&
@@ -189,7 +192,7 @@ export function createViewport(host, callbacks = {}) {
     free(toolGroup);
     geometries = [];
     const xr = through(),
-      dimmed = interferenceDim(),
+      dimmed = standBack(),
       pair = clearancePair(),
       translucent = xr || dimmed || !!pair;
     solidMeta =
@@ -299,6 +302,7 @@ export function createViewport(host, callbacks = {}) {
     buildOverhangs();
     for (const layer of tierLayers) buildTiers(layer);
     buildInterference();
+    buildHoles();
     dirty();
   }
   /** Clears and disposes all cached overhang meshes and GPU buffers. */
@@ -634,6 +638,55 @@ export function createViewport(host, callbacks = {}) {
       }
     });
   }
+  /** The walls of holes: over the solids while all are shown, through them once one or some are chosen. */
+  function buildHoles() {
+    if (!T) return;
+    free(holeGroup);
+    if (frame || !holeMarks) return;
+    const { chosen, marks: list } = holeMarks,
+      xr = through() || chosen,
+      color = holeColor();
+    for (const b of bodies) {
+      const faces = [...new Set(list.flatMap((m) => (m.body === b.id && m.mesh === b.mesh ? m.faces : [])))],
+        { positions: P, normals: N, indices: I, faceTris } = b.mesh,
+        size = faces.reduce((n, f) => n + faceTris[2 * f + 1], 0);
+      if (!size) continue;
+      const pos = new Float32Array(3 * size),
+        nor = new Float32Array(3 * size);
+      let at = 0;
+      for (const f of faces)
+        for (let k = faceTris[2 * f]; k < faceTris[2 * f] + faceTris[2 * f + 1]; k++, at += 3)
+          for (let j = 0; j < 3; j++) {
+            pos[at + j] = P[3 * I[k] + j];
+            nor[at + j] = N[3 * I[k] + j];
+          }
+      const g = new T.BufferGeometry();
+      g.setAttribute('position', new T.BufferAttribute(pos, 3));
+      g.setAttribute('normal', new T.BufferAttribute(nor, 3));
+      const mesh = new T.Mesh(
+        g,
+        sharp(
+          new T.MeshStandardMaterial({
+            color,
+            emissive: color,
+            emissiveIntensity: 0.25,
+            metalness: 0.05,
+            roughness: 0.45,
+            side: xr ? T.DoubleSide : T.FrontSide,
+            polygonOffset: true,
+            polygonOffsetFactor: 0.2,
+            polygonOffsetUnits: 0.2,
+            clippingPlanes: clips(),
+            transparent: xr, // drawn after the see-through solids, which would else wash it out
+          }),
+          'solid'
+        )
+      );
+      mesh.userData.bodyId = b.id;
+      mesh.renderOrder = xr ? 1015 : 5;
+      holeGroup.add(place(mesh, b.matrix));
+    }
+  }
   /** The cut surfaces of the bodies and their outlines, where the model is cut open. Made again when the cut moves. */
   function buildCut() {
     if (!T) return;
@@ -878,6 +931,17 @@ export function createViewport(host, callbacks = {}) {
     }
     if (balance && !frame) drawBalance(ctx, api, balance);
     if (clearance && !frame) drawClearance(ctx, api, clearance);
+    if (holeMarks?.chosen && !frame)
+      drawHoleAxes(
+        ctx,
+        api,
+        holeMarks.marks.flatMap((m) => {
+          const b = bodies.find((x) => x.id === m.body && x.mesh === m.mesh),
+            at = (p) => (b.matrix ? Mat.point(b.matrix, p) : p);
+          return b ? [{ ...m, a: at(m.a), b: at(m.b) }] : [];
+        }),
+        active()
+      );
     drawOverlay?.(ctx, api);
     if (callbacks.marks) drawMarks();
     const start = [vp.w - 52, vp.h - 49],
@@ -1183,7 +1247,7 @@ export function createViewport(host, callbacks = {}) {
           place(solids.children[2 * i], bodies[i].matrix);
           place(solids.children[2 * i + 1], bodies[i].matrix);
         }
-        const coloured = [overhangGroup, ...tierLayers.map((l) => l.group)].flatMap((g) => g?.children ?? []);
+        const coloured = [overhangGroup, holeGroup, ...tierLayers.map((l) => l.group)].flatMap((g) => g?.children ?? []);
         if (coloured.length) {
           const byId = new Map(bodies.map((b) => [b.id, b.matrix]));
           for (const c of coloured) place(c, byId.get(c.userData.bodyId));
@@ -1264,6 +1328,17 @@ export function createViewport(host, callbacks = {}) {
       if (was !== clearancePair()) buildSolids();
       dirty();
     },
+    /** Shows the walls of holes ({ chosen, marks }), with their axes and the solids see-through when they are chosen; null: none. */
+    holes(next) {
+      const was = standBack();
+      holeMarks = next?.marks.length ? next : null;
+      if (was !== standBack()) buildSolids();
+      else buildHoles();
+      dirty();
+    },
+    get holesShown() {
+      return !!holeMarks;
+    },
     /** The body whose cut surface is under a pixel (its id), or null. */
     cutAt(x, y, cam = null) {
       const f = first(M.ray(cam?.view ?? view, cam?.vp ?? vp, x, y));
@@ -1341,7 +1416,7 @@ export function createViewport(host, callbacks = {}) {
         view = { ...M.lookAtFrame(view, f), ortho: true };
         if (box) view = M.fitInPlane(view, vp, f, box);
       }
-      if (cut || seeThrough || interferenceItems.length || clearance || draftLayer.map) {
+      if (cut || seeThrough || interferenceItems.length || clearance || holeMarks || draftLayer.map) {
         // neither is shown while a sketch is drawn
         buildSolids();
         highlightsNow();
@@ -1444,11 +1519,12 @@ export function createViewport(host, callbacks = {}) {
       highlights = new T.Group();
       toolGroup = new T.Group();
       interferenceGroup = new T.Group();
+      holeGroup = new T.Group();
       bedGroup = new T.Group();
       cuts = new T.Group();
       marks = new T.Group();
       world = new T.Group();
-      world.add(bedGroup, solids, overhangGroup, ...tierLayers.map((l) => l.group), cuts, highlights, toolGroup, interferenceGroup, marks);
+      world.add(bedGroup, solids, overhangGroup, ...tierLayers.map((l) => l.group), cuts, highlights, toolGroup, interferenceGroup, holeGroup, marks);
       scene.add(world);
       xr = createXR({
         T,

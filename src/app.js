@@ -102,6 +102,8 @@ import { bomTable } from './view/bom.js';
 import { canCheckInterference, formatInterferenceVolume, pairLabel, padFocusBox } from './view/interference.js';
 import { CLEARANCE_PRESETS, DEFAULT_CLEARANCE_MM, MIN_CLEARANCE_MM, MAX_CLEARANCE_MM, clearanceFocusBox, clearanceText, validClearance } from './view/clearance.js';
 import { lookAcross } from './view/clearance-line.js';
+import { analyzeHoles, holeFocusBox, holeText, holesCSV, placeText, sizeText, typeText } from './view/holes.js';
+import { keptOf } from './view/hole-line.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
@@ -278,6 +280,7 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   interferenceSeq = 0, // monotonic run id so superseded async kernel replies are ignored
   clearance = null, // clearance analysis: { minMm, status, pairs, unchecked, solids, activeIndex, error } (null when off; never in document, Undo or CAD exports)
   clearanceSeq = 0, // as interferenceSeq
+  holes = null, // the holes of the visible solids: { part, active, res } (null when off; never in document, Undo or CAD exports)
   balance = null, // center of mass and support of the assembled visible solids, or null when off
   printbed = null, // print bed shown: what printbedFor() says of the visible scene (null when off; never in document, Undo or CAD exports)
   printbedPref = loadPrintbedPref(), // the printer it is for, { id, custom: [x, y, z] }: remembered in this browser
@@ -388,6 +391,7 @@ window.addEventListener('resize', () => {
   $('.browser')?.querySelector(':scope > .browser-room')?.remove();
   if (interference) renderInterferenceBar();
   if (clearance) renderClearanceBar();
+  if (holes) renderHolesBar();
 });
 function toast(message) {
   id('toast').textContent = message;
@@ -956,6 +960,7 @@ function renderToggles() {
   id('draft').classList.toggle('on', !!draftAngle);
   id('interference').classList.toggle('on', !!interference);
   id('clearance').classList.toggle('on', !!clearance);
+  id('holes').classList.toggle('on', !!holes);
   id('printbed').classList.toggle('on', !!printbed);
   id('joints').classList.toggle('on', jointsAll);
   // the same switches on the plate under the model in a headset (view/xr.js); Joints where there are joints
@@ -971,7 +976,7 @@ function renderToggles() {
 /** The boxes of what is in the picture, where it stands. */
 const shownBoxes = () => view.pickBodies.map((b) => (b.matrix ? Mat.box(b.matrix, b.bbox) : b.bbox));
 /** Whether a check is on: they colour or measure the model, so on a small screen it gets the room (`checking` in style.css). */
-const checksOn = () => [overhang, thickness, draftAngle, interference, clearance, balance, printbed].map((x) => (x ? 1 : 0)).join('');
+const checksOn = () => [overhang, thickness, draftAngle, interference, clearance, holes, balance, printbed].map((x) => (x ? 1 : 0)).join('');
 /**
  * On a small screen, when a check or another bar is turned on or off while a check is on: the model is framed in what is
  * free under the bars, and the camera from before comes back with the last check, unless somebody has moved it since.
@@ -1004,28 +1009,34 @@ function freeOfBars() {
     bottom: h - 6,
   };
 }
+const cornersOf = (boxes) => boxes.flatMap((b) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [b[i & 1][0], b[(i >> 1) & 1][1], b[i >> 2][2]]));
+/** The outline of points in the picture: [[left, right], [top, bottom]]. */
+function outlineOf(corners, v) {
+  const at = corners.map((c) => VM.project(v, view.vp, c));
+  return [0, 1].map((i) => [Math.min(...at.map((p) => p[i])), Math.max(...at.map((p) => p[i]))]);
+}
+/** The view with the points in the middle of a room of the picture, further away only as far as it takes. */
+function frameWithin(corners, { left, right, top, bottom }, before) {
+  let next = before;
+  // a few rounds: in perspective the outline changes a little with the distance
+  for (let i = 0; i < 4; i++) {
+    const [[l, r], [t, b]] = outlineOf(corners, next);
+    next = { ...next, dist: Math.max(before.dist, next.dist * Math.max((r - l) / (right - left), (b - t) / (bottom - top))) };
+    const [[l2, r2], [t2, b2]] = outlineOf(corners, next);
+    next = VM.pan(next, view.vp, (left + right - l2 - r2) / 2, (top + bottom - t2 - b2) / 2);
+  }
+  return next;
+}
 /** Moves the model out from under the bars, and further away only as far as it takes. Zoomed in on a detail, the camera stays. */
 function frameUnderBars() {
   const { w, h } = view.vp,
     { left, right, top, bottom } = freeOfBars(),
-    corners = shownBoxes().flatMap((b) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [b[i & 1][0], b[(i >> 1) & 1][1], b[i >> 2][2]])),
-    seen = (v) => {
-      const at = corners.map((c) => VM.project(v, view.vp, c));
-      return [0, 1].map((i) => [Math.min(...at.map((p) => p[i])), Math.max(...at.map((p) => p[i]))]);
-    };
+    corners = cornersOf(shownBoxes());
   if (!corners.length || bottom - top < 100) return;
   const before = view.view,
-    [[x0, x1], [y0, y1]] = seen(before);
+    [[x0, x1], [y0, y1]] = outlineOf(corners, before);
   if (x0 < 0 || x1 > w || y0 < 0 || y1 > h || (x0 >= left && y0 >= top && y1 <= bottom)) return;
-  let next = before;
-  // a few rounds: in perspective the outline changes a little with the distance
-  for (let i = 0; i < 4; i++) {
-    const [[l, r], [t, b]] = seen(next);
-    next = { ...next, dist: Math.max(before.dist, next.dist * Math.max((r - l) / (right - left), (b - t) / (bottom - top))) };
-    const [[l2, r2], [t2, b2]] = seen(next);
-    next = VM.pan(next, view.vp, (left + right - l2 - r2) / 2, (top + bottom - t2 - b2) / 2);
-  }
-  view.view = next;
+  view.view = frameWithin(corners, { left, right, top, bottom }, before);
   barCamera = { before, after: view.view };
 }
 /** The middle of what is in the picture. */
@@ -1346,8 +1357,8 @@ function measureDraft(raw, d = viewDoc()) {
 /**
  * Turns draft angle analysis on (`{ minAngle, axis }`), updates its settings, or (`null`) turns it off.
  * Pure display mode: never saved in the project, never in Undo, never affects STL/STEP/3MF exports.
- * It covers whole parts, in the colours the other checks warn with: Overhangs, Thin walls, Interference and Clearance
- * are put away, and it when one of them is opened.
+ * It covers whole parts, in the colours the other checks warn with: Overhangs, Thin walls, Interference, Clearance
+ * and Holes are put away, and it when one of them is opened.
  */
 function setDraftAngle(next) {
   if (!next) {
@@ -1359,6 +1370,7 @@ function setDraftAngle(next) {
   clearOverhangState();
   clearThicknessState();
   clearFitChecks();
+  clearHolesState();
   draftAngle = {
     minAngle: clampDraftAngle(next.minAngle ?? draftAngle?.minAngle ?? DEFAULT_DRAFT_ANGLE),
     axis: normalizeDraftAxis(next.axis ?? draftAngle?.axis ?? DEFAULT_DRAFT_AXIS),
@@ -1459,6 +1471,7 @@ async function runInterferenceCheck() {
   const exploded = clearExplodeState();
   clearClearanceState();
   clearDraftAngleState();
+  clearHolesState();
   const seq = ++interferenceSeq;
   interference = {
     status: 'checking',
@@ -1625,6 +1638,7 @@ async function runClearanceCheck(minMm = clearance?.minMm ?? DEFAULT_CLEARANCE_M
   const exploded = clearExplodeState();
   clearInterferenceState();
   clearDraftAngleState();
+  clearHolesState();
   const seq = ++clearanceSeq,
     show = (next) => {
       clearance = { minMm, pairs: [], unchecked: [], solids: raw.length, activeIndex: null, error: '', ...next };
@@ -1676,8 +1690,11 @@ function focusClearance(index) {
   renderClearanceBar();
   view.view = { ...view.view, quat: lookAcross(view.view.quat, hit) };
   view.fit([clearanceFocusBox(hit)]);
-  // Where the card lies over or close to the middle, the pair is framed in the larger room under it or beside it.
-  const bar = id('clearancebar'),
+  besideCard('clearancebar');
+}
+/** Where a card lies over or close to the middle, what was just framed goes into the larger room under it or beside it. */
+function besideCard(name) {
+  const bar = id(name),
     { w, h } = view.vp,
     right = bar.offsetLeft + bar.offsetWidth,
     under = bar.offsetTop + bar.offsetHeight;
@@ -1771,6 +1788,162 @@ id('clearance-mm').addEventListener('change', (e) => {
 });
 id('clearance-mm').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') e.target.blur();
+});
+// Holes: a table of the cylindrical holes in the picture, and where each is. A way of looking that shares the card of
+// Interference and Clearance: one of the three is open. The numbers are of the pose the project has (printedScene), as
+// inspect_holes gives them; the walls and axes are drawn where the picture has the parts.
+/** Closes Holes without making the picture again: only the marks go. */
+function clearHolesState() {
+  if (!holes) return false;
+  holes = null;
+  view.holes(null);
+  renderToggles();
+  renderHolesBar();
+  return true;
+}
+/** The holes that are chosen: one, or those of a group. */
+function chosenHoles() {
+  const a = holes?.active;
+  if (!a) return [];
+  const ids = a.group ? holes.res.groups.find((g) => g.key === a.group)?.holes ?? [] : [a.hole];
+  return holes.res.holes.filter((h) => ids.includes(h.id));
+}
+/** The solids Holes looks at: those in the picture, or of them the part (or what is in the group) it was opened for. */
+function solidsWithHoles(part) {
+  const raw = printedScene();
+  if (!part) return raw;
+  const d = printedDoc(),
+    inside = new Set([part, ...(partById(d, part)?.group ? descendantsOf(d, part) : [])]);
+  return raw.filter((b) => inside.has(b.part));
+}
+/** Lists the holes of what is in the picture now, keeps what was chosen if it is still there, and marks them in the model. */
+function measureHoles() {
+  const d = printedDoc(),
+    was = chosenHoles()[0],
+    part = holes.part && partById(d, holes.part) ? holes.part : null,
+    res = analyzeHoles(solidsWithHoles(part), { partName: (pid) => partById(d, pid)?.name ?? pid });
+  let active = holes.active;
+  if (active?.group && !res.groups.some((g) => g.key === active.group)) active = null;
+  if (active?.hole) {
+    // faces are numbered anew when the solid is built again: then the hole is the one of that size in the same place
+    const near = (h) => h.body === was.body && Math.abs(h.diameter - was.diameter) < 1e-3 && Math.hypot(...h.local.a.map((v, i) => v - was.local.a[i])) < 1e-3,
+      now = was && (res.holes.find(near) ?? res.holes.find((h) => h.id === was.id && Math.abs(h.diameter - was.diameter) < 1e-3));
+    active = now ? { hole: now.id } : null;
+  }
+  holes = { part, active, res };
+  markHoles();
+}
+let holesMarked = ''; // what markHoles() last gave the view
+function markHoles() {
+  const chosen = chosenHoles(),
+    solids = new Map(view.pickBodies.map((b) => [b.id, b])),
+    marks = (chosen.length ? chosen : holes.res.holes).flatMap((h) => {
+      const b = solids.get(h.body);
+      return b ? [{ body: h.body, mesh: b.mesh, faces: h.marked, ...h.local, ...(chosen.length === 1 ? { text: sizeText(h) } : {}) }] : [];
+    }),
+    // the view keeps its buffers while the same walls of the same solids are marked, as when a part is dragged
+    now = JSON.stringify([!!chosen.length, marks.map(({ mesh, ...m }) => [m, solids.get(m.body).key])]);
+  if (now === holesMarked && view.holesShown) return;
+  holesMarked = now;
+  view.holes({ chosen: !!chosen.length, marks });
+}
+/** Opens Holes, for everything in the picture or for one part or group; null closes it. Answers whether it is open. */
+function setHoles(next) {
+  if (!next) {
+    clearHolesState();
+    return false;
+  }
+  if (!canClearance(shownScene(store.state.build?.bodies ?? [], viewDoc()))) return false;
+  clearFitChecks();
+  clearDraftAngleState();
+  holes = { part: next.part ?? null, active: null, res: null };
+  measureHoles();
+  renderToggles();
+  renderHolesBar();
+  return true;
+}
+/** Chooses a hole or a group of the list: { hole } or { group }. */
+function chooseHoles(active) {
+  holes = { ...holes, active };
+  markHoles();
+  renderHolesBar();
+  id('holes-list').querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+  frameHoles();
+}
+/** Frames what is chosen, where the picture has it (Explode, a paused Animate), a single hole seen from the side. */
+function frameHoles() {
+  const solids = new Map(view.pickBodies.map((b) => [b.id, b])),
+    at = chosenHoles().flatMap((h) => {
+      const b = solids.get(h.body),
+        in3d = (p) => (b.matrix ? Mat.point(b.matrix, p) : p);
+      return b ? [{ a: in3d(h.local.a), b: in3d(h.local.b), r: h.local.r }] : [];
+    });
+  if (!at.length) return;
+  if (section && !at.some(({ a, b }) => keptOf(a, b, halfSpace(section)))) setSection(null); // the cut had taken all of them away
+  if (at.length === 1) view.view = { ...view.view, quat: lookAcross(view.view.quat, { pointA: at[0].a, pointB: at[0].b, distance: 1 }) };
+  const boxes = at.map(({ a, b, r }) => holeFocusBox(a, b, r)),
+    corners = at.flatMap(({ a, b }) => [a, b]);
+  view.fit(boxes);
+  besideCard('holesbar');
+  // the holes of a size may lie far apart: none of them stays behind the card
+  const bar = id('holesbar'),
+    { w, h } = view.vp,
+    right = bar.offsetLeft + bar.offsetWidth,
+    under = bar.offsetTop + bar.offsetHeight,
+    [[x0], [y0]] = outlineOf(corners, view.view);
+  if (x0 < right + 16 && y0 < under + 16) {
+    if (w - right > 200) view.view = frameWithin(corners, { left: right + 40, right: w - 40, top: bar.offsetTop + 30, bottom: h - 40 }, view.view);
+    else if (h - under > 100) view.view = frameWithin(corners, { left: 40, right: w - 40, top: under + 30, bottom: h - 30 }, view.view);
+  }
+}
+/** The card of Holes: each size once, and under the one that is chosen its holes. */
+function renderHolesBar() {
+  const bar = id('holesbar'),
+    on = !!holes && !editor && !draft && !openSheet;
+  bar.hidden = !on;
+  if (!on) {
+    id('viewport').style.setProperty('--holes', '0px');
+    return;
+  }
+  const { res, active, part } = holes,
+    n = res.holes.length,
+    byId = new Map(res.holes.map((h) => [h.id, h])),
+    of = part ? ` in ${esc(partById(printedDoc(), part)?.name ?? '')}` : '',
+    list = id('holes-list'),
+    focused = list.contains(document.activeElement) ? document.activeElement.dataset.holeRow : undefined,
+    ref = (r) => (r ? `<span class="hole-ref" title="${r.use === 'tap' ? `Tap drill for ${r.thread}: Ø ${r.nominal_mm} mm` : `ISO 273 ${r.fit} clearance for ${r.thread}: Ø ${r.nominal_mm} mm`}${r.socket_head ? '. The counterbore takes a socket head cap screw (ISO 4762)' : ''}. Only a reference: the model does not say which screw is meant.">${esc(r.text)}</span>` : ''),
+    row = (key, chosen, kind, title, main, sub, more = '') =>
+      `<button type="button" class="interference-row hole-row ${kind}${chosen ? ' active' : ''}" data-hole-row="${esc(key)}" aria-pressed="${chosen}"${more} title="${esc(title)}"><span class="hole-main">${main}</span><span class="hole-sub">${sub}</span></button>`,
+    single = (h, kind = '') =>
+      kind
+        ? row(`h ${h.id}`, active?.hole === h.id, kind, `Show this hole: ${holeText(h)}, ${placeText(h)}`, `<span>${esc(h.name)}</span><span>${fmt(h.depth, 2)} mm deep</span>`, `<span>${esc(placeText(h))}</span>`)
+        : row(`h ${h.id}`, active?.hole === h.id, '', `Show this hole: ${holeText(h)}, ${placeText(h)}`, `<b>${esc(sizeText(h))}</b>${ref(h.reference)}`, `<span>${esc(typeText(h))}</span><span>${esc(`${h.name} ${placeText(h)}`)}</span>`);
+  setHTML('holes-title', n ? `<b>${n} ${n === 1 ? 'hole' : 'holes'}</b>${res.groups.length > 1 ? ` · ${res.groups.length} sizes` : ''}${of}` : `No cylindrical holes in ${part ? of.slice(4) : 'visible parts'}`);
+  id('holes-title').title = id('holes-title').textContent;
+  id('holes-focus').hidden = !chosenHoles().length;
+  id('holes-csv').hidden = !n;
+  setHTML(
+    'holes-list',
+    res.groups
+      .map((g) => {
+        const mine = g.holes.map((x) => byId.get(x));
+        if (g.count === 1) return single(mine[0]);
+        const open = active?.group === g.key || g.holes.includes(active?.hole),
+          names = [...new Set(mine.map((h) => h.name))];
+        return (
+          row(`g ${g.key}`, active?.group === g.key, 'group', `Show these ${g.count} holes`, `<b><i>${g.count}×</i> ${esc(sizeText(g))}</b>${ref(g.reference)}`, `<span>${esc(typeText(g))}</span><span>${esc(names.length > 2 ? `${names.length} parts` : names.join(', '))}</span>`, ` aria-expanded="${open}"`) +
+          (open ? mine.map((h) => single(h, 'member')).join('') : '')
+        );
+      })
+      .join('')
+  );
+  list.hidden = !n;
+  if (focused !== undefined) ([...list.children].find((x) => x.dataset.holeRow === focused) ?? bar.querySelector('.interference-done')).focus({ preventScroll: true });
+  id('viewport').style.setProperty('--holes', `${bar.offsetHeight + 8}px`);
+}
+id('holes-list').addEventListener('click', (e) => {
+  const key = e.target.closest('[data-hole-row]')?.dataset.holeRow;
+  if (key && holes) chooseHoles(key[0] === 'g' ? { group: key.slice(2) } : { hole: key.slice(2) });
 });
 /** The half that is nearer the eye is the one to take away: the cut then faces the person. */
 function flipFor(plane) {
@@ -2115,7 +2288,7 @@ id('printbedbar').addEventListener('keydown', (e) => {
   if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
 });
 // These bars are as high as their content and the room make them: what stands under them follows.
-for (const name of ['thickness', 'draft', 'com', 'interference', 'clearance', 'printbed'])
+for (const name of ['thickness', 'draft', 'com', 'interference', 'clearance', 'holes', 'printbed'])
   new ResizeObserver(() => {
     const h = id(name + 'bar').offsetHeight;
     id('viewport').style.setProperty('--' + name, h ? `${h + 8}px` : '0px');
@@ -2146,6 +2319,9 @@ function looking() {
     ...(thickness && !editor && !openSheet ? { thickness: { min_mm: thickness.minMm } } : {}),
     ...(draftAngle && !editor && !openSheet ? { draft: { min_angle_deg: draftAngle.minAngle, axis: draftAngle.axis } } : {}),
     ...(clearance ? { clearance: { min_mm: clearance.minMm } } : {}),
+    ...(holes
+      ? { holes: { count: holes.res.holes.length, ...(holes.part ? { part: holes.part } : {}), ...(holes.active ? { chosen: chosenHoles().map((h) => ({ part: h.part, body: h.body, faces: h.faces, text: holeText(h), center: h.center })) } : {}) } }
+      : {}),
     ...(balance ? { center_of_mass: true } : {}),
     ...(printbed && !editor && !openSheet ? { printbed: { volume: printbed.volume, model: printbed.model, fits: printbed.fits, over: printbed.over } } : {}),
   };
@@ -2809,6 +2985,7 @@ function refreshScene({ animating = false } = {}) {
   if (draftAngle && !canThickness) clearDraftAngleState();
   if (interference && !canInterfere) clearInterferenceState();
   if (clearance && !canClearance(raw)) clearClearanceState();
+  if (holes && !canClearance(raw)) clearHolesState();
   if (printbed && !canPrintbed(raw)) clearPrintbedState();
   explodeMap = explode !== null && !editor ? explodeOffsets(d, raw, explode) : new Map();
   if (id('explode').hidden !== !can) id('explode').hidden = !can;
@@ -2816,7 +2993,7 @@ function refreshScene({ animating = false } = {}) {
   if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
   if (id('draft').hidden !== !canThickness) id('draft').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
-  id('clearance').hidden = !canClearance(raw);
+  id('clearance').hidden = id('holes').hidden = !canClearance(raw);
   if (id('printbed').hidden !== !canPrintbed(raw)) id('printbed').hidden = !canPrintbed(raw);
   id('com').hidden = !canPrintbed(raw);
   const shown = sceneFor(b?.bodies, d),
@@ -2858,6 +3035,10 @@ function refreshScene({ animating = false } = {}) {
   if (balance) setBalance(canPrintbed(raw) ? measureBalance() : null);
   renderInterferenceBar();
   if (clearance) renderClearanceBar();
+  if (holes) {
+    measureHoles();
+    renderHolesBar();
+  }
   if (printbed) updatePrintbed();
   renderMetrics();
   if (changed) {
@@ -4239,6 +4420,7 @@ store.subscribe((state) => {
     setBalance(null);
     clearPrintbedState();
     clearFitChecks();
+    clearHolesState();
     jointHot = null;
     animChoice = null;
     if (anim) stopAnimation(true);
@@ -4323,7 +4505,8 @@ function enterSketch(plane, existing = null) {
   setDraftAngle(null);
   id('draft').hidden = true;
   clearFitChecks();
-  id('interference').hidden = id('clearance').hidden = true;
+  clearHolesState();
+  id('interference').hidden = id('clearance').hidden = id('holes').hidden = true;
   clearPrintbedState();
   id('printbed').hidden = true;
   setBalance(null);
@@ -4729,6 +4912,7 @@ function beginFeature(type, existing = null) {
   colouring = false;
   if (anim) stopAnimation(true);
   clearFitChecks();
+  clearHolesState();
   if (rolled) {
     store.cancelPreview();
     rolled = false;
@@ -5965,6 +6149,27 @@ const actions = {
     clearClearanceState();
     view.canvas.focus({ preventScroll: true });
   },
+  holes: () => {
+    if (holes) {
+      setHoles(null);
+      view.canvas.focus({ preventScroll: true });
+    } else {
+      if (openSheet) showSheet(null);
+      setHoles({});
+    }
+  },
+  'holes-focus': () => {
+    if (holes) frameHoles();
+  },
+  'holes-csv': () => {
+    if (!holes?.res.holes.length) return;
+    if (store.state.busy) return toast('The model is being built. Export the holes when it is ready.');
+    download(new Blob(['\uFEFF', holesCSV(holes.res)], { type: 'text/csv;charset=utf-8' }), filename(store.state.doc) + '-holes.csv');
+  },
+  'holes-off': () => {
+    setHoles(null);
+    view.canvas.focus({ preventScroll: true });
+  },
   xr: () => {
     if (view.xr.active) return view.xr.exit();
     if (editor || draft || mover) return toast('Finish what is open first: the headset shows the model, it does not edit it.');
@@ -6788,7 +6993,7 @@ document.addEventListener('click', (e) => {
   if (d.action) {
     if (
       mover &&
-      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'thickness', 'thickness-off', 'draft', 'draft-off', 'interference-off', 'clearance-off', 'printbed', 'printbed-off', 'com', 'com-off'].includes(d.action) &&
+      !['apply-move', 'cancel-move', 'cancel-number', 'upright', 'fit', 'projection', 'planes', 'help', 'theme', 'undo', 'connect', 'dimensions', 'measure', 'xray', 'alone-off', 'thickness', 'thickness-off', 'draft', 'draft-off', 'interference-off', 'clearance-off', 'holes', 'holes-focus', 'holes-csv', 'holes-off', 'printbed', 'printbed-off', 'com', 'com-off'].includes(d.action) &&
       !d.action.startsWith('section')
     ) {
       toast('Apply or cancel the move first.');
@@ -7150,6 +7355,7 @@ function showSheet(drawingId) {
   if (next && thickness) clearThicknessState();
   if (next) clearDraftAngleState();
   if (next) clearFitChecks();
+  if (next) clearHolesState();
   if (next) clearPrintbedState();
   if (next) setBalance(null);
   if (next !== openSheet) {
@@ -7168,7 +7374,7 @@ function showSheet(drawingId) {
   if (id('thickness').hidden !== !canThickness) id('thickness').hidden = !canThickness;
   if (id('draft').hidden !== !canThickness) id('draft').hidden = !canThickness;
   if (id('interference').hidden !== !canInterfere) id('interference').hidden = !canInterfere;
-  id('clearance').hidden = !canClearance(rawSheet);
+  id('clearance').hidden = id('holes').hidden = !canClearance(rawSheet);
   if (id('printbed').hidden !== !canPrintbed(rawSheet)) id('printbed').hidden = !canPrintbed(rawSheet);
   id('com').hidden = !canPrintbed(rawSheet);
   renderSheet();
@@ -7986,6 +8192,9 @@ const api = createCommands({
   /** The solids in the picture where the project has them, for check_clearance. With a dialog open the picture is of
    *  what is not made yet: then none, and the kernel takes the visible ones of the project. */
   clearanceSolids: () => (draft || sketchSession ? undefined : solidsToCompare(printedScene())),
+  /** The solids whose holes inspect_holes lists: those in the picture, or of them a part's or a group's. */
+  holeSolids: solidsWithHoles,
+  setHoles,
   getBom,
   measureBalance,
   setBalance,
@@ -8755,6 +8964,10 @@ window.corecad = {
   /** Current clearance analysis state (null when off). */
   get clearance() {
     return clearance && structuredClone({ ...clearance, count: clearance.pairs.length });
+  },
+  /** What Holes lists and what is chosen in it (null when off). */
+  get holes() {
+    return holes && structuredClone({ part: holes.part, active: holes.active, chosen: chosenHoles().map((h) => h.id), ...holes.res });
   },
   /** The arrow on the cut, in page coordinates: { a, b }; null when the model is whole. */
   get sectionArrow() {
