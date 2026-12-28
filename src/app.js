@@ -284,7 +284,7 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   balance = null, // center of mass and support of the assembled visible solids, or null when off
   printbed = null, // print bed shown: what printbedFor() says of the visible scene (null when off; never in document, Undo or CAD exports)
   printbedPref = loadPrintbedPref(), // the printer it is for, { id, custom: [x, y, z] }: remembered in this browser
-  barCamera = null, // { before, after }: the camera from before the model was framed under the bars of the checks (keepClearOfBars)
+  barCamera = null, // { before, after, detail? }: the camera from before the model, or a hole (detail), was framed under the bars of the checks (keepClearOfBars)
   barsShown = '', // which bars that was last decided for
   printbedCamera = null; // { before, after }: the camera from before the bed was framed, for Off when it has not been moved since
 function loadPrintbedPref() {
@@ -990,6 +990,7 @@ function keepClearOfBars() {
   id('viewport').classList.toggle('checking', any);
   if (now === barsShown) return;
   barsShown = now;
+  if (holes && barCamera?.detail && view.view === barCamera.after) return; // a hole is looked at close: another bar does not take it away
   if (barCamera && view.view === barCamera.after) view.view = barCamera.before;
   barCamera = null;
   if (!any || editor || openSheet || !smallView.matches) return;
@@ -1902,7 +1903,7 @@ function frameHoles() {
     if (w - right > 200) view.view = frameWithin(corners, { left: right + 40, right: w - 40, top: bar.offsetTop + 30, bottom: h - 40 }, view.view);
     else if (h - under > 100) view.view = frameWithin(corners, { left: 40, right: w - 40, top: under + 30, bottom: h - 30 }, view.view);
   }
-  if (ours) barCamera = { ...barCamera, after: view.view };
+  if (ours) barCamera = { ...barCamera, after: view.view, detail: true };
 }
 /** The card of Holes: each size once, and under the one that is chosen its holes. */
 function renderHolesBar() {

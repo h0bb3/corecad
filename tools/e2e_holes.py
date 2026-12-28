@@ -320,10 +320,16 @@ def run(p, base=None, part=None, folder=None):
     def layout():
         # ---- on a phone Done gives back the camera from before, also after a hole was framed
         size(390, 844, True)
+        assert p.js('corecad.looking.section') is not None, 'the example opens cut: one of the holes chosen below is on the side taken away'
         was = camera()
         press('#holes')
         pick('Ø 9 × 8 mm')
-        pick('at (60, 32, -51)')
+        pick('at (60, -32, -51)')
+        time.sleep(.5)  # the bars are measured again when the cut is lifted
+        assert p.js('corecad.looking.section') is None
+        ends = on_screen()
+        assert abs(ends[0]['y'] - ends[1]['y']) > 40, ('the hole is seen close', ends)
+        p.screenshot(SHOTS / 'e2e_holes_single_390.png')
         assert camera() != was
         press('#holesbar .interference-done')
         time.sleep(.2)
