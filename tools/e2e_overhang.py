@@ -130,7 +130,7 @@ def run_layout(p):
 
     def clear(g, tag):
         c, m = g['card'], g['model']
-        assert m['t'] >= g['bar']['b'] and (m['l'] >= c['r'] or m['t'] >= c['b']) and m['b'] <= (g['bed']['t'] if g['bed'] and g['bed']['t'] > g['h'] / 2 else g['h']), (tag, 'the model stands clear', g)
+        assert m['t'] >= g['bar']['b'] and (m['l'] >= c['r'] or m['t'] >= c['b']) and m['b'] <= g['h'] and (not g['bed'] or m['l'] >= g['bed']['r'] or m['b'] <= g['bed']['t']), (tag, 'the model stands clear', g)
 
     # low windows beside the tree, with Section open
     for w in (844, 800, 770):
@@ -152,6 +152,10 @@ def run_layout(p):
         g = look()
         # no room for all: the card lies over Thin walls, and closing either gives the other back
         assert not g['unreachable'] and g['card']['b'] <= g['bed']['t'], (w, g)
+        if w >= 800:
+            m, c = g['model'], g['card']
+            assert m['l'] >= c['r'] and m['t'] >= g['thin']['b'] and (m['l'] >= g['bed']['r'] or m['b'] <= g['bed']['t']), (w, 'the model is beside them all', g)
+            p.screenshot(ROOT / '.scratch' / f'e2e_orientation_all_{w}.png')
         press('#thickness')
         time.sleep(.3)
         clear(look(), (w, 'print bed again, after Thin walls'))
@@ -166,10 +170,34 @@ def run_layout(p):
         is_open()
         g = look()
         assert not g['unreachable'] and g['card']['b'] <= g['bed']['t'] and g['card']['b'] - g['card']['t'] >= 24, (w, 'Joints', g)
+        # with Explode as well there is no room for it, and its button says so; it comes back by itself
+        press('#explode')
+        time.sleep(.3)
+        g = look()
+        assert not g['card'] and not g['unreachable'] and p.js('document.getElementById("orientation-toggle").disabled'), (w, 'Explode', g)
+        press('#explode')
+        time.sleep(.3)
+        assert look()['card'] and not p.js('document.getElementById("orientation-toggle").disabled'), (w, 'the card is back')
         press('#joints')
         for s in ('#printbed', '#overhangs'):
             press(s)
         time.sleep(.2)
+
+    # a phone with every check of these on: the card is shorter, and the model stands under it
+    size(390, 844)
+    for s in ('#overhangs', '#printbed', '#thickness'):
+        press(s)
+    for again in (False, True):
+        if again:
+            is_open(False)
+        is_open()
+        time.sleep(.2)
+        g = look()
+        assert not g['unreachable'] and g['model']['t'] >= max(g[k]['b'] for k in ('card', 'thin', 'bed') if g[k]['b'] < g['h'] - 12), (again, 'the model under the bars', g)
+        assert g['model']['b'] - g['model']['t'] > 60, g
+    p.screenshot(ROOT / '.scratch' / 'e2e_orientation_all_390.png')
+    for s in ('#thickness', '#printbed', '#overhangs'):
+        press(s)
 
     # the starter note gives way where the window is not high enough, and comes back
     press('#overhangs')

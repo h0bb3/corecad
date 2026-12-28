@@ -1003,6 +1003,8 @@ function keepClearOfBars() {
   if (!printbed) frameUnderBars();
   else if (printbedCamera && view.view === printbedCamera.after) framePrintbed();
 }
+/** The least room (px) beside a card in which the model is framed. */
+const BESIDE = 210;
 /** Where the picture is free of bars: under those that reach past its middle, and beside a card that does not. */
 function freeOfBars() {
   const { w, h } = view.vp,
@@ -1011,8 +1013,8 @@ function freeOfBars() {
       .map((el) => {
         const right = el.offsetLeft + el.offsetWidth,
           bottom = el.offsetTop + el.offsetHeight;
-        // the card of Best orientation leaves room beside it in a low window, though it may be past the middle
-        return { right, top: el.offsetTop, bottom, beside: right <= w / 2 || (el.id === 'orientationbar' && w - right >= 220) };
+        // in a low window the card of Best orientation is a little past the middle, and so may Print bed be: there is room beside them
+        return { right, top: el.offsetTop, bottom, beside: right <= w / 2 || (!!orientations && smallView.matches && w - right >= BESIDE) };
       }),
     // with many bars the last of them stands at the lower edge
     low = (e) => !e.beside && e.top > h / 2 && h - e.bottom < 12;
@@ -1046,7 +1048,7 @@ function frameUnderBars() {
   const { w, h } = view.vp,
     { left, right, top, bottom } = freeOfBars(),
     corners = cornersOf(shownBoxes());
-  if (!corners.length || bottom - top < 80) return;
+  if (!corners.length || bottom - top < (orientations ? 70 : 100)) return;
   const before = view.view,
     [[x0, x1], [y0, y1]] = outlineOf(corners, before);
   if (x0 < 0 || x1 > w || y0 < 0 || y1 > h || (x0 >= left && y0 >= top && y1 <= bottom)) return;
@@ -1249,12 +1251,21 @@ function measureOverhangBars() {
     note = id('example-note'),
     head = room('overhangbar'),
     toBed = el.clientHeight - bar.offsetTop - head - room('printbedbar'),
-    free = toBed - room('thicknessbar') - room('combar');
+    free = toBed - room('thicknessbar') - room('combar'),
+    noRoom = toBed < 38, // not even for a row
+    over = free < 80,
+    toggle = id('orientation-toggle');
+  card.classList.toggle('no-room', noRoom);
+  if (toggle) toggle.disabled = noRoom;
+  // as wide as a phone it leaves the model room under it, and scrolls
+  const right = card.offsetLeft + card.offsetWidth;
+  el.style.setProperty('--orientation-room', el.clientWidth - right >= BESIDE ? '100%' : `${Math.max(76, free - 130)}px`);
   el.style.setProperty('--overhang-head', `${head}px`);
-  // where there is no room for all the bars the card lies over those under it, as Clearance does, and pushes them no further than there is room
-  card.classList.toggle('over', free < 80);
+  // where there is no room for all the bars the card lies over those under it, as Clearance does, and only Print bed keeps clear of it, at the lower edge
+  card.classList.toggle('over', over);
+  el.classList.toggle('card-over', over && !!card.offsetHeight);
   card.classList.toggle('tight', toBed < 80); // only the rows, so that the printer can still be chosen
-  el.style.setProperty('--overhang', `${head + Math.min(room('orientationbar'), free < 80 ? Math.max(0, free) : Infinity)}px`);
+  el.style.setProperty('--overhang', `${head + (over ? 0 : room('orientationbar'))}px`);
   // in a window of middling height the starter note gives way to the card
   el.classList.remove('note-away');
   el.classList.toggle('note-away', !!(card.offsetHeight && note.offsetHeight) && card.offsetTop + card.offsetHeight + 8 > note.offsetTop);
@@ -2350,7 +2361,7 @@ function framePrintbed() {
   const before = printbedCamera && view.view === printbedCamera.after ? printbedCamera.before : view.view;
   view.fit([[printbed.lo, printbed.hi], ...shownBoxes()]);
   const free = freeOfBars();
-  if (smallView.matches && orientations && free.bottom - free.top >= 80) {
+  if (smallView.matches && orientations && free.bottom - free.top >= 70) {
     view.view = frameWithin(cornersOf([[printbed.lo, printbed.hi], ...shownBoxes()]), free, view.view);
     printbedCamera = { before, after: view.view };
     return;

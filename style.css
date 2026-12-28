@@ -2180,7 +2180,7 @@ main {
   width: 340px;
   padding: 3px;
   /* it scrolls rather than pushing the bars under it out of the view */
-  max-height: max(76px, calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px)));
+  max-height: min(var(--orientation-room, 100%), max(76px, calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px))));
 }
 /* no room for every bar: over those under it, down to Print bed */
 .orientationbar.over {
@@ -2193,6 +2193,15 @@ main {
 }
 .orientationbar.tight :is(.orientation-head, .orientation-note) {
   display: none;
+}
+.orientationbar.no-room {
+  display: none;
+}
+#viewport.card-over .printbedbar {
+  top: calc(100% - var(--printbed, 0px));
+}
+.orientation-toggle:disabled {
+  opacity: 0.5;
 }
 .note-away > .example-note {
   display: none;
@@ -3780,7 +3789,7 @@ main {
   .orientationbar {
     top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang-head, 0px));
     width: 300px;
-    max-height: max(76px, calc(100% - 47px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px)));
+    max-height: min(var(--orientation-room, 100%), max(76px, calc(100% - 47px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px))));
   }
   .orientationbar.over {
     max-height: max(30px, calc(100% - 47px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--printbed, 0px)));
