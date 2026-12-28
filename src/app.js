@@ -274,6 +274,7 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   overhangResult = null, // last analyzeOverhangs() result for the visible un-exploded scene
   orientations = null, // Best orientation, the list under Overhangs: rankOrientations() of the same solids, or null while closed
   rankedAt = 0, // when that was
+  orientationHeld = false, // a row is pressed: the rows stay where they are until it is let go of
   thickness = null, // 3D print wall thickness analysis: { minMm: 0.4..5.0 } or null
   thicknessResult = null, // last analyzeThickness() result for the visible un-exploded scene
   thicknessHover = null, // local thickness readout under cursor while Thin walls is active, or null
@@ -1006,12 +1007,19 @@ function freeOfBars() {
   const { w, h } = view.vp,
     ends = [...id('viewport').querySelectorAll(':scope > :is(.viewbar, .sectionbar)')]
       .filter((el) => el.offsetWidth)
-      .map((el) => ({ right: el.offsetLeft + el.offsetWidth, bottom: el.offsetTop + el.offsetHeight }));
+      .map((el) => {
+        const right = el.offsetLeft + el.offsetWidth,
+          bottom = el.offsetTop + el.offsetHeight;
+        // the card of Best orientation leaves room beside it in a low window, though it may be past the middle
+        return { right, top: el.offsetTop, bottom, beside: right <= w / 2 || (el.id === 'orientationbar' && w - right >= 220) };
+      }),
+    // with many bars the last of them stands at the lower edge
+    low = (e) => !e.beside && e.top > h / 2 && h - e.bottom < 12;
   return {
-    left: 6 + Math.max(0, ...ends.filter((e) => e.right <= w / 2).map((e) => e.right)),
+    left: 6 + Math.max(0, ...ends.filter((e) => e.beside).map((e) => e.right)),
     right: w - 6,
-    top: 6 + Math.max(0, ...ends.filter((e) => e.right > w / 2).map((e) => e.bottom)),
-    bottom: h - 6,
+    top: 6 + Math.max(0, ...ends.filter((e) => !e.beside && !low(e)).map((e) => e.bottom)),
+    bottom: Math.min(h, ...ends.filter(low).map((e) => e.top)) - 6,
   };
 }
 const cornersOf = (boxes) => boxes.flatMap((b) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [b[i & 1][0], b[(i >> 1) & 1][1], b[i >> 2][2]]));
@@ -1037,7 +1045,7 @@ function frameUnderBars() {
   const { w, h } = view.vp,
     { left, right, top, bottom } = freeOfBars(),
     corners = cornersOf(shownBoxes());
-  if (!corners.length || bottom - top < 100) return;
+  if (!corners.length || bottom - top < 80) return;
   const before = view.view,
     [[x0, x1], [y0, y1]] = outlineOf(corners, before);
   if (x0 < 0 || x1 > w || y0 < 0 || y1 > h || (x0 >= left && y0 >= top && y1 <= bottom)) return;
@@ -1234,9 +1242,19 @@ function renderOverhangBar() {
 /** The room Overhangs takes: `--overhang-head` its bar, which the card of Best orientation stands under, and `--overhang` both. */
 function measureOverhangBars() {
   const room = (name) => (id(name).offsetHeight ? id(name).offsetHeight + 8 : 0),
-    head = room('overhangbar');
-  id('viewport').style.setProperty('--overhang-head', `${head}px`);
-  id('viewport').style.setProperty('--overhang', `${head + room('orientationbar')}px`);
+    el = id('viewport'),
+    bar = id('overhangbar'),
+    card = id('orientationbar'),
+    note = id('example-note'),
+    head = room('overhangbar'),
+    free = el.clientHeight - bar.offsetTop - head - room('thicknessbar') - room('combar') - room('printbedbar');
+  el.style.setProperty('--overhang-head', `${head}px`);
+  // where there is no room for all the bars the card lies over those under it, as Clearance does, and pushes them no further than there is room
+  card.classList.toggle('over', free < 80);
+  el.style.setProperty('--overhang', `${head + Math.min(room('orientationbar'), free < 80 ? Math.max(0, free) : Infinity)}px`);
+  // in a window of middling height the starter note gives way to the card
+  el.classList.remove('note-away');
+  el.classList.toggle('note-away', !!(card.offsetHeight && note.offsetHeight) && card.offsetTop + card.offsetHeight + 8 > note.offsetTop);
 }
 /**
  * The card under the bar with the six directions, best first. Each keeps its button for as long as the list is open, and only what
@@ -1259,7 +1277,7 @@ function renderOrientations() {
   const list = id('orientation-list'),
     rowOf = (ax) => list.querySelector(`[data-orientation="${ax}"]`),
     put = (el, text) => el.textContent !== text && (el.textContent = text);
-  if (orientations.some((r, i) => list.children[i] !== rowOf(r.axis))) {
+  if (!orientationHeld && orientations.some((r, i) => list.children[i] !== rowOf(r.axis))) {
     const focused = list.contains(document.activeElement) ? document.activeElement : null;
     list.append(...orientations.map((r) => rowOf(r.axis)));
     focused?.focus({ preventScroll: true });
@@ -1290,6 +1308,19 @@ id('orientationbar').addEventListener('click', (e) => {
   const row = e.target.closest('[data-orientation]');
   if (row && overhang) setOverhang({ ...overhang, axis: row.dataset.orientation });
 });
+// A row that is moved between press and release loses its click (or Space), so the order waits while Animate plays.
+for (const type of ['pointerdown', 'keydown'])
+  id('orientationbar').addEventListener(type, (e) => {
+    if (e.target.closest('[data-orientation]')) orientationHeld = true;
+  });
+for (const type of ['pointerup', 'pointercancel', 'keyup', 'blur'])
+  window.addEventListener(type, () => {
+    if (!orientationHeld) return;
+    setTimeout(() => {
+      orientationHeld = false; // after the click
+      if (orientations) renderOverhangBar();
+    });
+  });
 id('overhangbar').addEventListener('input', (e) => {
   if (e.target.id === 'overhang-slider' && overhang) setOverhang({ ...overhang, angle: +e.target.value });
 });
@@ -2315,6 +2346,12 @@ function updatePrintbed(raw = printedScene()) {
 function framePrintbed() {
   const before = printbedCamera && view.view === printbedCamera.after ? printbedCamera.before : view.view;
   view.fit([[printbed.lo, printbed.hi], ...shownBoxes()]);
+  const free = freeOfBars();
+  if (smallView.matches && orientations && free.bottom - free.top >= 80) {
+    view.view = frameWithin(cornersOf([[printbed.lo, printbed.hi], ...shownBoxes()]), free, view.view);
+    printbedCamera = { before, after: view.view };
+    return;
+  }
   // On a phone the bars lie across the picture: the bed is framed in what is free under them.
   const bar = id('printbedbar'),
     { w, h } = view.vp,
@@ -2397,7 +2434,7 @@ id('printbedbar').addEventListener('keydown', (e) => {
   if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
 });
 // These bars are as high as their content and the room make them: what stands under them follows.
-for (const name of ['overhangbar', 'orientationbar']) new ResizeObserver(measureOverhangBars).observe(id(name));
+for (const name of ['viewport', 'overhangbar', 'orientationbar', 'thicknessbar', 'combar', 'printbedbar']) new ResizeObserver(measureOverhangBars).observe(id(name));
 for (const name of ['thickness', 'draft', 'com', 'interference', 'clearance', 'holes', 'printbed'])
   new ResizeObserver(() => {
     const h = id(name + 'bar').offsetHeight;

@@ -1,6 +1,6 @@
 """3D printing overhang analysis (Overhangs) in the 3D view (t1252; src/view/overhang.js, src/view/viewport.js, src/app.js).
 
-Run with: python tools/e2e_overhang.py. Exercises Overhangs on the example engine and custom OpenCascade solids:
+Run with: python tools/e2e_overhang.py [--part main|layout] (both without it; they can run at the same time). Exercises Overhangs on the example engine and custom OpenCascade solids:
 viewbar toggle, #overhangbar 30-70 deg angle slider, the six print directions, Best orientation (t1413), cm^2 and % summary,
 build-plate base exclusion vs cooling fins/horizontal hole/45 deg chamfer, PNG export vs unchanged STL/doc/Undo,
 light & dark themes, responsive layout at 1440x900, 844x390 and 390x844, and clean resets on Sketch, Drawing and project switch.
@@ -97,6 +97,138 @@ def stl_bounds(raw):
                     hi[i] = v
         off += 2
     return lo, hi
+
+
+LAYOUT = '''(() => {
+  const v = document.getElementById('viewport').getBoundingClientRect(),
+    box = (id) => { const e = document.getElementById(id), r = e && e.getBoundingClientRect(); return r && r.height ? { l: r.left - v.left, r: r.right - v.left, t: r.top - v.top, b: r.bottom - v.top } : null; },
+    hidden = (sel) => [...document.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.height && !(hit && (hit === e || e.contains(hit))); }).map((e) => e.textContent.trim() || e.id),
+    pts = corecad.pickBodies.flatMap(({ bbox: b, matrix: m }) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const p = [b[i & 1][0], b[(i >> 1) & 1][1], b[i >> 2][2]]; return corecad.screen(m ? [0, 4, 8].map((r) => m[r] * p[0] + m[r + 1] * p[1] + m[r + 2] * p[2] + m[r + 3]) : p); }));
+  return { w: v.width, h: v.height, card: box('orientationbar'), bar: box('overhangbar'), bed: box('printbedbar'), thin: box('thicknessbar'), note: box('example-note'),
+    unreachable: hidden('#overhangbar button, #printbedbar button'),
+    model: { l: Math.min(...pts.map((q) => q[0])) - v.left, r: Math.max(...pts.map((q) => q[0])) - v.left, t: Math.min(...pts.map((q) => q[1])) - v.top, b: Math.max(...pts.map((q) => q[1])) - v.top } };
+})()'''
+
+
+def run_layout(p):
+    """The card with other bars, a dialog and windows between the usual sizes; and a row pressed while Animate plays."""
+    press = lambda s: p.js(f'document.querySelector({json.dumps(s)}).click()')
+    look = lambda: p.js(LAYOUT)
+    p.goto('index.html?orientation=1')
+    p.wait('window.corecadReady && window.corecad && ' + BUILT, timeout=60)
+
+    def size(w, h, mobile=True):
+        p.call('Emulation.setDeviceMetricsOverride', width=w, height=h, deviceScaleFactor=1, mobile=mobile)
+        p.wait(f'innerWidth === {w} && innerHeight === {h}')
+        time.sleep(.25)
+
+    def is_open(on=True):
+        if p.js('!!corecad.overhang?.orientations') != on:
+            press('#orientation-toggle')
+        time.sleep(.25)
+
+    def clear(g, tag):
+        c, m = g['card'], g['model']
+        assert m['t'] >= g['bar']['b'] and (m['l'] >= c['r'] or m['t'] >= c['b']) and m['b'] <= (g['bed']['t'] if g['bed'] and g['bed']['t'] > g['h'] / 2 else g['h']), (tag, 'the model stands clear', g)
+
+    # low windows beside the tree, with Section open
+    for w in (844, 800, 770):
+        size(w, 390)
+        press('#overhangs')
+        is_open()
+        g = look()
+        assert g['bar']['b'] - g['bar']['t'] <= 48 and not g['unreachable'], (w, 'one row', g)
+        clear(g, w)
+        p.screenshot(ROOT / '.scratch' / f'e2e_orientation_low_{w}.png')
+        press('#printbed')
+        time.sleep(.3)
+        g = look()
+        clear(g, (w, 'print bed'))
+        assert not g['unreachable'] and g['card']['b'] <= g['bed']['t'], (w, g)
+        p.screenshot(ROOT / '.scratch' / f'e2e_orientation_bed_{w}.png')
+        press('#thickness')
+        time.sleep(.3)
+        g = look()
+        # no room for all: the card lies over Thin walls, and closing it gives all of them back
+        assert not g['unreachable'] and g['card']['b'] <= g['bed']['t'], (w, g)
+        is_open(False)
+        g = look()
+        assert not g['card'] and not g['unreachable'] and g['thin']['b'] <= g['bed']['t'] and g['thin']['t'] >= g['bar']['b'], (w, g)
+        for s in ('#thickness', '#printbed', '#overhangs'):
+            press(s)
+        time.sleep(.2)
+
+    # the starter note gives way where the window is not high enough, and comes back
+    press('#overhangs')
+    for w, h, away in ((900, 580, True), (761, 650, True), (1001, 620, True), (1440, 900, False)):
+        size(w, h, False)
+        is_open(False)
+        assert look()['note'], (w, h, 'the note shows without the card')
+        is_open()
+        g = look()
+        assert (g['note'] is None) == away and (away or g['note']['t'] >= g['card']['b']), (w, h, g)
+    step_ok = 'low windows, Print bed and Thin walls, the starter note'
+
+    # a dialog: the card makes room for it, and comes back
+    rod = p.js('corecad.doc.parts.find((x) => x.name === "Rod").id')
+    for w, h, mobile in ((390, 844, True), (844, 390, True), (1440, 900, False)):
+        size(w, h, mobile)
+        is_open()
+        p.js(f'document.querySelector(\'[data-part="{rod}"]\').click()')
+        time.sleep(.1)
+        p.js('document.activeElement?.blur()')
+        p.key('m')
+        p.wait('!document.getElementById("panel").hidden', timeout=5)
+        time.sleep(.2)
+        g = look()
+        p.screenshot(ROOT / '.scratch' / f'e2e_orientation_panel_{w}.png')
+        if w > 1000:
+            assert g['card'] and not g['unreachable'], (w, g)
+        else:
+            assert not g['card'] and (w < 561 or not g['unreachable']), (w, g)
+        p.js('[...document.querySelectorAll("#panel button")].find((b) => b.textContent.trim() === "Cancel").click()')
+        time.sleep(.3)
+        assert look()['card'], (w, 'the card is back')
+
+    # a row that is pressed while Animate plays stays where it is until it is let go of
+    size(1440, 900, False)
+    press('#overhangbar [data-overhang-axis="+Z"]')
+    if p.js('document.getElementById("jointbar").hidden'):
+        press('#joints')
+    order = lambda: p.js('[...document.querySelectorAll("#orientation-list [data-orientation]")].map((r) => r.dataset.orientation)')
+    start = order()
+    press('#joint-play')
+    row = '#orientation-list [data-orientation="-Y"]'
+    x, y = p.js(f'(() => {{ const r = document.querySelector({json.dumps(row)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()')
+    p.call('Input.dispatchMouseEvent', type='mousePressed', x=x, y=y, button='left', clickCount=1)
+    held, ranks = order(), set()
+    for _ in range(12):
+        time.sleep(.2)
+        ranks.add(tuple(p.js('corecad.overhang.orientations.map((r) => r.axis)')))
+        assert order() == held, 'the rows stay while one is pressed'
+    assert len(ranks) > 1, ('the ranking changed meanwhile, or this tests nothing', start, ranks)
+    p.call('Input.dispatchMouseEvent', type='mouseReleased', x=x, y=y, button='left', clickCount=1)
+    time.sleep(.3)
+    assert p.js('corecad.looking.overhang.axis') == '-Y', 'the click counts'
+    press('#joint-play')
+    time.sleep(.2)
+    assert order() == p.js('corecad.overhang.orientations.map((r) => r.axis)'), 'the order is right again'
+    print('PASS the card in ' + step_ok + ', beside a dialog, and pressed while Animate plays')
+
+    # the size is the one Print bed measures: 180.01 mm is too much for 180
+    r = p.js('corecad.run("new_document", { name: "Fit" })')
+    assert r['ok'], r
+    pid = p.js('corecad.run("add_part", {})')['result']['part']['id']
+    sk = p.js(f'corecad.run("add_sketch", {{ plane: "XY", part: "{pid}" }})')['result']['id']
+    p.js(f'corecad.run("add_to_sketch", {{ sketch: "{sk}", shapes: [{{ type: "circle", center: [0, 0], diameter: 180.01 }}] }})')
+    p.js(f'corecad.run("extrude", {{ sketch: "{sk}", distance: 30 }})')
+    p.wait('corecad.settled', timeout=30)
+    press('#printbed')
+    p.js('''(() => { const s = document.getElementById('printbed-printer'); s.value = '180'; s.dispatchEvent(new Event('change', { bubbles: true })); })()''')
+    r = p.js('corecad.run("recommend_orientation", {})')['result']['orientations']
+    up = next(x for x in r if x['up'] == '+Z')
+    assert up['footprint_mm'] == [180.01, 180.01] and up['fits_print_bed'] is False and p.js('document.getElementById("printbed-fit").textContent').startswith('Exceeds'), up
+    print('PASS the size and the fit are those of Print bed')
 
 
 def run(p):
@@ -515,7 +647,10 @@ def run(p):
 
 def main():
     with Browser(size=(1400, 900)) as b:
-        run(b.page)
+        if '--part' not in sys.argv or 'main' in sys.argv:
+            run(b.page)
+        if '--part' not in sys.argv or 'layout' in sys.argv:
+            run_layout(b.page)
         errors = b.page.errors()
         assert not errors, f'console errors: {errors}'
     print('ALL OVERHANG E2E PASSED')

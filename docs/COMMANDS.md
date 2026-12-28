@@ -595,7 +595,11 @@ const { recommended, orientations } = (await corecad.run('recommend_orientation'
 - The order: least `overhang_area_mm2` (faces leaning out more than
   `angle_deg` from vertical, 30 to 70, 45 if left out), then most
   `plate_contact_mm2` (flat faces within 0.05 mm of the lowest point), then
-  least `height_mm`. Areas within 5 mm² of the least one are a tie.
+  least `height_mm`. In each step what lies within 5 mm² (heights: 0.05 mm) of
+  the best one left is a tie, which the next step settles.
+- The parts are measured where the project has them. A Move or a dialog that is
+  still open in the page counts; a paused Animate does not, though the card
+  under Overhangs follows it.
 - `fits_print_bed` is there while **Print bed** is open: whether the model
   fits in that printer, turned a quarter on the plate if need be. It does not
   change the order.

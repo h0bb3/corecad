@@ -2,7 +2,7 @@
 // steeper than a chosen angle from vertical, excluding flat base surfaces resting on the build plate.
 // Never mutates the document, placements, Undo history or CAD exports.
 import * as Mat from '../core/mat.js';
-import { formatAreaCm2 } from '../doc/properties.js';
+import { formatAreaCm2, combinedBox } from '../doc/properties.js';
 import { checkFit } from './printbed.js';
 
 export const MIN_OVERHANG_ANGLE = 30;
@@ -267,11 +267,13 @@ export function rankOrientations(solids, angle = DEFAULT_OVERHANG_ANGLE, { bed =
   const list = [...(solids ?? [])],
     tried = OVERHANG_AXES.map((axis) => analyzeOverhangs(list, { angle, axis }));
   if (tried.some((r) => r.minCoord === null)) return [];
-  const [z, , x, , y] = tried.map((r) => r.heightMm),
-    footprint = { X: [y, z], Y: [x, z], Z: [x, y] };
+  // The box the project has, as Print bed measures it: the triangles of a cylinder stay a little inside it.
+  const [x, y, z] = (list.every((b) => b?.bbox) && combinedBox(list)?.size) || ['+X', '+Y', '+Z'].map((a) => tried.find((r) => r.axis === a).heightMm),
+    stands = { X: [y, z, x], Y: [x, z, y], Z: [x, y, z] };
   return rankBy(
-    tried.map(({ axis, overhangAreaMm2, share, percent, contactAreaMm2, heightMm }) => {
-      const footprintMm = footprint[axis[1]],
+    tried.map(({ axis, overhangAreaMm2, share, percent, contactAreaMm2 }) => {
+      const [a, b, heightMm] = stands[axis[1]],
+        footprintMm = [a, b],
         fit = bed && checkFit([...footprintMm, heightMm], bed);
       return { axis, overhangAreaMm2, share, percent, contactAreaMm2, heightMm, footprintMm, fits: fit ? fit.fits || fit.turned : null };
     })

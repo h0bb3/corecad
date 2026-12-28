@@ -2182,6 +2182,15 @@ main {
   /* it scrolls rather than pushing the bars under it out of the view */
   max-height: max(76px, calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px)));
 }
+/* no room for every bar: over those under it, down to Print bed */
+.orientationbar.over {
+  z-index: 3;
+  background: light-dark(#fdfefe, #191f1f);
+  max-height: max(76px, calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--printbed, 0px)));
+}
+.note-away > .example-note {
+  display: none;
+}
 .orientation-tags i[hidden] {
   display: none;
 }
@@ -2807,8 +2816,12 @@ main {
   .draftbar .draft-summary {
     gap: 8px;
   }
-  #viewport:has(> .panel:not([hidden])) :is(.thicknessbar, .overhangbar, .orientationbar) {
+  #viewport:has(> .panel:not([hidden])) :is(.thicknessbar, .overhangbar) {
     max-width: calc(100% - 290px);
+  }
+  /* beside a dialog there is no room for the card: it is back when the dialog closes */
+  #viewport:has(> .panel:not([hidden])) :is(.orientationbar, .orientation-toggle) {
+    display: none;
   }
   /* beside a dialog there is room for the answer and Off */
   #viewport:has(> .panel:not([hidden])) :is(.printbedbar, .combar) {
@@ -2925,6 +2938,11 @@ main {
   }
   .orientationbar {
     width: auto;
+  }
+  /* a dialog lies over the bars here, which keep their width */
+  #viewport:has(> .panel:not([hidden])) .overhangbar {
+    right: 8px;
+    max-width: calc(100% - 16px);
   }
   .overhangbar .overhang-angle {
     flex: 1 1 100%;
@@ -3756,6 +3774,9 @@ main {
     width: 300px;
     max-height: max(76px, calc(100% - 47px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px)));
   }
+  .orientationbar.over {
+    max-height: max(76px, calc(100% - 47px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--printbed, 0px)));
+  }
   .orientation-head,
   .orientationbar .orientation-row {
     padding-block: 2px;
@@ -3815,6 +3836,15 @@ main {
     padding: 7px 34px 7px 12px;
     max-height: calc(100% - 50px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang, 0px) - var(--thickness, 0px) - var(--draft, 0px) - var(--com, 0px) - var(--interference, 0px) - var(--clearance, 0px) - var(--holes, 0px) - var(--printbed, 0px));
     overflow-y: auto;
+  }
+}
+/* a low window beside the tree, narrower than 844 px: Overhangs stays one row */
+@media (min-width: 761px) and (max-width: 843px) and (max-height: 520px) {
+  .overhangbar .bar-label {
+    display: none;
+  }
+  .overhangbar .overhang-dir button {
+    padding-inline: 4px;
   }
 }
 @media (max-width: 560px) and (max-height: 440px) {

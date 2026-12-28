@@ -258,7 +258,7 @@ test('World-transformed placements and rotations determine normals and build-pla
   near(r30.overhangAreaMm2, 600, 1e-2, 'both 50° (200 mm²) and 40° (400 mm²) faces flagged at 30°');
 });
 
-const solid = (id, ...box) => ({ id, part: id, mesh: makeBoxMesh(...box), matrix: Mat.IDENTITY });
+const solid = (id, ...box) => ({ id, part: id, mesh: makeBoxMesh(...box), bbox: [box.slice(0, 3), box.slice(3)], matrix: Mat.IDENTITY });
 
 test('Contact with the plate and height are measured along each of the six directions', () => {
   const box = [solid('b', 0, 0, 0, 40, 30, 20)],
@@ -310,6 +310,21 @@ test('Orientations: a difference within the tolerance is a tie, and the order do
   // 12 mm² is more than 5 past the 4 mm² there is on edge
   const wide = [solid('b', 0, 0, 0, 40, 40, 10), solid('k', 40, 10, 5, 42, 16, 7)];
   eq(rankOrientations(wide, 45)[0].axis, '+Y', 'a direction with less overhang comes first');
+});
+
+test('Orientations: the height settles what overhang and contact leave open, and ties are taken from the best one', () => {
+  // contact 20, 5 and 4 mm²: the last two are a tie, and the lower of them comes first
+  eq(rankOrientations([solid('b', 0, 0, 0, 1, 4, 5)]).map((x) => x.axis), ['+X', '-X', '+Y', '-Y', '+Z', '-Z']);
+  // overhangs in a chain, each within 5 mm² of the next: only those near the least one tie with it
+  const chain = [solid('a', 0, 0, 0, 8, 10, 6), solid('b', 8, 0, 1, 9, 2, 4)];
+  eq(rankOrientations(chain).map((x) => x.axis), ['+Z', '-Z', '+Y', '-Y', '+X', '-X']);
+});
+
+test('Orientations: size and fit are of the box the project has, not of the triangles', () => {
+  const rod = { ...solid('r', 0, 0, 0, 179.998, 179.998, 30), bbox: [[-0.006, -0.006, 0], [180.004, 180.004, 30]] },
+    up = rankOrientations([rod], 45, { bed: [180, 180, 180] }).find((x) => x.axis === '+Z');
+  near(up.footprintMm[0], 180.01, 1e-9);
+  eq(up.fits, false, '0.01 mm too wide, as Print bed says');
 });
 
 test('Orientations follow the angle, the placement and the print bed, and need a solid', () => {
