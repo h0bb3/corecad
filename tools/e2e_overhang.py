@@ -105,7 +105,7 @@ LAYOUT = '''(() => {
     hidden = (sel) => [...document.querySelectorAll(sel)].filter((e) => { const r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.height && !(hit && (hit === e || e.contains(hit))); }).map((e) => e.textContent.trim() || e.id),
     pts = corecad.pickBodies.flatMap(({ bbox: b, matrix: m }) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const p = [b[i & 1][0], b[(i >> 1) & 1][1], b[i >> 2][2]]; return corecad.screen(m ? [0, 4, 8].map((r) => m[r] * p[0] + m[r + 1] * p[1] + m[r + 2] * p[2] + m[r + 3]) : p); }));
   return { w: v.width, h: v.height, card: box('orientationbar'), bar: box('overhangbar'), bed: box('printbedbar'), thin: box('thicknessbar'), note: box('example-note'),
-    unreachable: hidden('#overhangbar button, #printbedbar button'),
+    unreachable: hidden('#overhangbar button, #printbedbar button, #printbedbar select'),
     model: { l: Math.min(...pts.map((q) => q[0])) - v.left, r: Math.max(...pts.map((q) => q[0])) - v.left, t: Math.min(...pts.map((q) => q[1])) - v.top, b: Math.max(...pts.map((q) => q[1])) - v.top } };
 })()'''
 
@@ -116,6 +116,7 @@ def run_layout(p):
     look = lambda: p.js(LAYOUT)
     p.goto('index.html?orientation=1')
     p.wait('window.corecadReady && window.corecad && ' + BUILT, timeout=60)
+    p.js('window.__loops = []; window.addEventListener("error", (e) => window.__loops.push(e.message))')
 
     def size(w, h, mobile=True):
         p.call('Emulation.setDeviceMetricsOverride', width=w, height=h, deviceScaleFactor=1, mobile=mobile)
@@ -149,12 +150,24 @@ def run_layout(p):
         press('#thickness')
         time.sleep(.3)
         g = look()
-        # no room for all: the card lies over Thin walls, and closing it gives all of them back
+        # no room for all: the card lies over Thin walls, and closing either gives the other back
         assert not g['unreachable'] and g['card']['b'] <= g['bed']['t'], (w, g)
+        press('#thickness')
+        time.sleep(.3)
+        clear(look(), (w, 'print bed again, after Thin walls'))
+        press('#thickness')
+        time.sleep(.3)
         is_open(False)
         g = look()
         assert not g['card'] and not g['unreachable'] and g['thin']['b'] <= g['bed']['t'] and g['thin']['t'] >= g['bar']['b'], (w, g)
-        for s in ('#thickness', '#printbed', '#overhangs'):
+        press('#thickness')
+        # with Joints too only the rows are left, clear of Print bed
+        p.js('document.getElementById("jointbar").hidden') and press('#joints')
+        is_open()
+        g = look()
+        assert not g['unreachable'] and g['card']['b'] <= g['bed']['t'] and g['card']['b'] - g['card']['t'] >= 24, (w, 'Joints', g)
+        press('#joints')
+        for s in ('#printbed', '#overhangs'):
             press(s)
         time.sleep(.2)
 
@@ -171,7 +184,7 @@ def run_layout(p):
 
     # a dialog: the card makes room for it, and comes back
     rod = p.js('corecad.doc.parts.find((x) => x.name === "Rod").id')
-    for w, h, mobile in ((390, 844, True), (844, 390, True), (1440, 900, False)):
+    for w, h, mobile in ((390, 844, True), (844, 390, True), (761, 600, False), (1001, 700, False), (1440, 900, False)):
         size(w, h, mobile)
         is_open()
         p.js(f'document.querySelector(\'[data-part="{rod}"]\').click()')
@@ -204,6 +217,7 @@ def run_layout(p):
     held, ranks = order(), set()
     for _ in range(12):
         time.sleep(.2)
+        p.key('Shift') # another key let go of is not the row let go of
         ranks.add(tuple(p.js('corecad.overhang.orientations.map((r) => r.axis)')))
         assert order() == held, 'the rows stay while one is pressed'
     assert len(ranks) > 1, ('the ranking changed meanwhile, or this tests nothing', start, ranks)
@@ -213,6 +227,7 @@ def run_layout(p):
     press('#joint-play')
     time.sleep(.2)
     assert order() == p.js('corecad.overhang.orientations.map((r) => r.axis)'), 'the order is right again'
+    assert not p.js('window.__loops'), p.js('window.__loops')
     print('PASS the card in ' + step_ok + ', beside a dialog, and pressed while Animate plays')
 
     # the size is the one Print bed measures: 180.01 mm is too much for 180
@@ -646,13 +661,13 @@ def run(p):
 
 
 def main():
-    with Browser(size=(1400, 900)) as b:
-        if '--part' not in sys.argv or 'main' in sys.argv:
-            run(b.page)
-        if '--part' not in sys.argv or 'layout' in sys.argv:
-            run_layout(b.page)
-        errors = b.page.errors()
-        assert not errors, f'console errors: {errors}'
+    for name, part in (('main', run), ('layout', run_layout)):
+        if '--part' in sys.argv and name not in sys.argv:
+            continue
+        with Browser(size=(1400, 900)) as b: # a fresh one: the page keeps its last project
+            part(b.page)
+            errors = b.page.errors()
+            assert not errors, f'console errors: {errors}'
     print('ALL OVERHANG E2E PASSED')
 
 

@@ -2186,7 +2186,13 @@ main {
 .orientationbar.over {
   z-index: 3;
   background: light-dark(#fdfefe, #191f1f);
-  max-height: max(76px, calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--printbed, 0px)));
+  max-height: max(30px, calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--printbed, 0px)));
+}
+.orientationbar.tight {
+  min-height: 30px;
+}
+.orientationbar.tight :is(.orientation-head, .orientation-note) {
+  display: none;
 }
 .note-away > .example-note {
   display: none;
@@ -2819,6 +2825,9 @@ main {
   #viewport:has(> .panel:not([hidden])) :is(.thicknessbar, .overhangbar) {
     max-width: calc(100% - 290px);
   }
+  #viewport:has(> .panel:not([hidden])) .overhang-meta {
+    flex-wrap: wrap;
+  }
   /* beside a dialog there is no room for the card: it is back when the dialog closes */
   #viewport:has(> .panel:not([hidden])) :is(.orientationbar, .orientation-toggle) {
     display: none;
@@ -2844,6 +2853,10 @@ main {
 @media (max-width: 760px) {
   .sectionbar {
     left: 8px;
+    max-width: calc(100% - 16px);
+  }
+  /* a dialog lies over the bars here, which keep their width */
+  #viewport:has(> .panel:not([hidden])) .overhangbar {
     max-width: calc(100% - 16px);
   }
   .interferencebar {
@@ -2938,11 +2951,6 @@ main {
   }
   .orientationbar {
     width: auto;
-  }
-  /* a dialog lies over the bars here, which keep their width */
-  #viewport:has(> .panel:not([hidden])) .overhangbar {
-    right: 8px;
-    max-width: calc(100% - 16px);
   }
   .overhangbar .overhang-angle {
     flex: 1 1 100%;
@@ -3775,7 +3783,7 @@ main {
     max-height: max(76px, calc(100% - 47px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px)));
   }
   .orientationbar.over {
-    max-height: max(76px, calc(100% - 47px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--printbed, 0px)));
+    max-height: max(30px, calc(100% - 47px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--printbed, 0px)));
   }
   .orientation-head,
   .orientationbar .orientation-row {

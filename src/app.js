@@ -274,7 +274,7 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   overhangResult = null, // last analyzeOverhangs() result for the visible un-exploded scene
   orientations = null, // Best orientation, the list under Overhangs: rankOrientations() of the same solids, or null while closed
   rankedAt = 0, // when that was
-  orientationHeld = false, // a row is pressed: the rows stay where they are until it is let go of
+  orientationHeld = null, // a row is pressed, with the 'pointer' or the 'key': the rows stay where they are until it is let go of
   thickness = null, // 3D print wall thickness analysis: { minMm: 0.4..5.0 } or null
   thicknessResult = null, // last analyzeThickness() result for the visible un-exploded scene
   thicknessHover = null, // local thickness readout under cursor while Thin walls is active, or null
@@ -987,6 +987,7 @@ const checksOn = () => [overhang, thickness, draftAngle, interference, clearance
  * free under the bars, and the camera from before comes back with the last check, unless somebody has moved it since.
  */
 function keepClearOfBars() {
+  if (overhang) measureOverhangBars(); // another bar may have come or gone since: the camera needs them where they will stand
   const checks = checksOn(),
     any = checks.includes('1'),
     // a card is measured again when its first answer has made it taller, but not at every later one
@@ -1247,10 +1248,12 @@ function measureOverhangBars() {
     card = id('orientationbar'),
     note = id('example-note'),
     head = room('overhangbar'),
-    free = el.clientHeight - bar.offsetTop - head - room('thicknessbar') - room('combar') - room('printbedbar');
+    toBed = el.clientHeight - bar.offsetTop - head - room('printbedbar'),
+    free = toBed - room('thicknessbar') - room('combar');
   el.style.setProperty('--overhang-head', `${head}px`);
   // where there is no room for all the bars the card lies over those under it, as Clearance does, and pushes them no further than there is room
   card.classList.toggle('over', free < 80);
+  card.classList.toggle('tight', toBed < 80); // only the rows, so that the printer can still be chosen
   el.style.setProperty('--overhang', `${head + Math.min(room('orientationbar'), free < 80 ? Math.max(0, free) : Infinity)}px`);
   // in a window of middling height the starter note gives way to the card
   el.classList.remove('note-away');
@@ -1309,15 +1312,15 @@ id('orientationbar').addEventListener('click', (e) => {
   if (row && overhang) setOverhang({ ...overhang, axis: row.dataset.orientation });
 });
 // A row that is moved between press and release loses its click (or Space), so the order waits while Animate plays.
-for (const type of ['pointerdown', 'keydown'])
+for (const [type, by] of [['pointerdown', 'pointer'], ['keydown', 'key']])
   id('orientationbar').addEventListener(type, (e) => {
-    if (e.target.closest('[data-orientation]')) orientationHeld = true;
+    if (e.target.closest('[data-orientation]') && (by === 'pointer' || e.key === ' ')) orientationHeld ??= by;
   });
-for (const type of ['pointerup', 'pointercancel', 'keyup', 'blur'])
-  window.addEventListener(type, () => {
-    if (!orientationHeld) return;
+for (const [type, by] of [['pointerup', 'pointer'], ['pointercancel', 'pointer'], ['keyup', 'key'], ['blur', null]])
+  window.addEventListener(type, (e) => {
+    if (!orientationHeld || (by && by !== orientationHeld) || (by === 'key' && e.key !== ' ')) return;
     setTimeout(() => {
-      orientationHeld = false; // after the click
+      orientationHeld = null; // after the click
       if (orientations) renderOverhangBar();
     });
   });
@@ -2434,7 +2437,9 @@ id('printbedbar').addEventListener('keydown', (e) => {
   if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
 });
 // These bars are as high as their content and the room make them: what stands under them follows.
-for (const name of ['viewport', 'overhangbar', 'orientationbar', 'thicknessbar', 'combar', 'printbedbar']) new ResizeObserver(measureOverhangBars).observe(id(name));
+// in the next frame: what it sets changes the height of what is observed
+const overhangBars = new ResizeObserver(() => requestAnimationFrame(measureOverhangBars));
+for (const name of ['viewport', 'overhangbar', 'orientationbar', 'thicknessbar', 'combar', 'printbedbar']) overhangBars.observe(id(name));
 for (const name of ['thickness', 'draft', 'com', 'interference', 'clearance', 'holes', 'printbed'])
   new ResizeObserver(() => {
     const h = id(name + 'bar').offsetHeight;
