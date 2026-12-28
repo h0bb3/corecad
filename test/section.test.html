@@ -203,6 +203,22 @@ test('A pipe normal to the cut gives exact circles, even on a coarse display mes
  ok(/width="24mm" height="24mm" viewBox="0 0 24 24"/.test(svg));
  ok(/id="HOLES"[\s\S]*r="5"[\s\S]*id="OUTER"[\s\S]*r="12"/.test(svg));
 });
+test('A cylindrical wall spanning three quarters of a turn gives a major arc, with the mesh as fallback',()=>{
+ const pts=[[5,0],[0,5],[-5,0],[0,-5]],wall={cyl:{p:[0,0,0],dir:[0,0,1],r:5}},flat={plane:{n:[Math.SQRT1_2,-Math.SQRT1_2,0]}};
+ const mesh=solid(pts.map((a,i)=>{const b=pts[(i+1)%4];return [[...a,0],[...b,0],[...b,8],[...a,8]];}));
+ mesh.faces=[wall,wall,wall,flat];
+ const body={mesh,part:'segment',matrix:Mat.fromPlacement([33,-2,0],[0,0,90])};
+ for(const flip of [true,false]){
+  const cut=analyzeSection([body],{plane:'XY',at:3,flip});
+  eq([cut.loops,cut.approximate],[1,false]);
+  near([cut.width_mm,cut.height_mm,cut.area_mm2,cut.perimeter_mm],[10,10,75*Math.PI/4+12.5,15*Math.PI/2+5*Math.SQRT2],1e-8);
+  eq(cut.contours[0].pieces.map(p=>p.kind).sort(),['arc','line']);
+ }
+ // The endpoints must also match. A partially trimmed surface might have only a mesh chord there.
+ wall.cyl.r=6;
+ const fallback=analyzeSection([body],{plane:'XY',at:3});
+ ok(fallback.approximate && fallback.contours[0].pieces.every(p=>p.kind==='line'));
+});
 test('An empty cut, a removed solid touching the plane, and a broken boundary',()=>{
  const mesh=box([0,0,0],[60,40,30]);
  for(const at of [0,31,-1]){

@@ -145,6 +145,16 @@ def run(p, url='index.html?test=1'):
     near(volume(r), (2400 - math.pi * 16 - 4 * (16 - 4 * math.pi)) * 10, what='fillets')   # 23,360
     fillet = r['id']
     step('four R4 fillets chosen as "parallel to z": %.2f mm3' % volume(r))
+    for flipped in (False, True):
+        cut = dict(plane='XY', at=5, flip=flipped)
+        profile = call('inspect_section', **cut)
+        assert not profile['approximate'] and profile['loops'] == 2, profile
+        near(profile['area_mm2'], 2336, 1e-6, 'filleted plate with hole')
+        near(profile['perimeter_mm'], 168 + 16 * math.pi, 1e-6, 'rounded corners and hole')
+        dxf = call('export', format='dxf', section=cut)['text'].splitlines()
+        assert (dxf.count('LINE'), dxf.count('ARC'), dxf.count('CIRCLE')) == (4, 4, 1)
+        assert call('export', format='svg', section=cut)['text'].count('A4 4 0 0 ') == 4
+    step('cross section of the fillets and bore as real arcs and a circle in both files')
 
     # ---- parametric: the width dimension drives everything after it
     sk = call('get_sketch', sketch=sketch1)

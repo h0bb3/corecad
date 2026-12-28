@@ -985,7 +985,9 @@ the page (Section and X-ray in the view bar) and for an agent:
   Visible solids count separately, even at a shared edge or overlap.
   **Show alone** and the current mechanism pose apply in the browser.
   Explode offsets never apply. The cloud uses the project's pose.
-  Whole circles across cylinders use their exact radii. When `approximate`
+  Whole circles and rounded corners across cylinders use their exact radii
+  when the endpoints are known. Straight cuts along a cylinder between
+  square ends use its exact radius too. When `approximate`
   is true some curves follow the display mesh. An empty cut returns zeros
   and an empty parts list. An open contour gives an error.
 - To get the same outlines at 1:1 in mm, pass the section to `export`.

@@ -2,7 +2,7 @@
 // what can be pointed at, never the model. Pure: numbers in, numbers out.
 import { dot } from './camera-math.js';
 import * as Mat from '../core/mat.js';
-import { distance, loopArea, pieceMid, pointInLoop, TAU } from '../sketch/geom2d.js';
+import { distance, loopArea, pieceMid, pieceSweep, pointInLoop, TAU } from '../sketch/geom2d.js';
 import { contoursBounds, simplifyChain } from '../export2d.js';
 
 /** The planes a section can lie along, with the axis each is square to (0 x, 1 y, 2 z). */
@@ -98,10 +98,13 @@ export function cutOutline(mesh, half, triangles = null) {
     },
     put = (v) => out.push(P[v], P[v + 1], P[v + 2]);
   for (let k = 0; k < I.length; k += 3) {
-    const v = [I[k] * 3, I[k + 1] * 3, I[k + 2] * 3],
-      s = v.map(side),
-      above = s.filter((x) => x > 0).length,
-      below = s.filter((x) => x < 0).length;
+    // Most triangles miss. Avoid building arrays for them on every step of a drag.
+    const i0 = I[k] * 3, i1 = I[k + 1] * 3, i2 = I[k + 2] * 3,
+      d0 = side(i0), d1 = side(i1), d2 = side(i2),
+      above = d0 > 0 || d1 > 0 || d2 > 0,
+      below = (d0 < 0) + (d1 < 0) + (d2 < 0);
+    if (above ? !below : below > 1 || (triangles && !below)) continue;
+    const v = [i0, i1, i2], s = [d0, d1, d2];
     if (above && below) {
       triangles?.push(k / 3);
       // through the plane: from where one side crosses it to where the other does, or to a corner that lies in it
@@ -218,59 +221,81 @@ function faceIndex(mesh) {
   return byTriangle.get(mesh);
 }
 
-// A cut along a cylinder between two flat ends is straight. A mesh chord can put that line
-// too far in, even on a diameter. Use the true distance from the axis on both sides.
-function cylinderSides(path, project, half) {
-  const points = path.map(({ a }) => a.p);
-  let approximate = false;
-  for (let i = 0; i < path.length; i++) {
-    const face = path[i].face;
-    if (!face || face.plane) continue;
-    const cyl = face.cyl;
-    if (!cyl || Math.abs(dot(half.n, cyl.dir)) > 1e-10) {
-      approximate = true;
-      continue;
+// One run on a cylindrical face between two planes. Its endpoints are shared with the
+// adjoining lines, so correcting the mesh chord leaves the contour closed.
+function cylinderPiece(cyl, project, half, points, i, end, before, after) {
+  if (!before?.plane || !after?.plane) return null;
+  const a = points[i], b = points[end], c = project(cyl.p), r = cyl.r,
+    alignment = Math.abs(dot(half.n, cyl.dir)),
+    adjacent = [before, after].map((f) => Math.abs(dot(f.plane.n, cyl.dir)));
+  if (alignment > 1 - 1e-12 && adjacent.every((d) => d < 1e-10)) {
+    // A transverse arc, e.g. a rounded corner. The mesh gives the direction, even for
+    // arcs longer than half a turn. Require both ends on the kernel circle.
+    const ra = distance(a, c), rb = distance(b, c);
+    if (!ra || !rb || Math.max(Math.abs(ra - r), Math.abs(rb - r)) > 1e-6 * Math.max(1, r)) return null;
+    let turn = 0;
+    for (let j = i; j < end; j++) {
+      const p = points[j], q = points[j + 1];
+      turn += (p[0] - c[0]) * (q[1] - c[1]) - (p[1] - c[1]) * (q[0] - c[0]);
     }
-    if (path.at(i - 1).face === face) continue;
-    let end = (i + 1) % path.length;
-    while (path[end].face === face) end = (end + 1) % path.length;
-    const square = (f) => f?.plane && Math.abs(dot(f.plane.n, cyl.dir)) > 1 - 1e-12;
-    if (!square(path.at(i - 1).face) || !square(path[end].face)) {
-      approximate = true;
-      continue;
+    if (!turn) return null;
+    for (let k = 0; k < 2; k++) {
+      a[k] = c[k] + (a[k] - c[k]) * r / ra;
+      b[k] = c[k] + (b[k] - c[k]) * r / rb;
     }
-    const c = project(cyl.p), q = project(cyl.p.map((x, j) => x + cyl.dir[j])),
+    return { kind: 'arc', a, b, c, r, ccw: turn > 0 };
+  }
+  if (alignment < 1e-10 && adjacent.every((d) => d > 1 - 1e-12)) {
+    // A lengthwise cut between square ends. Even on a diameter the mesh line can lie too far in.
+    const q = project(cyl.p.map((x, j) => x + cyl.dir[j])),
       nx = c[1] - q[1], ny = q[0] - c[0],
       d = dot(half.n, cyl.p) - half.d,
-      reach = Math.sqrt(Math.max(0, cyl.r ** 2 - d ** 2));
-    for (let j = i; ; j = (j + 1) % path.length) {
-      const p = points[j], fromAxis = (p[0] - c[0]) * nx + (p[1] - c[1]) * ny,
+      reach = Math.sqrt(Math.max(0, r ** 2 - d ** 2));
+    for (const p of [a, b]) {
+      const fromAxis = (p[0] - c[0]) * nx + (p[1] - c[1]) * ny,
         shift = Math.sign(fromAxis) * reach - fromAxis;
-      points[j] = [p[0] + nx * shift, p[1] + ny * shift];
-      if (j === end) break;
+      p[0] += nx * shift;
+      p[1] += ny * shift;
     }
+    return { kind: 'line', a, b };
   }
-  return { points, approximate };
+  return null;
 }
 
 function ringOf(path, project, half) {
-  const { points, approximate } = cylinderSides(path, project, half),
-    lines = points.map((a, i) => ({ kind: 'line', a, b: points[(i + 1) % points.length] })),
-    cylinder = path[0].face?.cyl, normal = half.n;
+  const cylinder = path[0].face?.cyl, normal = half.n;
   if (cylinder && Math.abs(dot(normal, cylinder.dir)) > 1 - 1e-12) {
     const c = project(cylinder.p), r = cylinder.r;
     if (path.every(({ face }) => {
       const f = face?.cyl;
       return f === cylinder || (f && Math.abs(f.r - r) < 1e-7 && Math.abs(dot(normal, f.dir)) > 1 - 1e-12 && distance(project(f.p), c) < 1e-7);
-    }) && pointInLoop(c, lines)) {
+    }) && pointInLoop(c, path.map(({ a, b }) => ({ kind: 'line', a: a.p, b: b.p })))) {
       return { pieces: [{ kind: 'circle', c, r }], area: Math.PI * r * r, length: TAU * r, approximate: false };
     }
   }
-  const pieces = simplifyChain(lines);
+  // Start at a face boundary so each run is contiguous, including one across the seam.
+  const start = path.findIndex((e, i) => e.face !== path.at(i - 1).face);
+  if (start > 0) path = path.slice(start).concat(path.slice(0, start));
+  const points = path.map(({ a }) => [...a.p]), chain = [];
+  points.push(points[0]);
+  let approximate = false;
+  for (let i = 0; i < path.length;) {
+    const face = path[i].face;
+    let end = i + 1;
+    while (end < path.length && path[end].face === face) end++;
+    const piece = face?.cyl && cylinderPiece(face.cyl, project, half, points, i, end, path.at(i - 1).face, path[end % path.length].face);
+    if (piece) chain.push(piece);
+    else {
+      if (face && !face.plane) approximate = true;
+      for (let j = i; j < end; j++) chain.push({ kind: 'line', a: points[j], b: points[j + 1] });
+    }
+    i = end;
+  }
+  const pieces = simplifyChain(chain);
   return {
     pieces,
     area: Math.abs(loopArea(pieces)),
-    length: pieces.reduce((n, p) => n + distance(p.a, p.b), 0),
+    length: pieces.reduce((n, p) => n + (p.kind === 'line' ? distance(p.a, p.b) : p.r * Math.abs(pieceSweep(p))), 0),
     approximate,
   };
 }

@@ -19,10 +19,12 @@ LAYOUT = """(() => {
     bar = el('#sectionbar'), v = box(el('#viewport')), b = box(bar), bad = [],
     room = parseFloat(getComputedStyle(el('#viewport')).getPropertyValue('--section'));
   if (!b.width || b.left < v.left || b.right > v.right + 1 || b.bottom > v.bottom || bar.scrollWidth > bar.clientWidth + 1 ||
-      document.documentElement.scrollWidth > innerWidth || Math.abs(room - b.height - 8) > 1) bad.push(['bounds', b, room]);
+      document.documentElement.scrollWidth > innerWidth ||
+      Math.abs(room - b.height - parseFloat(getComputedStyle(bar).marginBottom)) > 1) bad.push(['bounds', b, room]);
   for (const e of bar.querySelectorAll('button, input, output')) {
     const r = box(e), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-    if ((e.type === 'range' && r.width < 40) || r.width < 8 || r.left < b.left || r.right > b.right + 1 ||
+    if ((e.type === 'range' && (r.width < 40 || r.height < 24)) || (e.tagName === 'BUTTON' && r.width < 24) ||
+        r.width < 8 || r.left < b.left || r.right > b.right + 1 ||
         r.top < b.top || r.bottom > b.bottom + 1 || !e.contains(hit)) bad.push([e.id || e.textContent, r]);
   }
   for (const s of ['#explodebar', '#overhangbar', '#jointbar', '#context-note', '#example-note']) {
@@ -73,9 +75,15 @@ def run(p, url):
             if w in (1440, 390, 844):
                 p.screenshot(SHOTS / f'e2e_section_{tag}.png')
                 press('#explode')
-                p.js("""(() => {const e = document.querySelector('#explode-slider'); e.value = 90; e.dispatchEvent(new Event('input',{bubbles:true}))})()""")
+                p.js("""(() => {const e = document.querySelector('#explode-slider'); e.value = 100; e.dispatchEvent(new Event('input',{bubbles:true}))})()""")
                 layout('explode ' + tag)
                 assert call('inspect_section') == original
+                if w == 1440:
+                    call('set_section', plane='XY')
+                    lo, hi = p.js('(() => {const s = document.querySelector("#section-slider"); return [+s.min, +s.max]})()')
+                    assert lo < -200 and hi > 300, (lo, hi)
+                    call('set_section', **original['section'])
+                    assert call('inspect_section') == original
                 press('#overhangs')
                 layout('overhangs ' + tag)
                 press('#overhangs')
@@ -85,12 +93,13 @@ def run(p, url):
     size(1440, 900)
     press('#joints')
     p.click('#joint-play')
-    p.wait('corecad.animation?.playing')
-    time.sleep(.45)
+    p.wait('corecad.animation?.playing && corecad.animation.moved && corecad.animation.value > 65 && '
+           'document.querySelector("#section-summary").ariaLive === "off"')
     p.click('#joint-play')
     p.wait('!corecad.animation.playing')
     paused = call('inspect_section')
-    assert paused != original and paused['section'] == original['section']
+    assert paused != original and paused['section'] == original['section'], (paused, p.js('corecad.animation'))
+    assert p.js('document.querySelector("#section-summary").ariaLive') == 'polite'
     area = paused['area_mm2']
     amount = f'{area / 100 if area >= 10000 else area:.2f}'.rstrip('0').rstrip('.')
     assert amount in summary(), (summary(), area)
@@ -123,23 +132,38 @@ def run(p, url):
     p.drag(x + w / 2, y + h / 2, x + w - 3, y + h / 2)
     assert p.js('slider === document.querySelector("#section-slider") && +slider.value > 12')
     assert summary() == 'No cut' and p.js('document.querySelectorAll("#sectionbar button:disabled").length') == 2, summary()
+    # A position entered outside the part extends the range. Keep that scale until pointerup.
+    call('set_section', plane='XY', at=100)
+    p.move(x + w - 8, y + h / 2)
+    p.down()
+    values = []
+    for dx in (0, 1, 0, 1, 0):
+        p.move(x + w * .87 + dx, y + h / 2, buttons=1)
+        values.append(p.js('+slider.value'))
+        assert p.js('+slider.max === 100 && document.querySelector("#section-summary").ariaLive === "off"')
+    p.up()
+    assert min(values) > 80 and max(values) - min(values) <= 2 and p.js('+slider.max < 100'), values
     p.js('document.querySelector("#section-at").select()')
     p.call('Input.insertText', text='25/4')
     p.key('Enter')
     assert call('inspect_section')['section']['at'] == 6.25 and '2321.46' in summary()
     assert p.js('document.querySelector("#sectionbar button:disabled") === null')
-    print('PASS all planes, Flip, slider drag, No cut and typed position')
+    print('PASS all planes, Flip, slider drag inside and outside, No cut and typed position')
 
     with tempfile.TemporaryDirectory() as folder:
         p.call('Browser.setDownloadBehavior', behavior='allow', downloadPath=folder)
-        for fmt in ('dxf', 'svg'):
+        def download(fmt, suffix):
             p.click(f'[data-action=section-{fmt}]')
-            path = Path(folder) / ('Cut plate-section-XY-6.25mm.' + fmt)
+            path = Path(folder) / f'Cut plate-section-{suffix}mm.{fmt}'
             end = time.time() + 10
             while not path.is_file() and time.time() < end:
                 time.sleep(.05)
             text = path.read_bytes().decode('utf-8')
             assert text == call('export', format=fmt, section={})['text']
+            return text
+
+        for fmt in ('dxf', 'svg'):
+            text = download(fmt, 'XY-6.25')
             if fmt == 'dxf':
                 d = parse_dxf(text)
                 assert d['header']['$INSUNITS'][70] == 4
@@ -152,6 +176,12 @@ def run(p, url):
                 assert s['hole_circles'][0].attrib == dict(cx='45', cy='20', r='5')
                 assert s['outer_paths'][0].get('d').endswith('Z')
                 assert text.index('id="HOLES"') < text.index('id="OUTER"')
+        # The field commits on mousedown. The same button must still be there on mouseup.
+        call('set_section', plane='XZ', at=0)
+        p.js('document.querySelector("#section-at").select()')
+        p.type('5/3')
+        download('dxf', 'XZ-1.667')
+        call('set_section', plane='XY', at=6.25)
     assert before == call('get_document') and stl == call('export', format='stl')['base64']
     call('undo')
     assert len(call('get_document')['features']) == len(before['features']) - 1

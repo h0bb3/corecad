@@ -265,6 +265,8 @@ let measureOn = pref('measure', true), // sizes where the mouse rests or clicks
 let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip } (view/section.js)
   xray = false, // the solids drawn see-through
   sectionDrag = null, // the arrow on the cut, while it is dragged: { s0, at0, anchor, dir, sign }
+  sectionPointer = null, // keep the range fixed under this pointer until release
+  sectionMeasuredAt = -Infinity,
   sectionHot = false, // the mouse is on that arrow
   alone = null, // one part shown by itself (setAlone): { part, opened, known, camera, section }
   aloneChanged = false, // another part is alone, or none, since the picture was last made
@@ -1049,7 +1051,7 @@ function frameUnderBars() {
   const { w, h } = view.vp,
     { left, right, top, bottom } = freeOfBars(),
     corners = cornersOf(shownBoxes());
-  if (!corners.length || bottom - top < (orientations ? 70 : 100)) return;
+  if (!corners.length || bottom - top < (orientations || section ? 70 : 100)) return;
   const before = view.view,
     [[x0, x1], [y0, y1]] = outlineOf(corners, before);
   if (x0 < 0 || x1 > w || y0 < 0 || y1 > h || (x0 >= left && y0 >= top && y1 <= bottom)) return;
@@ -1081,6 +1083,7 @@ function shownCentre() {
  */
 function setSection(next) {
   section = next ? resolveSection(next, sectionSolids()) : null;
+  if (!section) sectionPointer = null;
   sectionDrag = null;
   clearSurfaceHover(); // the surface it was read on may be the side that is cut away
   view.section(section ? halfSpace(section) : null);
@@ -2118,24 +2121,18 @@ function planeForView() {
   for (const plane of ['YZ', 'XY']) if (back[SECTION_PLANES[plane]] > back[SECTION_PLANES[best]] + 0.05) best = plane;
   return best;
 }
-// The same pose for the controls, the reading and both commands. Explode moves only the picture.
+// The reading and both commands use the same pose. Explode extends the slider's reach only.
 const sectionSolids = () => shownScene(store.state.build?.bodies ?? [], viewDoc());
 function measureSectionBar() {
-  const h = id('sectionbar').offsetHeight;
-  id('viewport').style.setProperty('--section', h ? `${h + 8}px` : '0px');
+  const bar = id('sectionbar'), h = bar.offsetHeight;
+  id('viewport').style.setProperty('--section', h ? `${h + parseFloat(getComputedStyle(bar).marginBottom)}px` : '0px');
 }
 
 function renderSectionBar() {
   const bar = id('sectionbar');
   bar.hidden = !section || !!editor;
   if (bar.hidden) return;
-  const solids = sectionSolids(),
-    reach = reachAlong(section.plane, solids.map((b) => Mat.box(b.matrix, b.bbox))) ?? [-50, 50],
-    room = Math.max(1, (reach[1] - reach[0]) * 0.05),
-    lo = Math.min(Math.floor(reach[0] - room), Math.floor(section.at)),
-    hi = Math.max(Math.ceil(reach[1] + room), Math.ceil(section.at)),
-    step = [0.01, 0.05, 0.1, 0.5, 1, 5, 10].find((s) => (hi - lo) / s <= 400) ?? 10,
-    axis = sectionAxis(section);
+  const solids = sectionSolids();
   // Keep the controls through drags and typed changes, even when the reach or the answer changes.
   setHTML(
     'sectionbar',
@@ -2152,16 +2149,27 @@ function renderSectionBar() {
     b.classList.toggle('on', on);
     b.setAttribute('aria-pressed', String(on));
   }
-  id('section-axis').textContent = axis + ' =';
-  Object.assign(id('section-slider'), { min: lo, max: hi, step, value: section.at });
+  id('section-axis').textContent = sectionAxis(section) + ' =';
+  if (sectionPointer === null) {
+    const boxes = solids.map((b) => Mat.box(b.matrix, b.bbox));
+    if (explode !== null) boxes.push(...shownBoxes());
+    const reach = reachAlong(section.plane, boxes) ?? [-50, 50],
+      room = Math.max(1, (reach[1] - reach[0]) * 0.05),
+      lo = Math.min(Math.floor(reach[0] - room), Math.floor(section.at)),
+      hi = Math.max(Math.ceil(reach[1] + room), Math.ceil(section.at)),
+      step = [0.01, 0.05, 0.1, 0.5, 1, 5, 10].find((s) => (hi - lo) / s <= 400) ?? 10;
+    Object.assign(id('section-slider'), { min: lo, max: hi, step, value: section.at });
+  }
   if (document.activeElement !== id('section-at')) id('section-at').value = fmt(section.at);
   renderSectionResult(solids);
 }
 
 function renderSectionResult(solids) {
+  sectionMeasuredAt = performance.now();
   const r = analyzeSection(solids, section),
     summary = id('section-summary'),
     empty = r.incomplete || !r.loops;
+  summary.setAttribute('aria-live', anim?.playing || sectionDrag || sectionPointer !== null ? 'off' : 'polite');
   for (const b of id('sectionbar').querySelectorAll('.section-result button')) b.disabled = empty;
   if (empty) {
     summary.textContent = r.incomplete ? 'Open contour' : 'No cut';
@@ -2177,6 +2185,17 @@ function renderSectionResult(solids) {
   if (summary.lastChild.textContent !== size) summary.lastChild.textContent = size;
   summary.title = `${fmt(r.area_mm2)} mm² (${fmt(r.area_mm2 / 100)} cm²) · ${r.outer} outer · ${r.holes} holes. Visible solids counted separately in the assembled pose.${r.approximate ? ' Curved cuts follow the display mesh.' : ''}`;
 }
+id('sectionbar').addEventListener('pointerdown', (e) => {
+  if (e.target.id === 'section-slider' && e.button === 0 && e.isPrimary) sectionPointer = e.pointerId;
+});
+function releaseSectionSlider(e) {
+  if (sectionPointer === null || (e.type !== 'blur' && e.pointerId !== sectionPointer)) return;
+  sectionPointer = null;
+  renderSectionBar();
+}
+window.addEventListener('pointerup', releaseSectionSlider, true);
+window.addEventListener('pointercancel', releaseSectionSlider, true);
+window.addEventListener('blur', releaseSectionSlider);
 id('sectionbar').addEventListener('input', (e) => {
   if (e.target.id === 'section-slider' && section) setSection({ ...section, at: +e.target.value });
 });
@@ -2225,6 +2244,7 @@ function dragSection(p, e) {
 function dropSection() {
   if (!sectionDrag) return;
   sectionDrag = null;
+  renderSectionBar();
   view.dirty();
 }
 function drawSectionArrow(ctx) {
@@ -2407,7 +2427,7 @@ function framePrintbed() {
   const before = printbedCamera && view.view === printbedCamera.after ? printbedCamera.before : view.view;
   view.fit([[printbed.lo, printbed.hi], ...shownBoxes()]);
   const free = freeOfBars();
-  if (smallView.matches && orientations && free.bottom - free.top >= 70) {
+  if (smallView.matches && (orientations || section) && free.bottom - free.top >= 70) {
     view.view = frameWithin(cornersOf([[printbed.lo, printbed.hi], ...shownBoxes()]), free, view.view);
     printbedCamera = { before, after: view.view };
     return;
@@ -2672,6 +2692,7 @@ function animTick(now) {
   updateJointBarControls(anim.partId, anim.doc);
   if (res.stopped) {
     if (anim.problem) toast(anim.problem);
+    if (section) renderSectionBar();
     refreshOrientations();
     return;
   }
@@ -2705,6 +2726,7 @@ function pauseAnimation() {
   animLast = 0;
   anim = { ...anim, playing: false };
   updateJointBarControls(anim.partId, anim.doc);
+  if (section) renderSectionBar();
   refreshOrientations();
   if (interference) renderInterferenceBar();
   if (clearance) renderClearanceBar();
@@ -3173,7 +3195,8 @@ function refreshScene({ animating = false } = {}) {
     const shown = sceneFor(b?.bodies, d),
       originM = selectedPart && !editor ? worldOf(d).get(selectedPart) : null;
     view.setBodies(shown, null, shown, []);
-    if (section) renderSectionResult(raw);
+    // Sample the readout during playback. A drag, command or pause still measures the exact pose.
+    if (section && performance.now() - sectionMeasuredAt >= 200) renderSectionResult(raw);
     if (overhang && !editor && !openSheet) {
       measureOverhangs(raw, { animating });
       renderOverhangBar();

@@ -463,7 +463,7 @@ export const TOOLS = [
   tool('set_view', 'Turns the camera to a standard view and fits the model in the picture.', { view: str('The view. Left out: the camera stays turned as it is.', { enum: VIEWS }), fit: bool('Fit the model (default true).') }),
   tool(
     'inspect_section',
-    'Measure the cross section of visible solids without moving the cut. Give a plane or use the active section. Returns area_mm2, perimeter_mm including holes, loop counts (loops, outer, holes), width_mm and height_mm along the named axes, and parts. Solids count separately. Uses the displayed pose without Explode offsets. Curved cuts follow the mesh (approximate) except full circles across cylinders. Export with format "dxf" or "svg" and section.',
+    'Measure the cross section of visible solids without moving the cut. Give a plane or use the active section. Returns area_mm2, perimeter_mm including holes, loop counts (loops, outer, holes), width_mm and height_mm along the named axes, and parts. Solids count separately. Uses the displayed pose without Explode offsets. Circles and supported arcs use cylinder radii. Other curved cuts follow the mesh (approximate). Export with format "dxf" or "svg" and section.',
     SECTION_ARGS
   ),
   tool(

@@ -2067,8 +2067,13 @@ main {
 #viewport.one-alone {
   --alone: 38px;
 }
+#sectionbar {
+  width: 1040px;
+  margin-bottom: 8px;
+}
 .section-result {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 3px;
   padding-left: 9px;
@@ -2078,6 +2083,7 @@ main {
 }
 #section-summary {
   display: flex;
+  flex: 1; /* keep the export buttons still when the position field commits on mousedown */
   flex-wrap: wrap;
   gap: 1px 14px;
   margin-right: 6px;
@@ -2114,9 +2120,6 @@ main {
     padding-left: 4px;
     margin-left: 0;
     border-left: 0;
-  }
-  #section-summary {
-    flex: 1;
   }
 }
 #viewport.exploding {
@@ -3781,7 +3784,8 @@ main {
   #sectionbar:not([hidden]) {
     display: grid;
     grid-template-columns: repeat(3, auto) 1fr 306px;
-    padding-block: 1px;
+    padding-block: 0;
+    margin-bottom: 2px; /* leave room for the touch targets when several bars are stacked */
     row-gap: 0;
   }
   #sectionbar .section-plane {
@@ -3793,15 +3797,19 @@ main {
   }
   #sectionbar .bar-field input {
     width: 44px;
+    padding: 2px 3px;
+    min-height: 24px;
   }
   #sectionbar button {
-    padding-inline: 3px;
+    padding: 3px 4px;
+    min-width: 24px;
+    min-height: 24px;
   }
   #section-slider {
     grid-area: 2 / 1 / 3 / 5;
     width: calc(100% - 8px);
     padding: 0;
-    height: 12px;
+    height: 24px;
   }
   .section-result {
     grid-area: 1 / 5 / 3 / 6;
