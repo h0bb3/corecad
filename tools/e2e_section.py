@@ -63,7 +63,7 @@ def run(p, url):
     assert original['area_mm2'] > 0 and 'cm²' in summary() and 'loops' in summary(), original
     for theme in ('light', 'dark'):
         p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': theme}])
-        for w, h in ((1440, 900), (390, 844), (844, 390), (770, 390), (568, 320), (320, 844)):
+        for w, h in ((1440, 900), (390, 844), (844, 390), (1001, 500), (770, 390), (568, 320), (320, 844)):
             size(w, h)
             press('[data-action="fit"]')
             p.js('document.getElementById("toast").hidden = true')
@@ -91,6 +91,9 @@ def run(p, url):
     print('PASS Section, Explode and Overhangs, all sizes and both themes')
 
     size(1440, 900)
+    # Across the moving mechanism, not along its motion where area can stay constant.
+    call('set_section', plane='YZ', at=8)
+    resting = call('inspect_section')
     press('#joints')
     p.click('#joint-play')
     p.wait('corecad.animation?.playing && corecad.animation.moved && corecad.animation.value > 65 && '
@@ -98,14 +101,30 @@ def run(p, url):
     p.click('#joint-play')
     p.wait('!corecad.animation.playing')
     paused = call('inspect_section')
-    assert paused != original and paused['section'] == original['section'], (paused, p.js('corecad.animation'))
+    assert abs(paused['area_mm2'] - resting['area_mm2']) > 1 and paused['section'] == resting['section'], (paused, p.js('corecad.animation'))
     assert p.js('document.querySelector("#section-summary").ariaLive') == 'polite'
     area = paused['area_mm2']
     amount = f'{area / 100 if area >= 10000 else area:.2f}'.rstrip('0').rstrip('.')
     assert amount in summary(), (summary(), area)
     p.click('#joint-reset')
-    assert call('inspect_section') == original
+    assert call('inspect_section') == resting
     print('PASS the measurement follows the paused pose, reset restores the original')
+
+    # The cut grazes two bores. Both mesh edges of each can lie on one side of the true axis.
+    base = next(row['part'] for row in original['parts'] if row['name'] == 'Base')
+    press(f'[data-part="{base}"] .tree-name')
+    press('#browser-actions [data-action=alone]')
+    for flip in (False, True):
+        call('set_section', plane='XZ', at=36.495, flip=flip)
+        cut = call('inspect_section')
+        assert cut['approximate'] and '≈' in summary() and 1190 < cut['area_mm2'] < 1198, cut
+        assert (cut['outer'], cut['holes']) == (3, 0) and len(cut['parts']) == 1, cut
+        dxf = parse_dxf(call('export', format='dxf', section={})['text'])
+        svg = parse_svg(call('export', format='svg', section={})['text'])
+        assert [e[8] for e in dxf['entities']] == ['OUTER'] * 12
+        assert len(svg['outer_paths']) == 3 and not svg['hole_paths']
+    assert call('inspect_section', at=36.499)['approximate']
+    print('PASS near-tangent bores keep three outer contours and no hole in both files')
     assert not p.js('sectionErrors'), p.js('sectionErrors')
 
     p.goto(url + '?test=1')

@@ -221,6 +221,11 @@ function faceIndex(mesh) {
   return byTriangle.get(mesh);
 }
 
+// The display mesh allows 0.025 mm of sag (kernel/topo.js). Close to a tangent both
+// intersections can be on the same side of the projected axis, or absent altogether.
+const TANGENT_MARGIN = 0.03;
+const cylinderDepth = (cyl, half) => cyl.r - Math.abs(dot(half.n, cyl.p) - half.d);
+
 // One run on a cylindrical face between two planes. Its endpoints are shared with the
 // adjoining lines, so correcting the mesh chord leaves the contour closed.
 function cylinderPiece(cyl, project, half, points, i, end, before, after) {
@@ -247,10 +252,11 @@ function cylinderPiece(cyl, project, half, points, i, end, before, after) {
   }
   if (alignment < 1e-10 && adjacent.every((d) => d > 1 - 1e-12)) {
     // A lengthwise cut between square ends. Even on a diameter the mesh line can lie too far in.
+    const depth = cylinderDepth(cyl, half);
+    if (depth < TANGENT_MARGIN) return null; // keep the distinct mesh edges, never snap both to one wall
     const q = project(cyl.p.map((x, j) => x + cyl.dir[j])),
       nx = c[1] - q[1], ny = q[0] - c[0],
-      d = dot(half.n, cyl.p) - half.d,
-      reach = Math.sqrt(Math.max(0, r ** 2 - d ** 2));
+      reach = Math.sqrt(depth * (2 * r - depth));
     for (const p of [a, b]) {
       const fromAxis = (p[0] - c[0]) * nx + (p[1] - c[1]) * ny,
         shift = Math.sign(fromAxis) * reach - fromAxis;
@@ -301,9 +307,8 @@ function ringOf(path, project, half) {
 }
 
 /** Join the segments in linear time. Each solid is separate, even where two parts touch. */
-function ringsOf({ mesh, matrix = Mat.IDENTITY }, half, u, v) {
-  const own = halfSpaceIn(half, matrix),
-    triangles = [],
+function ringsOf({ mesh, matrix = Mat.IDENTITY }, own, u, v) {
+  const triangles = [],
     outline = cutOutline(mesh, own, triangles),
     faces = faceIndex(mesh),
     project = (p) => {
@@ -371,11 +376,18 @@ export function analyzeSection(bodies, section) {
     total = totals(), parts = new Map(), contours = [];
   let approximate = false, incomplete = false;
   for (const body of bodies) {
-    const rings = ringsOf(body, half, u, v);
+    const own = halfSpaceIn(half, body.matrix),
+      rings = ringsOf(body, own, u, v);
     if (!rings) {
       incomplete = true;
       continue;
     }
+    // A very thin sliver can miss all facets. Flag that uncertainty even without a segment.
+    if (!approximate && body.mesh.faces?.some(({ cyl }) => {
+      if (!cyl || Math.abs(dot(own.n, cyl.dir)) >= 1e-10) return false;
+      const depth = cylinderDepth(cyl, own);
+      return depth > 0 && depth < TANGENT_MARGIN;
+    })) approximate = true;
     if (!rings.length) continue;
     if (!parts.has(body.part)) parts.set(body.part, { part: body.part, ...totals() });
     const row = parts.get(body.part);

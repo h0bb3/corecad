@@ -987,8 +987,10 @@ the page (Section and X-ray in the view bar) and for an agent:
   Explode offsets never apply. The cloud uses the project's pose.
   Whole circles and rounded corners across cylinders use their exact radii
   when the endpoints are known. Straight cuts along a cylinder between
-  square ends use its exact radius too. When `approximate`
-  is true some curves follow the display mesh. An empty cut returns zeros
+  square ends use its exact radius too, except near tangency. When
+  `approximate` is true the cut may depend on the display mesh. Very
+  close to a tangent a thin strip or gap can fall between the mesh and
+  the true surface, even on an empty cut. An empty cut returns zeros
   and an empty parts list. An open contour gives an error.
 - To get the same outlines at 1:1 in mm, pass the section to `export`.
   A cut with no material cannot be exported.

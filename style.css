@@ -3765,6 +3765,7 @@ main {
   }
   #sectionbar button {
     padding-inline: 5px;
+    min-width: 24px;
   }
   #section-slider {
     margin-inline: 4px;
@@ -3802,7 +3803,6 @@ main {
   }
   #sectionbar button {
     padding: 3px 4px;
-    min-width: 24px;
     min-height: 24px;
   }
   #section-slider {

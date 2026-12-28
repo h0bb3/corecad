@@ -2173,7 +2173,9 @@ function renderSectionResult(solids) {
   for (const b of id('sectionbar').querySelectorAll('.section-result button')) b.disabled = empty;
   if (empty) {
     summary.textContent = r.incomplete ? 'Open contour' : 'No cut';
-    summary.title = r.incomplete ? 'Move the cut slightly to get a closed contour.' : 'Move the cut through a solid to measure or export it.';
+    summary.title = r.incomplete ? 'Move the cut slightly to get a closed contour.' : r.approximate
+      ? 'No outline on the display mesh. Move slightly away from the tangent and try again.'
+      : 'Move the cut through a solid to measure or export it.';
     return;
   }
   const value = (n) => (n > 0 && n < 0.005 ? '<0.005' : fmt(n, 2)),

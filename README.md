@@ -212,6 +212,8 @@ see [bridge/README.md](bridge/README.md), "The store".
   **Show alone** isolates a part for measuring and cutting. Solids count
   separately, so check for overlapping outlines before sending a file to a
   cutter. An ≈ marks a cut with curves approximated by the display mesh.
+  Very close to a tangent the mesh can miss a thin strip of material or a
+  gap. Move the cut away from the tangent before relying on the outline.
 - The cut through each part is filled in with its colour, darker. A face
   that lies exactly in the plane of the cut is whole when its part is in
   the half that stays, and gone with a part that is taken away. What the
