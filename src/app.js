@@ -1797,6 +1797,7 @@ id('clearance-mm').addEventListener('keydown', (e) => {
 function clearHolesState() {
   if (!holes) return false;
   holes = null;
+  holesMarked = { key: '', meshes: [] }; // holds on to no mesh of a project that is closed
   view.holes(null);
   renderToggles();
   renderHolesBar();
@@ -1827,14 +1828,20 @@ function measureHoles() {
   if (active?.group && !res.groups.some((g) => g.key === active.group)) active = null;
   if (active?.hole) {
     // faces are numbered anew when the solid is built again: then the hole is the one of that size in the same place
-    const near = (h) => h.body === was.body && Math.abs(h.diameter - was.diameter) < 1e-3 && Math.hypot(...h.local.a.map((v, i) => v - was.local.a[i])) < 1e-3,
-      now = was && (res.holes.find(near) ?? res.holes.find((h) => h.id === was.id && Math.abs(h.diameter - was.diameter) < 1e-3));
+    // (never the one that has got its number, which may be another hole)
+    // A part that is turned over may have the ends of a through hole change places: which is the first is a matter of up.
+    const at = (p, q) => Math.hypot(...p.map((v, i) => v - q[i])) < 1e-3,
+      now =
+        was &&
+        res.holes.find(
+          (h) => h.body === was.body && Math.abs(h.diameter - was.diameter) < 1e-3 && (at(h.local.a, was.local.a) || (h.through && at(h.local.a, was.local.b) && at(h.local.b, was.local.a)))
+        );
     active = now ? { hole: now.id } : null;
   }
   holes = { part, active, res };
   markHoles();
 }
-let holesMarked = ''; // what markHoles() last gave the view
+let holesMarked = { key: '', meshes: [] }; // what markHoles() last gave the view
 function markHoles() {
   const chosen = chosenHoles(),
     solids = new Map(view.pickBodies.map((b) => [b.id, b])),
@@ -1842,10 +1849,12 @@ function markHoles() {
       const b = solids.get(h.body);
       return b ? [{ body: h.body, mesh: b.mesh, faces: h.marked, ...h.local, ...(chosen.length === 1 ? { text: sizeText(h) } : {}) }] : [];
     }),
-    // the view keeps its buffers while the same walls of the same solids are marked, as when a part is dragged
-    now = JSON.stringify([!!chosen.length, marks.map(({ mesh, ...m }) => [m, solids.get(m.body).key])]);
-  if (now === holesMarked && view.holesShown) return;
-  holesMarked = now;
+    // the view keeps its buffers while the same walls of the same meshes are marked, as when a part is dragged; a
+    // rebuild gives new meshes, also of solids it did not change
+    key = JSON.stringify([!!chosen.length, marks.map(({ mesh, ...m }) => m)]),
+    meshes = marks.map((m) => m.mesh);
+  if (view.holesShown && key === holesMarked.key && meshes.every((m, i) => m === holesMarked.meshes[i])) return;
+  holesMarked = { key, meshes };
   view.holes({ chosen: !!chosen.length, marks });
 }
 /** Opens Holes, for everything in the picture or for one part or group; null closes it. Answers whether it is open. */
@@ -1880,7 +1889,8 @@ function frameHoles() {
       return b ? [{ a: in3d(h.local.a), b: in3d(h.local.b), r: h.local.r }] : [];
     });
   if (!at.length) return;
-  const ours = barCamera && view.view === barCamera.after; // on a small screen Done gives the camera from before back
+  // on a small screen Done gives the camera from before back, also when opening the card did not move it
+  const before = barCamera ? (view.view === barCamera.after ? barCamera.before : null) : smallView.matches ? view.view : null;
   if (section) {
     const left = at.filter(({ a, b }) => keptOf(a, b, halfSpace(section))).length;
     if (!left) {
@@ -1903,7 +1913,7 @@ function frameHoles() {
     if (w - right > 200) view.view = frameWithin(corners, { left: right + 40, right: w - 40, top: bar.offsetTop + 30, bottom: h - 40 }, view.view);
     else if (h - under > 100) view.view = frameWithin(corners, { left: 40, right: w - 40, top: under + 30, bottom: h - 30 }, view.view);
   }
-  if (ours) barCamera = { ...barCamera, after: view.view, detail: true };
+  if (before) barCamera = { before, after: view.view, detail: true };
 }
 /** The card of Holes: each size once, and under the one that is chosen its holes. */
 function renderHolesBar() {

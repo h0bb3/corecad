@@ -551,6 +551,8 @@ const { groups, holes } = (await corecad.run('inspect_holes', { part: 'Base' }))
 - `diameter_mm` is the narrowest step. `depth_mm` is the whole hole, without
   the point of a drill. `center` is halfway down the axis, `entry` where it
   opens and `direction` points into the material.
+- `groups` puts through holes of one kind together whatever their length: a
+  depth they do not share is `null` there, and its lengths are to 0.01 mm.
 - `reference` is the nearest usual metric tap drill (coarse) or clearance
   hole, M2 to M10, or null. It is a hint from the diameter only.
 - A modelled thread is one hole, at its crests. Slots, notches and rounded

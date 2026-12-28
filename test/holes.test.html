@@ -83,6 +83,11 @@
     ok(!isoReference(2.5, { diameter: 6.5, depth: 4 }).socket_head, 'no head goes on a tap drill');
   });
 
+  test('a socket head may be knurled, which is wider', () => {
+    ok(!isoReference(3.4, { diameter: 5.6, depth: 3 }).socket_head, 'only a plain M3 head goes in 5.6');
+    ok(isoReference(3.4, { diameter: 5.8, depth: 3 }).socket_head);
+  });
+
   test('axes and boxes', () => {
     eq([axisLabel([0, 0, -1]), axisLabel([1, 0, 0]), axisLabel([0, 1, 1e-9])], ['Z', 'X', 'Y']);
     eq(axisLabel([-Math.SQRT1_2, 0, -Math.SQRT1_2]), '(0.707, 0, 0.707)');
@@ -242,6 +247,141 @@
     const h = only(found());
     eq([h.diameter, h.through], [8, true]);
     near(h.depth, 10, 0.05);
+  });
+
+  test('a floor that goes on into a keyway closes a hole, and closes a hollow at both ends', async () => {
+    const key = (pid, from, to) => solid(pid, [{ type: 'rectangle', center: [0, 5], width: 2, height: 4 }], to - from, { offset: from, operation: 'cut' });
+    await fresh();
+    let pid = await part('Keyed');
+    await plate(pid, 40, 40, 10);
+    await bore(pid, 10, [0, 0], 0, 7);
+    await key(pid, 0, 7);
+    let h = only(found());
+    eq([h.type, h.through, h.depth, h.entry, h.direction], ['blind', false, 7, [0, 0, 0], [0, 0, 1]]);
+    await fresh();
+    pid = await part('Hollow');
+    await plate(pid, 40, 40, 10);
+    await bore(pid, 10, [0, 0], 2, 8);
+    await key(pid, 2, 8);
+    eq(found().holes, []);
+    await fresh();
+    pid = await part('Open');
+    await plate(pid, 40, 40, 10);
+    await bore(pid, 10, [0, 0], 0, 10);
+    await key(pid, 0, 10);
+    h = only(found());
+    eq([h.type, h.depth], ['through', 10]);
+  });
+
+  test('a counterbore with a cone at its foot is as deep either way up', async () => {
+    const outline = [[0, 0], [1.7, 0], [1.7, 6], [3.25, 7.5], [3.25, 10], [0, 10]];
+    for (const up of [false, true]) {
+      await fresh();
+      const pid = await part('Cone');
+      await plate(pid, 30, 30, 10);
+      await turned(pid, 0, outline.map(([x, z]) => [x, up ? 10 - z : z]));
+      const h = only(found());
+      eq([h.type, h.steps, h.reference.socket_head], ['counterbore', [{ diameter: 6.5, depth: 2.5 }, { diameter: 3.4, depth: 7.5 }], undefined], up ? 'mirrored' : 'as drawn');
+    }
+  });
+
+  test('a wide countersink is part of its hole; a groove round a hole is not', async () => {
+    await fresh();
+    let pid = await part('Sink');
+    await plate(pid, 30, 30, 10);
+    await turned(pid, 0, [[0, 0], [1, 0], [1, 7], [4, 10], [0, 10]]);
+    let h = only(found());
+    eq([h.type, h.depth, h.entry, h.countersink], ['countersink', 10, [0, 0, 10], { diameter: 8, depth: 3 }]);
+    await fresh();
+    pid = await part('Groove');
+    await plate(pid, 30, 30, 10);
+    await bore(pid, 10, [0, 0], 0, 10);
+    await solid(pid, [{ type: 'circle', center: [0, 0], diameter: 13 }, { type: 'circle', center: [0, 0], diameter: 11.5 }], 4, { offset: 6, operation: 'cut' });
+    h = only(found());
+    eq([h.diameter, h.depth, h.faces.length], [10, 10, 1]);
+  });
+
+  test('a hollow that a bore opens into is no part of it', async () => {
+    await fresh();
+    let pid = await part('Ball');
+    await plate(pid, 40, 40, 30);
+    const s = await call('add_sketch', { plane: 'XZ', part: pid }),
+      made = await call('add_to_sketch', { sketch: s.id, shapes: [{ type: 'arc', center: [0, 15], from: [0, 5], to: [0, 25] }, { type: 'line', from: [0, 25], to: [0, 5] }] });
+    await call('revolve', { sketch: s.id, axis: made.sketch.entities.find((e) => e.type === 'line').id, operation: 'cut' });
+    await bore(pid, 4, [0, 0], 0, 10);
+    let h = only(found());
+    near(h.depth, 15 - Math.sqrt(96), 0.02, 'to where the ball begins');
+    await fresh();
+    pid = await part('Chamber');
+    await plate(pid, 40, 40, 30);
+    await turned(pid, 0, [[0, 0], [2, 0], [2, 10], [9, 20], [0, 20]]);
+    h = only(found());
+    near(h.depth, 10, 1e-3, 'to where the chamber begins');
+    for (const up of [false, true])
+      for (const [name, outline, depths] of [
+        ['pointed', [[0, 0], [2, 0], [2, 10], [9, 20], [0, 23]], [10]],
+        ['shut', [[0, 4], [2, 4], [2, 10], [9, 20], [0, 20]], []],
+      ]) {
+        await fresh();
+        pid = await part(name);
+        await plate(pid, 40, 40, 30);
+        await turned(pid, 0, outline.map(([x, z]) => [x, up ? 30 - z : z]));
+        const r = found().holes;
+        eq(r.map((x) => [x.diameter, Math.round(x.depth * 1000) / 1000, x.countersink]), depths.map((d) => [4, d, undefined]), `${name}, ${up ? 'mirrored' : 'as drawn'}`);
+      }
+  });
+
+  test('a countersink in a ball, in a dish, and in a ball-shaped hollow', async () => {
+    const ball = async (pid, r, z, operation) => {
+      const s = await call('add_sketch', { plane: 'XZ', part: pid }),
+        made = await call('add_to_sketch', { sketch: s.id, shapes: [{ type: 'arc', center: [0, z], from: [0, z - r], to: [0, z + r] }, { type: 'line', from: [0, z + r], to: [0, z - r] }] });
+      await call('revolve', { sketch: s.id, axis: made.sketch.entities.find((e) => e.type === 'line').id, ...(operation ? { operation } : {}) });
+    };
+    for (const up of [true, false]) {
+      await fresh();
+      const pid = await part('Ball');
+      await ball(pid, 10, 10);
+      await turned(pid, 0, [[0, 12], [2, 12], [2, 17], [8, 23], [0, 23]].map(([x, z]) => [x, up ? z : 20 - z]));
+      const h = only(found());
+      eq([h.type, h.through], ['countersink', false]);
+      near([h.depth, h.countersink.diameter, h.countersink.depth], [7.1144, 8.2288, 2.1144], 0.01);
+    }
+    await fresh();
+    let pid = await part('Dish');
+    await plate(pid, 40, 40, 10);
+    await ball(pid, 20, 25, 'cut');
+    await turned(pid, 0, [[0, -1], [1.5, -1], [1.5, 3], [6, 7.5], [0, 7.5]]);
+    let h = only(found());
+    eq([h.type, h.through], ['countersink', true]);
+    ok(h.countersink.depth > 1.5 && h.depth > 5, holeText(h));
+    await fresh();
+    pid = await part('Inside');
+    await plate(pid, 50, 50, 50);
+    await ball(pid, 15, 25, 'cut');
+    await turned(pid, 0, [[0, -1], [2, -1], [2, 8], [6, 12], [0, 12]]);
+    h = only(found());
+    eq([h.type, h.countersink], ['through', undefined], 'widens into a hollow, not to the outside');
+    near(h.depth, 8, 1e-3);
+  });
+
+  test('a group says only what all its holes share', async () => {
+    const sink = (x, depth) => [[x, 0], [x + 2, 0], [x + 2, 10 - depth], [x + 4, 10], [x, 10]];
+    await fresh();
+    let pid = await part('Sinks');
+    await plate(pid, 60, 30, 10);
+    await turned(pid, -12, sink(-12, 1));
+    await turned(pid, 12, sink(12, 2));
+    eq(found().groups.map((g) => [g.count, g.countersink.depth]).sort((a, b) => a[1] - b[1]), [[1, 1], [1, 2]]);
+    await fresh();
+    for (const [name, high] of [['Low', 10], ['High', 15]]) {
+      pid = await part(name);
+      await plate(pid, 30, 30, high);
+      await bore(pid, 3.4, [0, 0], 0, high);
+      await bore(pid, 6.5, [0, 0], high - 3.5, high);
+    }
+    const g = found().groups;
+    eq(g.map((x) => [x.count, x.depth, x.steps]), [[2, null, [{ diameter: 6.5, depth: 3.5 }, { diameter: 3.4, depth: null }]]]);
+    eq(found().holes.map((h) => h.steps[1].depth).sort((a, b) => a - b), [6.5, 11.5], 'each hole keeps its own');
   });
 
   test('the engine, and a plate with many holes, in good time', async () => {

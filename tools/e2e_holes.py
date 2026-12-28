@@ -296,6 +296,60 @@ def run(p, base=None, part=None, folder=None):
         call('undo'), call('undo')
         settle()
         assert text('#holes-title') == '6 holes · 3 sizes' and state()['chosen']
+        # ---- a rebuild gives new meshes, also of a solid it did not change: the marks go with them
+        pick('Ø 2.5 × 6 mm')
+        marked = blue()
+        call('add_part')
+        settle()
+        p.click('#holes-focus')  # the command frames the model again
+        time.sleep(.2)
+        assert state()['chosen'] and blue() > .9 * marked > 100, ('the mark is still there after a part was added', marked, blue())
+        call('undo')
+        settle()
+        # ---- a hole that goes leaves nothing chosen, not the one that gets its number
+        call('new_document', name='Two')
+        settle()
+        two = call('add_part')['part']['id']
+        cuts = []
+        for shape, more in ((dict(type='rectangle', center=[0, 0], width=60, height=30), {}), (dict(type='circle', center=[-20, 0], diameter=5.5), dict(operation='cut')), (dict(type='circle', center=[20, 0], diameter=5.5), dict(operation='cut'))):
+            s = call('add_sketch', plane='XY', part=two)['id']
+            call('add_to_sketch', sketch=s, shapes=[shape])
+            cuts.append(call('extrude', sketch=s, distance=10, **more)['id'])
+        settle()
+        press('#holes')
+        pick('Ø 5.5 × 10 mm')
+        pick('at (-20, 0, 5)')
+        assert len(state()['chosen']) == 1
+        call('move_part', part=two, rotation=[180, 0, 0])
+        settle()
+        assert len(state()['chosen']) == 1, 'turned over it is the same hole, though its ends have changed places'
+        call('undo')
+        settle()
+        assert [h['center'] for h in state()['holes'] if h['id'] in state()['chosen']] == [[-20, 0, 5]], state()
+        call('edit_feature', id=cuts[1], suppressed=True)
+        settle()
+        assert len(state()['holes']) == 1 and state()['chosen'] == [] and not shown('#holes-focus'), state()
+        call('undo')
+        settle()
+        assert len(state()['holes']) == 2 and state()['chosen'] == []
+        # ---- on a phone Done gives the camera back, also when opening the card did not need to move it
+        press('#holesbar .interference-done')
+        size(390, 844, True)
+        call('set_view', view='top')
+        press('[data-action="fit"]')
+        time.sleep(.3)
+        was = camera()
+        press('#holes')
+        time.sleep(.2)
+        assert camera() == was, 'the plate is clear of the card already'
+        pick('Ø 5.5 × 10 mm')
+        pick('at (-20, 0, 5)')
+        assert camera() != was
+        press('#holesbar .interference-done')
+        time.sleep(.2)
+        assert camera() == was, 'the camera from before the hole was looked at'
+        size(1440, 900)
+        press('#holes')
         # ---- a feature's dialog closes it; no holes, and it says so
         press('[data-action="box"]')
         p.wait('!document.getElementById("panel").hidden', timeout=5)
@@ -315,7 +369,7 @@ def run(p, base=None, part=None, folder=None):
         assert call('inspect_holes')['count'] == 0
         p.click('#holesbar .interference-done')
         off()
-        step('the keyboard; a hole stays chosen through a rebuild, a move and Undo; a dialog closes the card; no holes')
+        step('the keyboard; a hole stays chosen and marked through a rebuild, a move and Undo, and no other takes its place; Done on a phone; a dialog closes the card; no holes')
 
     def layout():
         # ---- on a phone Done gives back the camera from before, also after a hole was framed

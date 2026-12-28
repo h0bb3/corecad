@@ -22,17 +22,17 @@ export const MIN_COUNTERSINK = 1.5;
 
 // ------------------------------------------------------------------ ISO metric references
 /** ISO 273 clearance (fine and medium), ISO 2306 tap drills for coarse threads, and what the head of an
- *  ISO 4762 socket head cap screw needs: its largest diameter, its height, and the widest usual counterbore. */
+ *  ISO 4762 socket head cap screw needs: its largest diameter (knurled, which is wider than a plain one), its height, and the widest usual counterbore. */
 export const ISO_HOLES = Object.freeze(
   [
-    ['M2', 1.6, 2.2, 2.4, 3.8, 2, 4.4],
-    ['M2.5', 2.05, 2.7, 2.9, 4.5, 2.5, 5.5],
-    ['M3', 2.5, 3.2, 3.4, 5.5, 3, 6.5],
-    ['M4', 3.3, 4.3, 4.5, 7, 4, 8],
-    ['M5', 4.2, 5.3, 5.5, 8.5, 5, 10],
-    ['M6', 5, 6.4, 6.6, 10, 6, 11],
-    ['M8', 6.8, 8.4, 9, 13, 8, 15],
-    ['M10', 8.5, 10.5, 11, 16, 10, 18],
+    ['M2', 1.6, 2.2, 2.4, 3.98, 2, 4.4],
+    ['M2.5', 2.05, 2.7, 2.9, 4.68, 2.5, 5.5],
+    ['M3', 2.5, 3.2, 3.4, 5.68, 3, 6.5],
+    ['M4', 3.3, 4.3, 4.5, 7.22, 4, 8],
+    ['M5', 4.2, 5.3, 5.5, 8.72, 5, 10],
+    ['M6', 5, 6.4, 6.6, 10.22, 6, 11],
+    ['M8', 6.8, 8.4, 9, 13.27, 8, 15],
+    ['M10', 8.5, 10.5, 11, 16.27, 10, 18],
   ].map(([thread, tap, close, medium, head, headHeight, bore]) => Object.freeze({ thread, tap, close, medium, head, headHeight, bore }))
 );
 /** How far a diameter may be from the table's and still be called by it. Ø 3 is no clearance for M2.5. */
@@ -96,8 +96,10 @@ function findHoles(mesh) {
     beside[a].push({ face: b, edge: e });
     beside[b].push({ face: a, edge: e });
   }
-  const lines = [];
+  const closed = enclosed(mesh, beside),
+    lines = [];
   for (const i of walls) {
+    if (closed.has(i)) continue;
     const { p, dir } = faces[i].cyl,
       line = lines.find((l) => Math.abs(dot(l.dir, dir)) > PARALLEL && offLine(l.p, l.dir, p) < AXIS_TOL);
     if (line) line.walls.push(i);
@@ -105,6 +107,31 @@ function findHoles(mesh) {
   }
   const pd = buildPickData(mesh);
   return lines.flatMap((line) => holesOnLine(mesh, pd, beside, line));
+}
+
+/** The faces of hollows that open nowhere: each is a shell of its own, whose surface looks in on itself. */
+function enclosed(mesh, beside) {
+  const shell = new Int32Array(beside.length).fill(-1),
+    volumes = [];
+  for (let first = 0; first < beside.length; first++) {
+    if (shell[first] >= 0) continue;
+    const next = [first];
+    shell[first] = volumes.length;
+    while (next.length)
+      for (const { face } of beside[next.pop()])
+        if (shell[face] < 0) {
+          shell[face] = volumes.length;
+          next.push(face);
+        }
+    volumes.push(0);
+  }
+  if (volumes.length < 2) return new Set();
+  const P = mesh.positions,
+    at = (k) => [P[3 * mesh.indices[k]], P[3 * mesh.indices[k] + 1], P[3 * mesh.indices[k] + 2]];
+  shell.forEach((s, f) => {
+    for (let k = mesh.faceTris[2 * f], end = k + mesh.faceTris[2 * f + 1]; k < end; k += 3) volumes[s] += dot(at(k), cross(at(k + 1), at(k + 2)));
+  });
+  return new Set([...shell.keys()].filter((f) => volumes[shell[f]] < 0));
 }
 
 /** How far a face reaches along the axis and away from it. */
@@ -189,7 +216,9 @@ function holesOnLine(mesh, pd, beside, line) {
   const kept = [];
   for (const b of bores) {
     const inner = kept.find((k) => Math.min(k.hi, b.hi) - Math.max(k.lo, b.lo) > (b.hi - b.lo) / 2);
-    if (inner && b.r <= inner.r * MAX_ROOTS) inner.walls.push(...b.walls);
+    if (inner) {
+      if (b.r <= inner.r * MAX_ROOTS && facesAxis(mesh, pd, line, b, inner.r)) inner.walls.push(...b.walls);
+    }
     else if (hollow(mesh, pd, line, b)) kept.push(b);
   }
 
@@ -232,6 +261,54 @@ function hollow(mesh, pd, { p, dir }, { r, lo, hi }) {
     }
   return clear > asked / 2;
 }
+/** Whether a wall looks in on the bore of radius `inner`, as the roots of a thread do; a groove round the bore looks at the ring between. */
+function facesAxis(mesh, pd, { p, dir }, { r, walls }, inner) {
+  let free = 0,
+    asked = 0;
+  for (const f of walls) {
+    const n = mesh.faceTris[2 * f + 1] / 3,
+      step = Math.max(1, Math.floor(n / 24));
+    for (let i = 0; i < n; i += step) {
+      const c = mul([0, 1, 2].reduce((sum, j) => {
+          const v = mesh.indices[mesh.faceTris[2 * f] + 3 * i + j] * 3;
+          return add(sum, [mesh.positions[v], mesh.positions[v + 1], mesh.positions[v + 2]]);
+        }, [0, 0, 0]), 1 / 3),
+        q = sub(c, p),
+        out = sub(q, mul(dir, dot(q, dir))),
+        far = len(out),
+        d = mul(out, -1 / far),
+        off = Math.min(0.01, (r - inner) / 10); // clear of the wall itself
+      asked++;
+      if (!pickFace(mesh, pd, { o: add(c, mul(d, off)), d }, Math.max(0, far - off - 0.9 * inner))) free++;
+    }
+  }
+  return free > asked / 2;
+}
+/**
+ * Whether what lies past the rim of a cone or a rounded edge is a chamber's wall, not the outside. Read beside the rim:
+ * a ball as a whole looks the other way than the place on it where a hole opens.
+ */
+function shuts(mesh, pd, { p, dir }, side, { face, edge }) {
+  const first = mesh.faceTris[2 * face] / 3,
+    lookOf = (tri) => dot(unit(normalOf(mesh, tri)), dir) * side;
+  if (mesh.faces[face].plane) return lookOf(first) < -1e-3;
+  const { c, r } = edge.circle,
+    rim = dot(sub(c, p), dir) * side;
+  let looks = 0,
+    rises = false; // away from the axis it goes on the way the opening goes: a dish, or the wall of a hollow
+  for (let tri = first; tri < first + mesh.faceTris[2 * face + 1] / 3; tri++) {
+    const at = [0, 1, 2].map((j) => {
+      const v = mesh.indices[3 * tri + j] * 3,
+        q = sub([mesh.positions[v], mesh.positions[v + 1], mesh.positions[v + 2]], p),
+        t = dot(q, dir);
+      return { up: t * side - rim, far: len(sub(q, mul(dir, t))) };
+    });
+    if (!at.some((v) => Math.abs(v.up) < 1e-3 && Math.abs(v.far - r) < 1e-3)) continue;
+    looks += lookOf(tri);
+    if (at.some((v) => v.up > 1e-3 && v.far > r + 1e-3)) rises = true;
+  }
+  return looks < -1e-3 || (rises && !!pickFace(mesh, pd, { o: c, d: mul(dir, side) }));
+}
 function normalOf(mesh, tri) {
   const at = [0, 1, 2].map((j) => {
     const v = mesh.indices[3 * tri + j] * 3;
@@ -243,16 +320,27 @@ function normalOf(mesh, tri) {
 /** Whether a hole ends in material past the end of `bore` on `side` (1 or -1): null when open, else where its floor is. */
 function floorOf(mesh, pd, beside, line, bore, side) {
   const { p, dir } = line;
-  // what closes the bore: faces that hang together with it and lie wholly within its width
+  // what closes the bore: faces that hang together with it and lie wholly within its width, and the flat ones beside
+  // these however wide they are (a floor goes on into a keyway): one that is open there has its opening ahead instead
   const caps = new Set(),
     next = [...bore.walls],
-    end = side > 0 ? bore.hi : bore.lo;
+    end = side > 0 ? bore.hi : bore.lo,
+    // A flat floor looks back up the bore, from beyond the middle. The outside that a bore opens on does not, and no
+    // ray is spent on it: a plate with many holes has many triangles.
+    closes = (face) => {
+      const tri = mesh.faceTris[2 * face] / 3,
+        n = unit(normalOf(mesh, tri)),
+        v = mesh.indices[3 * tri] * 3,
+        slope = dot(n, dir);
+      return slope * side < -1e-6 && (dot(n, sub([mesh.positions[v], mesh.positions[v + 1], mesh.positions[v + 2]], p)) / slope - (bore.lo + bore.hi) / 2) * side > 0;
+    };
   while (next.length)
     for (const { face } of beside[next.pop()]) {
-      if (caps.has(face) || bore.walls.includes(face) || mesh.faces[face].cyl?.convex || // a pin across the bore is no floor
-         !liesWithin(mesh, line, face, bore.r * 1.001 + 0.01)) continue;
+      if (caps.has(face) || bore.walls.includes(face) || mesh.faces[face].cyl?.convex) continue; // a pin across the bore is no floor
+      const within = liesWithin(mesh, line, face, bore.r * 1.001 + 0.01);
+      if (mesh.faces[face].plane ? !closes(face) : !within) continue;
       caps.add(face);
-      next.push(face);
+      if (within) next.push(face);
     }
   if (!caps.size) return null;
   const x = unit(cross(dir, Math.abs(dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])),
@@ -273,18 +361,21 @@ function floorOf(mesh, pd, beside, line, bore, side) {
   return flat ? dot(sub(flat.point, p), dir) : end;
 }
 
-/** The cone or rounded edge that widens a bore at its open end: how far it goes and how wide it gets. */
-function mouthOf(mesh, beside, bore, side, { reach, round }) {
+/** The cone or rounded edge that widens a bore at its open end: how far it goes and how wide it gets. A hollow it opens into is none. */
+function mouthOf(mesh, pd, beside, line, bore, side, { reach, round }) {
   const end = side > 0 ? bore.hi : bore.lo;
   let mouth = null;
   for (const w of bore.walls)
     for (const { face, edge } of beside[w]) {
-      if (!round(edge) || ['plane', 'cylinder'].includes(mesh.faces[face].kind)) continue;
+      if (!round(edge) || ['plane', 'cylinder', 'sphere'].includes(mesh.faces[face].kind)) continue;
       const at = reach(face),
         out = side > 0 ? at.hi : at.lo,
         begins = side > 0 ? at.lo : at.hi;
-      if ((out - end) * side < 1e-4 || (begins - end) * side < -1e-3 || at.far <= bore.r || at.far > 3 * bore.r) continue;
-      if (!mouth || (out - mouth.to) * side > 0) mouth = { to: out, r: at.far, cone: mesh.faces[face].kind === 'cone', face };
+      if ((out - end) * side < 1e-4 || (begins - end) * side < -1e-3|| at.far <= bore.r) continue;
+      const cone = mesh.faces[face].kind === 'cone';
+      if (!cone && at.far > 3 * bore.r) continue; // no edge is rounded that much
+      if (beside[face].some((n) => !bore.walls.includes(n.face) && round(n.edge) && shuts(mesh, pd, line, side, n))) continue;
+      if (!mouth || (out - mouth.to) * side > 0) mouth = { to: out, r: at.far, cone, face };
     }
   return mouth;
 }
@@ -294,7 +385,7 @@ function describeHole(mesh, pd, beside, line, steps, tools) {
     last = steps.at(-1),
     floors = [floorOf(mesh, pd, beside, line, first, -1), floorOf(mesh, pd, beside, line, last, 1)];
   if (floors[0] !== null && floors[1] !== null) return null; // a hollow inside the solid
-  const mouths = [floors[0] === null ? mouthOf(mesh, beside, first, -1, tools) : null, floors[1] === null ? mouthOf(mesh, beside, last, 1, tools) : null],
+  const mouths = [floors[0] === null ? mouthOf(mesh, pd, beside, line, first, -1, tools) : null, floors[1] === null ? mouthOf(mesh, pd, beside, line, last, 1, tools) : null],
     t0 = floors[0] ?? mouths[0]?.to ?? first.lo,
     t1 = floors[1] ?? mouths[1]?.to ?? last.hi,
     through = floors[0] === null && floors[1] === null,
@@ -305,8 +396,10 @@ function describeHole(mesh, pd, beside, line, steps, tools) {
     wide = [sinks[0]?.r ?? first.r, sinks[1]?.r ?? last.r],
     // +1: made from the low end, along the axis; -1: from the high end; 0: the ends are alike
     entry = !through ? (floors[1] !== null ? 1 : -1) : Math.abs(wide[0] - wide[1]) < RADIUS_TOL ? 0 : wide[0] > wide[1] ? 1 : -1,
-    // each step reaches to the next one, over the cone or the rounding between them
-    parts = steps.map((s, i) => ({ r: s.r, lo: i ? s.lo : t0, hi: i < steps.length - 1 ? Math.max(s.hi, steps[i + 1].lo) : t1 })),
+    // The cone or the rounding between two steps goes with the narrower one, whichever way round the hole is: the wider
+    // one is as deep as its own wall, and that is what a screw head has.
+    meet = steps.slice(1).map((s, i) => (steps[i].r > s.r ? steps[i].hi : s.lo)),
+    parts = steps.map((s, i) => ({ r: s.r, lo: i ? meet[i - 1] : t0, hi: meet[i] ?? t1 })),
     merged = parts.reduce((all, s) => (all.length && Math.abs(all.at(-1).r - s.r) < RADIUS_TOL ? ((all.at(-1).hi = s.hi), all) : [...all, { ...s }]), []);
   return {
     p: line.p,
@@ -403,7 +496,9 @@ export function analyzeHoles(solids, { partName = (id) => id } = {}) {
   return { holes, groups: groupHoles(holes), solids: count };
 }
 
-/** Holes made the same way, smallest first. Through holes of different length are one group, without a depth. */
+const tidySizes = ({ diameter, depth }) => ({ diameter: tidy(diameter, 2), depth: tidy(depth, 2) });
+/** Holes made the same way, smallest first. Through holes of different length are one group: a depth they do not share is null.
+ *  Its lengths are to 0.01 mm, which is what its holes have in common. */
 export function groupHoles(holes) {
   const groups = new Map();
   for (const h of holes) {
@@ -413,13 +508,25 @@ export function groupHoles(holes) {
       h.through ? 'through' : mm(h.depth),
       ...(h.steps.length > 1 ? h.steps.slice(0, h.through ? -1 : undefined).map((s) => `${mm(s.diameter)}x${mm(s.depth)}`) : []),
       h.steps.length > 1 ? mm(h.steps.at(-1).diameter) : '',
-      h.countersink && h.type === 'countersink' ? mm(h.countersink.diameter) : '',
+      h.countersink ? `${mm(h.countersink.diameter)}x${mm(h.countersink.depth)}` : '',
     ].join('|');
-    if (!groups.has(key)) groups.set(key, { ...h, key, count: 0, holes: [] });
+    if (!groups.has(key)) groups.set(key, {
+        ...h,
+        diameter: tidy(h.diameter, 2),
+        depth: tidy(h.depth, 2),
+        steps: h.steps.map((s) => tidySizes(s)),
+        ...(h.countersink ? { countersink: tidySizes(h.countersink) } : {}),
+        key,
+        count: 0,
+        holes: [],
+      });
     const g = groups.get(key);
     g.count++;
     g.holes.push(h.id);
     if (g.depth !== null && mm(g.depth) !== mm(h.depth)) g.depth = null;
+    g.steps.forEach((s, i) => {
+      if (s.depth !== null && mm(s.depth) !== mm(h.steps[i].depth)) s.depth = null;
+    });
   }
   return [...groups.values()]
     .map(({ key, count, holes: ids, type, through, diameter, depth, steps, countersink, reference }) => {
