@@ -63,6 +63,7 @@ import {
   normalizeOverhangAxis,
   analyzeOverhangs,
   formatOverhangSummary,
+  rankOrientations,
 } from './view/overhang.js';
 import {
   MIN_WALL_MM,
@@ -152,6 +153,7 @@ import {
   formatVolumeMm3,
   formatAreaCm2,
   formatAreaMm2,
+  formatDimMm,
   formatMass,
   formatDensity,
   formatBox,
@@ -268,8 +270,10 @@ let section = null, // the model cut open: { plane: 'XY' | 'XZ' | 'YZ', at, flip
   aloneChanged = false, // another part is alone, or none, since the picture was last made
   explode = null, // exploded view amount 0..100 (null when off; never in document, Undo or CAD exports)
   explodeMap = new Map(), // partId -> [dx, dy, dz] world translation for the current scene
-  overhang = null, // 3D print overhang analysis: { angle: 30..70, axis: '+Z'|'-Z'|'+Y'|'+X' } or null
+  overhang = null, // 3D print overhang analysis: { angle: 30..70, axis: one of OVERHANG_AXES } or null
   overhangResult = null, // last analyzeOverhangs() result for the visible un-exploded scene
+  orientations = null, // Best orientation, the list under Overhangs: rankOrientations() of the same solids, or null while closed
+  rankedAt = 0, // when that was
   thickness = null, // 3D print wall thickness analysis: { minMm: 0.4..5.0 } or null
   thicknessResult = null, // last analyzeThickness() result for the visible un-exploded scene
   thicknessHover = null, // local thickness readout under cursor while Thin walls is active, or null
@@ -986,7 +990,7 @@ function keepClearOfBars() {
     any = checks.includes('1'),
     // a card is measured again when its first answer has made it taller, but not at every later one
     answered = !!(interference ?? clearance) && (barsShown.endsWith('answered') || (interference ?? clearance).status === 'ready'),
-    now = any ? [checks, !!section, explode !== null, !id('jointbar').hidden, !!alone, answered ? 'answered' : ''].join() : '';
+    now = any ? [checks, !!section, explode !== null, !id('jointbar').hidden, !!alone, !!orientations, answered ? 'answered' : ''].join() : '';
   id('viewport').classList.toggle('checking', any);
   if (now === barsShown) return;
   barsShown = now;
@@ -1140,17 +1144,37 @@ id('explodebar').addEventListener('input', (e) => {
 function clearOverhangState() {
   if (!overhang && !overhangResult) return false;
   overhang = null;
-  overhangResult = null;
+  overhangResult = orientations = null;
   view.overhangs(null);
   renderToggles();
   renderOverhangBar();
   return true;
 }
+/** The build volume of the printer chosen in Print bed, while that is open. */
+const openBedSize = () => printbed?.volume ?? null;
+/**
+ * Classifies the solids in the picture (`raw`, where they truly stand), and ranks the directions while the list is open.
+ * That is six times the work, so Animate has it done five times a second, and once more when it stops.
+ */
+function measureOverhangs(raw, { animating = false } = {}) {
+  overhangResult = analyzeOverhangs(raw, overhang);
+  view.overhangs(overhangResult.byBody);
+  if (!orientations || (animating && performance.now() - rankedAt < 200)) return;
+  orientations = rankOrientations(raw, overhang.angle, { bed: openBedSize() });
+  rankedAt = performance.now();
+}
+/** Print bed changed (the list says which directions fit in it), or Animate stopped. */
+function refreshOrientations() {
+  if (!overhang || !orientations) return;
+  measureOverhangs(shownScene(store.state.build?.bodies ?? [], viewDoc()));
+  renderOverhangBar();
+}
 /**
  * Turns 3D print overhang analysis on (`{ angle, axis }`), updates its settings, or (`null`) turns it off.
+ * `list` opens or closes Best orientation, the six directions compared; left out, it stays as it is.
  * Pure display mode: never saved in the project, never in Undo, never affects STL/STEP/3MF exports.
  */
-function setOverhang(next) {
+function setOverhang(next, { list } = {}) {
   if (!next) {
     if (!clearOverhangState()) return null;
     return null;
@@ -1163,8 +1187,8 @@ function setOverhang(next) {
     angle: Math.round(clampOverhangAngle(next.angle ?? overhang?.angle ?? DEFAULT_OVERHANG_ANGLE)),
     axis: normalizeOverhangAxis(next.axis ?? overhang?.axis ?? DEFAULT_OVERHANG_AXIS),
   };
-  overhangResult = analyzeOverhangs(raw, overhang);
-  view.overhangs(overhangResult.byBody);
+  if (list !== undefined) orientations = list ? [] : null;
+  measureOverhangs(raw);
   renderToggles();
   renderOverhangBar();
   return overhang;
@@ -1173,13 +1197,15 @@ function setOverhang(next) {
 function renderOverhangBar() {
   const bar = id('overhangbar'),
     on = !!overhang && !editor && !openSheet;
-  id('viewport').classList.toggle('overhanging', on);
   bar.hidden = !on;
-  if (!on) return;
+  if (!on) {
+    renderOrientations();
+    return;
+  }
   // Built once while open so dragging the angle slider never replaces it mid-drag.
   setHTML(
     'overhangbar',
-    `<span class="bar-group overhang-angle"><span class="bar-label">Overhang</span><input id="overhang-slider" type="range" min="${MIN_OVERHANG_ANGLE}" max="${MAX_OVERHANG_ANGLE}" step="1" aria-label="Overhang angle from vertical" title="Flag downward faces steeper than this angle from vertical (${MIN_OVERHANG_ANGLE}°–${MAX_OVERHANG_ANGLE}°)"><span id="overhang-angle" class="overhang-deg"></span></span><span class="bar-group overhang-meta"><span class="overhang-dir" role="group" aria-label="Print direction">${OVERHANG_AXES.map(
+    `<span class="bar-group overhang-angle"><span class="bar-label">Overhang</span><input id="overhang-slider" type="range" min="${MIN_OVERHANG_ANGLE}" max="${MAX_OVERHANG_ANGLE}" step="1" aria-label="Overhang angle from vertical" title="Flag downward faces steeper than this angle from vertical (${MIN_OVERHANG_ANGLE}°–${MAX_OVERHANG_ANGLE}°)"><span id="overhang-angle" class="overhang-deg"></span><button id="orientation-toggle" class="orientation-toggle" data-action="orientations" aria-expanded="false" aria-controls="orientationbar" title="Compare the six print directions by overhang, contact with the build plate and height">Best orientation</button></span><span class="bar-group overhang-meta"><span class="overhang-dir" role="group" aria-label="Print direction">${OVERHANG_AXES.map(
       (ax) =>
         `<button data-overhang-axis="${ax}" aria-pressed="false" title="${esc(PRINT_DIRECTIONS[ax].hint)}">${esc(PRINT_DIRECTIONS[ax].label)}</button>`
     ).join('')}</span><span id="overhang-summary" class="overhang-summary"><i class="overhang-dot" aria-hidden="true"></i><span id="overhang-text"></span></span><button data-action="overhang-off" title="Hide overhang analysis">Off</button></span>`
@@ -1201,7 +1227,69 @@ function renderOverhangBar() {
   summaryEl.title = multiPart
     ? `Overhanging area steeper than ${overhang.angle}° from vertical along ${dirLabel} across visible parts (share of downward-facing area; build-plate base excluded; includes downward faces between separate parts — use Show alone to inspect one part)`
     : `Overhanging area steeper than ${overhang.angle}° from vertical along ${dirLabel} (share of downward-facing area; flat build-plate base excluded)`;
+  id('orientation-toggle').classList.toggle('on', !!orientations);
+  id('orientation-toggle').setAttribute('aria-expanded', String(!!orientations));
+  renderOrientations();
 }
+/** The room Overhangs takes: `--overhang-head` its bar, which the card of Best orientation stands under, and `--overhang` both. */
+function measureOverhangBars() {
+  const room = (name) => (id(name).offsetHeight ? id(name).offsetHeight + 8 : 0),
+    head = room('overhangbar');
+  id('viewport').style.setProperty('--overhang-head', `${head}px`);
+  id('viewport').style.setProperty('--overhang', `${head + room('orientationbar')}px`);
+}
+/**
+ * The card under the bar with the six directions, best first. Each keeps its button for as long as the list is open, and only what
+ * differs is written: the list follows the slider and Animate, and a click or the focus must not lose its button.
+ */
+function renderOrientations() {
+  const card = id('orientationbar');
+  card.hidden = !orientations || id('overhangbar').hidden;
+  if (card.hidden) {
+    measureOverhangBars();
+    return;
+  }
+  setHTML(
+    'orientationbar',
+    `<div class="orientation-head" aria-hidden="true"><span></span><span></span><span>Overhang</span><span>On plate</span><span>Height</span></div><div id="orientation-list" class="orientation-list" role="group" aria-label="Print directions, best first">${OVERHANG_AXES.map(
+      (ax) =>
+        `<button type="button" class="orientation-row" data-orientation="${ax}"><b>${esc(PRINT_DIRECTIONS[ax].label)}</b><span class="orientation-tags"><i class="orientation-best">Best</i><i class="orientation-big">Too big</i></span><span data-is="overhang"></span><span data-is="contact"></span><span data-is="height"></span></button>`
+    ).join('')}</div><p class="orientation-note">Geometric guide: least overhang, most contact, lowest.</p>`
+  );
+  const list = id('orientation-list'),
+    rowOf = (ax) => list.querySelector(`[data-orientation="${ax}"]`),
+    put = (el, text) => el.textContent !== text && (el.textContent = text);
+  if (orientations.some((r, i) => list.children[i] !== rowOf(r.axis))) {
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
+    list.append(...orientations.map((r) => rowOf(r.axis)));
+    focused?.focus({ preventScroll: true });
+  }
+  for (const r of orientations) {
+    const row = rowOf(r.axis),
+      { label } = PRINT_DIRECTIONS[r.axis],
+      over = formatOverhangSummary(r),
+      contact = formatAreaCm2(r.contactAreaMm2),
+      height = `${formatDimMm(r.heightMm)} mm`,
+      active = r.axis === overhang.axis;
+    put(row.querySelector('[data-is="overhang"]'), over);
+    put(row.querySelector('[data-is="contact"]'), contact);
+    put(row.querySelector('[data-is="height"]'), height);
+    row.querySelector('.orientation-best').hidden = !r.best;
+    row.querySelector('.orientation-big').hidden = r.fits !== false;
+    row.classList.toggle('active', active);
+    row.setAttribute('aria-pressed', String(active));
+    const says = `${label} up${r.best ? ', best' : ''}: ${over} overhang, ${contact} flat on the build plate, ${height} high${r.fits === false ? `, too big for the print bed (${openBedSize().map(mm).join(' × ')} mm)` : ''}`;
+    if (row.title !== says) {
+      row.title = says;
+      row.setAttribute('aria-label', says);
+    }
+  }
+  measureOverhangBars();
+}
+id('orientationbar').addEventListener('click', (e) => {
+  const row = e.target.closest('[data-orientation]');
+  if (row && overhang) setOverhang({ ...overhang, axis: row.dataset.orientation });
+});
 id('overhangbar').addEventListener('input', (e) => {
   if (e.target.id === 'overhang-slider' && overhang) setOverhang({ ...overhang, angle: +e.target.value });
 });
@@ -2214,6 +2302,7 @@ function clearPrintbedState() {
   view.bed(null);
   renderToggles();
   renderPrintbedBar();
+  refreshOrientations();
   return true;
 }
 /** Puts the bed under the model as it is now, and says whether it fits. */
@@ -2254,6 +2343,7 @@ function setPrintbed(next, { frame = true } = {}) {
     /* it is only remembered when it can be */
   }
   updatePrintbed(raw);
+  refreshOrientations();
   if (frame) framePrintbed();
   renderToggles();
   return printbed;
@@ -2307,6 +2397,7 @@ id('printbedbar').addEventListener('keydown', (e) => {
   if (e.target.dataset.bedAxis !== undefined && e.key === 'Enter') e.target.blur();
 });
 // These bars are as high as their content and the room make them: what stands under them follows.
+for (const name of ['overhangbar', 'orientationbar']) new ResizeObserver(measureOverhangBars).observe(id(name));
 for (const name of ['thickness', 'draft', 'com', 'interference', 'clearance', 'holes', 'printbed'])
   new ResizeObserver(() => {
     const h = id(name + 'bar').offsetHeight;
@@ -2479,6 +2570,7 @@ function animTick(now) {
   updateJointBarControls(anim.partId, anim.doc);
   if (res.stopped) {
     if (anim.problem) toast(anim.problem);
+    refreshOrientations();
     return;
   }
   if (anim.playing) animRaf = requestAnimationFrame(animTick);
@@ -2511,6 +2603,7 @@ function pauseAnimation() {
   animLast = 0;
   anim = { ...anim, playing: false };
   updateJointBarControls(anim.partId, anim.doc);
+  refreshOrientations();
   if (interference) renderInterferenceBar();
   if (clearance) renderClearanceBar();
   return true;
@@ -2979,8 +3072,7 @@ function refreshScene({ animating = false } = {}) {
       originM = selectedPart && !editor ? worldOf(d).get(selectedPart) : null;
     view.setBodies(shown, null, shown, []);
     if (overhang && !editor && !openSheet) {
-      overhangResult = analyzeOverhangs(raw, overhang);
-      view.overhangs(overhangResult.byBody);
+      measureOverhangs(raw, { animating });
       renderOverhangBar();
     }
     if (draftAngle && !editor && !openSheet) {
@@ -3024,10 +3116,8 @@ function refreshScene({ animating = false } = {}) {
     ['fillet', 'chamfer', 'hole'].includes(type) ? sceneFor(b?.before ?? b?.bodies, d) : shown,
     mover ? ghostsOf(d, mover.id, b?.bodies ?? []) : []
   );
-  if (overhang && canOverhang) {
-    overhangResult = analyzeOverhangs(raw, overhang);
-    view.overhangs(overhangResult.byBody);
-  } else {
+  if (overhang && canOverhang) measureOverhangs(raw);
+  else {
     overhangResult = null;
     view.overhangs(null);
   }
@@ -6080,6 +6170,11 @@ const actions = {
       }
     }
   },
+  orientations: () => {
+    if (!overhang) return;
+    setOverhang(overhang, { list: !orientations });
+    if (orientations && smallView.matches) id('toast').hidden = true; // it lies where the card is now
+  },
   'overhang-off': () => {
     setOverhang(null);
     view.canvas.focus({ preventScroll: true });
@@ -8206,8 +8301,10 @@ const api = createCommands({
   setXray,
   setThickness,
   setDraftAngle,
-  /** The solids in the picture where the project has them, for check_draft: Show alone limits it to that part. */
-  draftSolids: () => printedScene(),
+  setOverhang,
+  printbedSize: openBedSize,
+  /** The solids in the picture where the project has them, for check_draft and recommend_orientation: Show alone limits it to that part. */
+  printedSolids: () => printedScene(),
   /** The solids in the picture where the project has them, for check_clearance. With a dialog open the picture is of
    *  what is not made yet: then none, and the kernel takes the visible ones of the project. */
   clearanceSolids: () => (draft || sketchSession ? undefined : solidsToCompare(printedScene())),
@@ -9031,7 +9128,7 @@ window.corecad = {
   get overhang() {
     if (!overhang || !overhangResult) return null;
     const { byBody, ...summary } = overhangResult;
-    return { ...summary, bodyCount: byBody.size };
+    return { ...summary, bodyCount: byBody.size, orientations: structuredClone(orientations) };
   },
   /** Live 3D print wall thickness analysis summary, or null when off. */
   get thickness() {

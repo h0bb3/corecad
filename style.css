@@ -2055,6 +2055,7 @@ main {
   --explode: 0px;
   --joint: 0px;
   --overhang: 0px;
+  --overhang-head: 0px;
   --thickness: 0px;
   --draft: 0px;
   --com: 0px;
@@ -2074,9 +2075,6 @@ main {
 }
 #viewport.jointing {
   --joint: 48px;
-}
-#viewport.overhanging {
-  --overhang: 48px;
 }
 .alonebar {
   top: 56px;
@@ -2151,8 +2149,104 @@ main {
 }
 .overhangbar {
   top: calc(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px));
-  flex-wrap: nowrap;
   gap: 4px;
+}
+.overhangbar button {
+  white-space: nowrap;
+}
+#viewport:has(> .panel:not([hidden])) :is(.overhangbar, .orientationbar) {
+  right: auto;
+  max-width: calc(100% - 336px);
+}
+.orientation-toggle::after {
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin: 0 1px 2px 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.orientation-toggle[aria-expanded='true']::after {
+  margin-bottom: -1px;
+  transform: rotate(225deg);
+}
+/* Best orientation: a card under the bar, as wide as its table, so that the model shows beside it */
+.orientationbar {
+  top: calc(56px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang-head, 0px));
+  flex-flow: column nowrap;
+  align-items: stretch;
+  width: 340px;
+  padding: 3px;
+  /* it scrolls rather than pushing the bars under it out of the view */
+  max-height: max(76px, calc(100% - 64px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px)));
+}
+.orientation-tags i[hidden] {
+  display: none;
+}
+.orientation-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+.orientation-head,
+.orientationbar .orientation-row {
+  display: grid;
+  grid-template-columns: 20px minmax(32px, 1fr) 84px 64px 54px;
+  align-items: center;
+  gap: 0 6px;
+  width: 100%;
+  padding: 5px 6px;
+  text-align: right;
+}
+.orientation-head {
+  flex: none;
+  padding-block: 2px;
+}
+.orientationbar .orientation-row {
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: light-dark(#324649, #c4d7da);
+}
+.orientation-row b {
+  font-weight: 600;
+  text-align: left;
+}
+.orientation-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+.orientation-tags i {
+  padding: 1px 5px;
+  border-radius: 7px;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 600;
+}
+.orientation-best {
+  background: light-dark(#cdeadf, #1f4438);
+  color: light-dark(#0b5f50, #8fdcc6);
+}
+.orientation-big {
+  background: light-dark(#fbe0d8, #46251c);
+  color: light-dark(#a02f17, #ff9f86);
+}
+.orientationbar .orientation-row:hover {
+  background: light-dark(#eef4f3, #223030);
+}
+.orientationbar .orientation-row.active {
+  background: light-dark(#dcebe8, #1f3a36);
+  color: light-dark(#17423c, #c3ebe2);
+}
+.orientation-note {
+  flex: none;
+  margin: 0;
+  padding: 3px 6px 2px;
+  line-height: 1.4;
+  color: light-dark(#5c7276, #93abaf);
 }
 .overhangbar .overhang-angle {
   gap: 2px;
@@ -2713,7 +2807,7 @@ main {
   .draftbar .draft-summary {
     gap: 8px;
   }
-  #viewport:has(> .panel:not([hidden])) .thicknessbar {
+  #viewport:has(> .panel:not([hidden])) :is(.thicknessbar, .overhangbar, .orientationbar) {
     max-width: calc(100% - 290px);
   }
   /* beside a dialog there is room for the answer and Off */
@@ -2826,9 +2920,11 @@ main {
     --joint: 48px;
   }
   .overhangbar {
-    flex-wrap: wrap;
     gap: 2px;
     row-gap: 4px;
+  }
+  .orientationbar {
+    width: auto;
   }
   .overhangbar .overhang-angle {
     flex: 1 1 100%;
@@ -2843,7 +2939,7 @@ main {
     padding: 0;
   }
   .overhangbar .overhang-dir button {
-    padding: 5px 7px;
+    padding: 5px 6px;
   }
   .overhangbar .overhang-summary {
     margin-right: auto;
@@ -2928,9 +3024,6 @@ main {
   }
   .printbedbar .bed-result {
     flex: 1 1 0;
-  }
-  #viewport.overhanging {
-    --overhang: 90px;
   }
 }
 @media (max-width: 360px) {
@@ -3656,6 +3749,21 @@ main {
   }
   .overhangbar {
     top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px));
+  }
+  /* narrower than half of an 844 px window: the model is framed beside it */
+  .orientationbar {
+    top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang-head, 0px));
+    width: 300px;
+    max-height: max(76px, calc(100% - 47px - var(--alone, 0px) - var(--section, 0px) - var(--explode, 0px) - var(--joint, 0px) - var(--overhang-head, 0px) - var(--thickness, 0px) - var(--com, 0px) - var(--printbed, 0px)));
+  }
+  .orientation-head,
+  .orientationbar .orientation-row {
+    padding-block: 2px;
+  }
+  .orientation-note {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .thicknessbar {
     top: calc(43px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px));

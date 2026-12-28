@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
-COMMANDS = ('get_state get_selection measure check_interference check_clearance check_thickness check_draft inspect_holes center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
+COMMANDS = ('get_state get_selection measure check_interference check_clearance check_thickness check_draft recommend_orientation inspect_holes center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
             'extrude revolve sweep loft import fillet chamfer shell mirror edit_feature '
             'add_part add_group combine move_part add_joint edit_joint follow_joint pin_part delete_joint copy_part set_color edit_part unlink_part delete_part delete_feature '
@@ -1375,6 +1375,29 @@ def run(p, url='index.html?test=1'):
     fails('check_draft', '"axis" is one of', axis='-X')
     call('load_document', document=dr_before)
     step('check_draft: upright walls, chamfers from above and below, show and refusals')
+
+    # ---- the best way to lay a part on the printer's plate: a T lies on its side
+    or_before = call('get_document')
+    call('new_document', name='Orientation API')
+    assert call('recommend_orientation') == {'recommended': None, 'angle_deg': 45, 'basis': call('recommend_orientation')['basis'], 'checked_solids': 0, 'orientations': []}
+    block('Stem', [10, 10, 10])
+    block('Cap', [30, 10, 5], position=[0, 0, 10])
+    was = call('get_document')
+    rec = call('recommend_orientation')
+    assert rec['recommended'] == '+Y' and rec['angle_deg'] == 45 and rec['checked_solids'] == 2 and 'shown' not in rec, rec
+    assert [r['rank'] for r in rec['orientations']] == [1, 2, 3, 4, 5, 6] and {r['up'] for r in rec['orientations']} == {'+Z', '-Z', '+X', '-X', '+Y', '-Y'}, rec
+    assert rec['orientations'][0] == {'rank': 1, 'up': '+Y', 'overhang_area_mm2': 0, 'overhang_share': 0, 'plate_contact_mm2': 250, 'height_mm': 10, 'footprint_mm': [30, 15]}, rec['orientations'][0]
+    assert rec['orientations'][-1]['up'] == '+Z' and rec['orientations'][-1]['overhang_area_mm2'] == 300, rec['orientations'][-1]
+    assert call('recommend_orientation', angle_deg=30, show=True)['shown'] and call('get_selection')['looking']['overhang'] == {'angle': 30, 'axis': '+Y'}
+    assert not call('recommend_orientation', show=False)['shown'] and 'overhang' not in call('get_selection')['looking']
+    assert call('recommend_orientation', angle_deg=45.5)['angle_deg'] == 45.5
+    fails('recommend_orientation', 'from 30 to 70', angle_deg=80)
+    fails('recommend_orientation', 'from 30 to 70', angle_deg='45')
+    fails('recommend_orientation', 'whole degrees', angle_deg=45.5, show=True)
+    fails('recommend_orientation', 'true or false', show='on')
+    assert call('get_document') == was, 'nothing is changed or turned'
+    call('load_document', document=or_before)
+    step('recommend_orientation: a T is ranked on its side, with contact, height and footprint, show and refusals')
 
     # ---- the holes of a part: through, blind and with a counterbore
     ho_before = call('get_document')

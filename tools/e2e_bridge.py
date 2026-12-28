@@ -375,6 +375,8 @@ def run(p, relay_port=None):
         assert bom['total']['part_count'] == 8 and abs(bom['total']['mass_g'] - com['total_mass_g']) < 1e-6
         draft = ok(agent.call('check_draft', axis='-Z', min_angle_deg=3, show=True))
         assert draft['checked_solids'] == 8 and len(draft['parts']) == 8 and draft['has_undercuts'] and draft['shown'] is False, draft
+        lay = ok(agent.call('recommend_orientation', angle_deg=45, show=True))
+        assert lay['recommended'] in ('+X', '-X') and lay['checked_solids'] == 8 and len(lay['orientations']) == 6 and lay['shown'] is False, lay
         holes = ok(agent.call('inspect_holes', show=True))
         assert holes['count'] == 16 and len(holes['groups']) == 9 and holes['shown'] is False, holes
         assert [(g['count'], g['diameter_mm'], g['reference']['thread']) for g in holes['groups'] if g['reference']][0] == (4, 9, 'M8'), holes['groups']

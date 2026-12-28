@@ -11,6 +11,8 @@ import {
   normalizeOverhangAxis,
   analyzeOverhangs,
   formatOverhangSummary,
+  rankOrientations,
+  RANK_TOL,
 } from '../src/view/overhang.js';
 
 /** Builds a clean outward-wound box mesh [x0..x1] × [y0..y1] × [z0..z1] with per-face normals. */
@@ -91,7 +93,7 @@ test('Angle clamping, axis normalization and summary formatting', () => {
   eq(MAX_OVERHANG_ANGLE, 70);
   eq(DEFAULT_OVERHANG_ANGLE, 45);
   eq(DEFAULT_OVERHANG_AXIS, '+Z');
-  eq(OVERHANG_AXES, ['+Z', '-Z', '+Y', '+X']);
+  eq(OVERHANG_AXES, ['+Z', '-Z', '+X', '-X', '+Y', '-Y']);
 
   eq(clampOverhangAngle(10), 30);
   eq(clampOverhangAngle(30), 30);
@@ -104,6 +106,8 @@ test('Angle clamping, axis normalization and summary formatting', () => {
   eq(normalizeOverhangAxis('-z'), '-Z');
   eq(normalizeOverhangAxis('+y'), '+Y');
   eq(normalizeOverhangAxis('+x'), '+X');
+  eq(normalizeOverhangAxis('−x'), '-X');
+  eq(normalizeOverhangAxis('-Y'), '-Y');
   eq(normalizeOverhangAxis('bogus'), '+Z');
 
   eq(formatOverhangSummary(null), '0 cm² (0%)');
@@ -252,6 +256,79 @@ test('World-transformed placements and rotations determine normals and build-pla
 
   const r30 = analyzeOverhangs([tilted], { angle: 30, axis: '+Z' });
   near(r30.overhangAreaMm2, 600, 1e-2, 'both 50° (200 mm²) and 40° (400 mm²) faces flagged at 30°');
+});
+
+const solid = (id, ...box) => ({ id, part: id, mesh: makeBoxMesh(...box), matrix: Mat.IDENTITY });
+
+test('Contact with the plate and height are measured along each of the six directions', () => {
+  const box = [solid('b', 0, 0, 0, 40, 30, 20)],
+    want = { '+Z': [1200, 20], '-Z': [1200, 20], '+X': [600, 40], '-X': [600, 40], '+Y': [800, 30], '-Y': [800, 30] };
+  for (const [axis, [contact, height]] of Object.entries(want)) {
+    const r = analyzeOverhangs(box, { axis });
+    near(r.contactAreaMm2, contact, 1e-3, `contact along ${axis}`);
+    near(r.heightMm, height, 1e-6, `height along ${axis}`);
+  }
+  // a face 0.04 mm up still lies on the plate, one 0.06 mm up hangs over it
+  const feet = (gap) => analyzeOverhangs([solid('a', 0, 0, 0, 10, 10, 5), solid('b', 20, 0, gap, 30, 10, 5)], { axis: '+Z' });
+  near(feet(0.04).contactAreaMm2, 200, 1e-3);
+  near(feet(0.06).contactAreaMm2, 100, 1e-3);
+  near(feet(0.06).overhangAreaMm2, 100, 1e-3);
+});
+
+test('Orientations: least overhang first, then most contact, then lowest, with one best', () => {
+  // a T: a stem under a wide cap. Upside down only the stem's top (inside) hangs; on its front or back nothing does.
+  const t = [solid('stem', -5, -5, 0, 5, 5, 10), solid('cap', -15, -5, 10, 15, 5, 15)],
+    r = rankOrientations(t, 45);
+  eq(r.length, 6);
+  eq(r.map((x) => x.rank), [1, 2, 3, 4, 5, 6]);
+  eq(r.map((x) => x.best), [true, false, false, false, false, false]);
+  eq(r.map((x) => x.axis), ['+Y', '-Y', '-Z', '+X', '-X', '+Z']);
+  near(r[0].overhangAreaMm2, 0, 1e-6);
+  near(r[0].contactAreaMm2, 250, 1e-3);
+  near(r[0].heightMm, 10, 1e-6);
+  eq(r[0].footprintMm.map(Math.round), [30, 15]);
+  near(r[5].overhangAreaMm2, 300, 1e-3);
+  for (const x of r) near(x.overhangAreaMm2, analyzeOverhangs(t, { axis: x.axis }).overhangAreaMm2, 1e-9, 'the same as Overhangs says');
+
+  // no overhang either way: the largest face goes down, and of two alike the first of OVERHANG_AXES
+  eq(rankOrientations([solid('b', 0, 0, 0, 40, 30, 20)]).map((x) => x.axis), ['+Z', '-Z', '+Y', '-Y', '+X', '-X']);
+  // the same contact both ways, 100 mm²: the lower one, though it comes later
+  const lean = [solid('p', 0, 0, 0, 10, 10, 30), solid('q', 0, 40, 0, 10, 50, 30)].map((b) => ({ ...b, mesh: { ...b.mesh } })),
+    z = rankOrientations(lean).filter((x) => x.axis[1] !== 'X');
+  eq(z.map((x) => [x.axis, Math.round(x.contactAreaMm2), Math.round(x.heightMm)]), [['+Z', 200, 30], ['-Z', 200, 30], ['+Y', 300, 50], ['-Y', 300, 50]]);
+});
+
+test('Orientations: a difference within the tolerance is a tie, and the order does not hang on a chain of them', () => {
+  eq(RANK_TOL.areaMm2, 5);
+  // equal but for a sliver: a block with a 2 x 2 mm knob on one side, hanging when that side is not down or up
+  const knob = [solid('b', 0, 0, 0, 40, 40, 10), solid('k', 40, 10, 5, 42, 12, 7)],
+    r = rankOrientations(knob, 45);
+  eq(r[0].axis, '+Z', '4 mm² under the knob does not cost the largest face its place');
+  near(r[0].overhangAreaMm2, 4, 1e-3);
+  // the same whatever order the solids come in, and again
+  eq(rankOrientations([...knob].reverse(), 45).map((x) => x.axis), r.map((x) => x.axis));
+  // 12 mm² is more than 5 past the 4 mm² there is on edge
+  const wide = [solid('b', 0, 0, 0, 40, 40, 10), solid('k', 40, 10, 5, 42, 16, 7)];
+  eq(rankOrientations(wide, 45)[0].axis, '+Y', 'a direction with less overhang comes first');
+});
+
+test('Orientations follow the angle, the placement and the print bed, and need a solid', () => {
+  const t = [solid('stem', -5, -5, 0, 5, 5, 10), solid('cap', -15, -5, 10, 15, 5, 15)],
+    turned = t.map((b) => ({ ...b, matrix: Mat.fromPlacement([5, 6, 7], [90, 0, 0]) }));
+  eq(rankOrientations(turned)[0].axis[1], 'Z', 'turned a quarter, its flat side is down as it stands');
+  const slope = [solid('b', 0, 0, 0, 10, 10, 2), { id: 's', part: 's', mesh: makeSlopedPanel(45, 10, 10, 10), matrix: Mat.IDENTITY }],
+    up = (angle) => rankOrientations(slope, angle).find((x) => x.axis === '+Z').overhangAreaMm2;
+  near(up(45), 0, 1e-3);
+  near(up(30), 100, 1e-3);
+
+  const rod = [solid('r', 0, 0, 0, 10, 20, 100)],
+    fits = (bed) => Object.fromEntries(rankOrientations(rod, 45, { bed }).map((x) => [x.axis, x.fits]));
+  eq(rankOrientations(rod)[0].fits, null, 'no printer, no answer');
+  eq(fits([50, 50, 120]), { '+X': false, '-X': false, '+Y': false, '-Y': false, '+Z': true, '-Z': true });
+  eq(fits([20, 100, 10]), { '+X': true, '-X': true, '+Y': false, '-Y': false, '+Z': false, '-Z': false });
+  eq(fits([100, 20, 10])['+X'], true, 'turned on the plate');
+  eq(rankOrientations([]), []);
+  eq(rankOrientations(null), []);
 });
 
 test('Empty input returns clean zero summary', () => {

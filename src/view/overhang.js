@@ -3,6 +3,7 @@
 // Never mutates the document, placements, Undo history or CAD exports.
 import * as Mat from '../core/mat.js';
 import { formatAreaCm2 } from '../doc/properties.js';
+import { checkFit } from './printbed.js';
 
 export const MIN_OVERHANG_ANGLE = 30;
 export const MAX_OVERHANG_ANGLE = 70;
@@ -19,8 +20,10 @@ const RAD = Math.PI / 180;
 export const PRINT_DIRECTIONS = Object.freeze({
   '+Z': Object.freeze({ id: '+Z', label: '+Z', up: Object.freeze([0, 0, 1]), hint: 'Print upright (+Z up, XY build plate)' }),
   '-Z': Object.freeze({ id: '-Z', label: '−Z', up: Object.freeze([0, 0, -1]), hint: 'Print upside down (−Z up)' }),
-  '+Y': Object.freeze({ id: '+Y', label: '+Y', up: Object.freeze([0, 1, 0]), hint: 'Print along +Y (+Y up, XZ build plate)' }),
   '+X': Object.freeze({ id: '+X', label: '+X', up: Object.freeze([1, 0, 0]), hint: 'Print along +X (+X up, YZ build plate)' }),
+  '-X': Object.freeze({ id: '-X', label: '−X', up: Object.freeze([-1, 0, 0]), hint: 'Print along −X (−X up, YZ build plate)' }),
+  '+Y': Object.freeze({ id: '+Y', label: '+Y', up: Object.freeze([0, 1, 0]), hint: 'Print along +Y (+Y up, XZ build plate)' }),
+  '-Y': Object.freeze({ id: '-Y', label: '−Y', up: Object.freeze([0, -1, 0]), hint: 'Print along −Y (−Y up, XZ build plate)' }),
 });
 
 export const OVERHANG_AXES = Object.freeze(Object.keys(PRINT_DIRECTIONS));
@@ -32,7 +35,7 @@ export function clampOverhangAngle(angle) {
   return Math.max(MIN_OVERHANG_ANGLE, Math.min(MAX_OVERHANG_ANGLE, n));
 }
 
-/** Normalizes a print direction id to one of `+Z`, `-Z`, `+Y`, `+X`. */
+/** Normalizes a print direction id to one of `OVERHANG_AXES`. */
 export function normalizeOverhangAxis(axis) {
   const key = typeof axis === 'string' ? axis.replace('−', '-').trim().toUpperCase() : '';
   return key in PRINT_DIRECTIONS ? key : DEFAULT_OVERHANG_AXIS;
@@ -45,7 +48,7 @@ export function normalizeOverhangAxis(axis) {
  * A triangle is flagged when:
  *   1. Its world outward normal points downward steeper than `angle` from vertical (`-dot(n, up) > sin(angle)`), AND
  *   2. It is NOT a flat base triangle resting on the build plate (all 3 vertices within `baseTol` mm of the
- *      model's lowest coordinate along `up` and normal straight down).
+ *      model's lowest coordinate along `up` and normal straight down). Those add up to `contactAreaMm2`.
  */
 export function analyzeOverhangs(
   solids,
@@ -61,8 +64,9 @@ export function analyzeOverhangs(
     list = (solids ?? []).filter((b) => b?.mesh?.positions?.length && b?.mesh?.indices?.length),
     byBody = new Map();
 
-  // Pass 1: exact lowest world coordinate along `up` across all referenced triangle vertices.
-  let minCoord = Infinity;
+  // Pass 1: exact lowest and highest world coordinate along `up` across all referenced triangle vertices.
+  let minCoord = Infinity,
+    maxCoord = -Infinity;
   for (const b of list) {
     const P = b.mesh.positions,
       I = b.mesh.indices,
@@ -76,6 +80,7 @@ export function analyzeOverhangs(
       const v = I[k] * 3,
         h = P[v] * lx + P[v + 1] * ly + P[v + 2] * lz + tProj;
       if (h < minCoord) minCoord = h;
+      if (h > maxCoord) maxCoord = h;
     }
   }
 
@@ -85,6 +90,8 @@ export function analyzeOverhangs(
       axis: dirId,
       up,
       minCoord: null,
+      heightMm: 0,
+      contactAreaMm2: 0,
       overhangAreaMm2: 0,
       overhangAreaCm2: 0,
       downwardAreaMm2: 0,
@@ -98,6 +105,7 @@ export function analyzeOverhangs(
 
   // Pass 2: classify triangles per body using world-transformed normals and positions.
   let overhangAreaMm2 = 0,
+    contactAreaMm2 = 0,
     downwardAreaMm2 = 0,
     triangleCount = 0;
 
@@ -183,7 +191,10 @@ export function analyzeOverhangs(
         h2 = cx * lx + cy * ly + cz * lz + tProj,
         hMax = h0 > h1 ? (h0 > h2 ? h0 : h2) : h1 > h2 ? h1 : h2;
 
-      if (d <= BASE_FLAT_DOT && hMax - minCoord <= baseTol) continue;
+      if (d <= BASE_FLAT_DOT && hMax - minCoord <= baseTol) {
+        contactAreaMm2 += area;
+        continue;
+      }
 
       if (-d > sinLimit) {
         flagged.push(i0, i1, i2);
@@ -201,6 +212,8 @@ export function analyzeOverhangs(
     axis: dirId,
     up,
     minCoord,
+    heightMm: maxCoord - minCoord,
+    contactAreaMm2,
     overhangAreaMm2,
     overhangAreaCm2: overhangAreaMm2 / 100,
     downwardAreaMm2,
@@ -217,4 +230,50 @@ export function formatOverhangSummary(res) {
   if (!res || !(res.overhangAreaMm2 > 0)) return '0 cm² (0%)';
   const pct = res.percent > 0 ? `${res.percent}%` : '<1%';
   return `${formatAreaCm2(res.overhangAreaMm2)} (${pct})`;
+}
+
+/** What counts as a tie when directions are ranked: noise of the mesh must not decide between equal ones. */
+export const RANK_TOL = Object.freeze({ areaMm2: 5, heightMm: 0.05 }); // 0.05 cm²
+const RANK_BY = [
+  { value: (r) => r.overhangAreaMm2, tol: RANK_TOL.areaMm2 },
+  { value: (r) => -r.contactAreaMm2, tol: RANK_TOL.areaMm2 },
+  { value: (r) => r.heightMm, tol: RANK_TOL.heightMm },
+];
+
+/**
+ * Sorts by the first measure; those within its tolerance of the least one left are a tie, which the next measure
+ * settles. Comparing in pairs with a tolerance is not transitive, and the order would hang on the sort.
+ */
+function rankBy(list, level = 0) {
+  if (list.length < 2 || level === RANK_BY.length) return list; // what is left is in the order of OVERHANG_AXES
+  const { value, tol } = RANK_BY[level],
+    rest = list.map((r, i) => ({ r, i, v: value(r) })).sort((a, b) => a.v - b.v || a.i - b.i),
+    out = [];
+  while (rest.length) {
+    const n = rest.findIndex((x) => x.v - rest[0].v > tol),
+      tie = rest.splice(0, n < 0 ? rest.length : n);
+    out.push(...rankBy(tie.sort((a, b) => a.i - b.i).map((x) => x.r), level + 1));
+  }
+  return out;
+}
+
+/**
+ * Tries every print direction for `solids` and ranks them: least overhanging area, then most flat contact with the
+ * build plate, then lowest. A geometric guide only: it knows nothing of strength, supports that can be reached, or
+ * surface finish. `bed` ([x, y, z] in mm, optional): whether the model fits in that build volume, turned on the plate
+ * if need be. Empty without solids.
+ */
+export function rankOrientations(solids, angle = DEFAULT_OVERHANG_ANGLE, { bed = null } = {}) {
+  const list = [...(solids ?? [])],
+    tried = OVERHANG_AXES.map((axis) => analyzeOverhangs(list, { angle, axis }));
+  if (tried.some((r) => r.minCoord === null)) return [];
+  const [z, , x, , y] = tried.map((r) => r.heightMm),
+    footprint = { X: [y, z], Y: [x, z], Z: [x, y] };
+  return rankBy(
+    tried.map(({ axis, overhangAreaMm2, share, percent, contactAreaMm2, heightMm }) => {
+      const footprintMm = footprint[axis[1]],
+        fit = bed && checkFit([...footprintMm, heightMm], bed);
+      return { axis, overhangAreaMm2, share, percent, contactAreaMm2, heightMm, footprintMm, fits: fit ? fit.fits || fit.turned : null };
+    })
+  ).map((r, i) => ({ ...r, rank: i + 1, best: i === 0 }));
 }

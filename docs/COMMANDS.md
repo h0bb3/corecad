@@ -580,6 +580,31 @@ the 3D view, for 0.5° to 10°; `show: false` hides that. `shown` says which,
 always false without a 3D view. The answer is for the parts where the
 project has them; the view follows a mechanism that Animate has moved.
 
+## The best way to lay a print
+
+`recommend_orientation` tries the six directions of the project (`+Z`, `-Z`,
+`+X`, `-X`, `+Y`, `-Y`) as "up" on a 3D printer and ranks them, best first.
+It changes and turns nothing. **Show alone** limits it to that part or group.
+
+```js
+const { recommended, orientations } = (await corecad.run('recommend_orientation', { angle_deg: 45 })).result;
+// recommended: '+Y'
+// orientations[0]: { rank: 1, up: '+Y', overhang_area_mm2: 0, overhang_share: 0, plate_contact_mm2: 250, height_mm: 10, footprint_mm: [30, 15] }
+```
+
+- The order: least `overhang_area_mm2` (faces leaning out more than
+  `angle_deg` from vertical, 30 to 70, 45 if left out), then most
+  `plate_contact_mm2` (flat faces within 0.05 mm of the lowest point), then
+  least `height_mm`. Areas within 5 mm² of the least one are a tie.
+- `fits_print_bed` is there while **Print bed** is open: whether the model
+  fits in that printer, turned a quarter on the plate if need be. It does not
+  change the order.
+- It is a geometric guide. Strength along the layers, surface finish and
+  whether supports can be reached are not weighed, and faces between parts
+  count as faces.
+- `show: true` opens Overhangs along the best direction with the list, for
+  whole degrees; `show: false` hides it.
+
 ## Named numbers: sizes that follow each other
 
 A tablet stands in a holder by its tail; the holder's socket is the tail
@@ -1200,6 +1225,7 @@ Arguments in brackets are optional.
 | `check_clearance` | [min_mm] | Finds visible solids closer to each other than `min_mm` (0.01 to 10, default 0.2 mm), which fuse when printed in place. Returns the pairs, tightest first: `status` (`overlap`, `touching` or `tight`), `distance_mm` on the true curved surfaces and the nearest points `point_a` and `point_b` in world mm. A gap of `min_mm` itself passes. Parts are measured where the project has them, as by `check_interference`: neither Explode nor a paused Animate moves them. `approximate: true` marks a distance measured on the display mesh, and `unchecked` lists pairs that could not be compared. |
 | `check_thickness` | [min_mm], [show] | Checks local wall thickness of visible solids for 3D printing (default 1.2 mm); returns minimum measured thickness, thin surface area and share (critical < 50% vs warning), per-part results, and optionally toggles Thin walls in the 3D view. |
 | `check_draft` | [axis], [min_angle_deg], [show] | Checks the [draft angles](#draft-angles-for-a-mould) of visible solids against the direction they are pulled out of a mould: area and share that is `positive`, `insufficient` or `undercut`, the lowest angle, and the same per part. |
+| `recommend_orientation` | [angle_deg], [show] | Ranks the [six ways to lay the model on a printer's plate](#the-best-way-to-lay-a-print) by overhang, contact with the plate and height. |
 | `inspect_holes` | [part], [show] | Lists the [cylindrical holes](#the-holes-of-a-part) of visible solids: kind, diameter, depth, axis, position and the metric screw each is near, and the same grouped by size. |
 | `center_of_mass` | [show] | Reports [center of mass and balance](#center-of-mass-and-balance) for the visible assembly, with signed margin in mm. |
 | `get_bom` | - | Lists [visible parts and material totals](#parts-list-and-materials) at 100% infill. |

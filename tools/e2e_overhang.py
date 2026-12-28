@@ -1,7 +1,7 @@
 """3D printing overhang analysis (Overhangs) in the 3D view (t1252; src/view/overhang.js, src/view/viewport.js, src/app.js).
 
 Run with: python tools/e2e_overhang.py. Exercises Overhangs on the example engine and custom OpenCascade solids:
-viewbar toggle, #overhangbar 30-70 deg angle slider, +Z/-Z/+Y/+X print directions, cm^2 and % summary,
+viewbar toggle, #overhangbar 30-70 deg angle slider, the six print directions, Best orientation (t1413), cm^2 and % summary,
 build-plate base exclusion vs cooling fins/horizontal hole/45 deg chamfer, PNG export vs unchanged STL/doc/Undo,
 light & dark themes, responsive layout at 1440x900, 844x390 and 390x844, and clean resets on Sketch, Drawing and project switch.
 """
@@ -213,7 +213,7 @@ def run(p):
     time.sleep(0.2)
     step('Light and dark themes both render clear high-contrast overhang highlights')
 
-    # ---- Angle slider (30 deg -> 70 deg) and print axis switching (+Z, -Z, +Y, +X)
+    # ---- Angle slider (30 deg -> 70 deg) and print axis switching
     set_angle(30)
     ov30 = p.js('corecad.overhang')
     assert text('#overhang-angle') == '30°' and p.js('corecad.looking.overhang.angle') == 30
@@ -226,7 +226,7 @@ def run(p):
     set_angle(45)
 
     areas_by_axis = {'+Z': ov45['overhangAreaMm2']}
-    for ax in ('-Z', '+Y', '+X'):
+    for ax in ('-Z', '+X', '-X', '+Y', '-Y'):
         p.click(f'#overhangbar [data-overhang-axis="{ax}"]')
         time.sleep(0.15)
         assert p.js('corecad.looking.overhang.axis') == ax
@@ -235,7 +235,66 @@ def run(p):
     assert len(set(round(v, 1) for v in areas_by_axis.values())) >= 3, ('switching print axis changes overhangs', areas_by_axis)
     p.click('#overhangbar [data-overhang-axis="+Z"]')
     time.sleep(0.15)
-    step('Angle slider (30-70 deg) and print direction (+Z/-Z/+Y/+X) update live')
+    step('Angle slider (30-70 deg) and print direction (all six) update live')
+
+    # ---- Best orientation: closed at first, then the six directions with the numbers Overhangs gives for each
+    rows = lambda: p.js('''[...document.querySelectorAll('#orientation-list [data-orientation]')].map((r) => ({
+      axis: r.dataset.orientation, on: r.getAttribute('aria-pressed') === 'true', says: r.getAttribute('aria-label'),
+      best: !r.querySelector('.orientation-best').hidden, big: !r.querySelector('.orientation-big').hidden,
+      overhang: r.querySelector('[data-is=overhang]').textContent, contact: r.querySelector('[data-is=contact]').textContent }))''')
+    ranked = lambda: p.js('corecad.overhang.orientations')
+    assert not shown('#orientationbar') and ranked() is None
+    assert p.js('document.getElementById("orientation-toggle").getAttribute("aria-expanded")') == 'false'
+    camera = p.js('JSON.stringify(corecad.looking.camera)')
+    p.click('#orientation-toggle')
+    p.wait('!document.getElementById("orientationbar").hidden', timeout=5)
+    assert p.js('document.getElementById("orientation-toggle").getAttribute("aria-expanded")') == 'true'
+    got, listed = ranked(), rows()
+    assert len(listed) == 6 and [r['axis'] for r in listed] == [r['axis'] for r in got], (listed, got)
+    assert [r['best'] for r in listed] == [True] + [False] * 5 and not any(r['big'] for r in listed), listed
+    assert [r['axis'] for r in listed if r['on']] == ['+Z'], listed
+    for r in got:
+        assert abs(r['overhangAreaMm2'] - areas_by_axis[r['axis']]) < .1, (r, areas_by_axis)
+    areas = [r['overhangAreaMm2'] for r in got]
+    assert all(b > a - 5.001 for a, b in zip(areas, areas[1:])), ('least overhang first', areas)
+    # a row turns the check that way, the keyboard too, and the list stays with the focus where it was
+    best = listed[0]['axis']
+    p.click(f'#orientation-list [data-orientation="{best}"]')
+    time.sleep(.15)
+    assert p.js('corecad.looking.overhang') == {'angle': 45, 'axis': best} and [r['axis'] for r in rows() if r['on']] == [best]
+    assert text('#overhang-text') == listed[0]['overhang'], (text('#overhang-text'), listed[0])
+    assert p.js(f'document.querySelector("#overhangbar [data-overhang-axis=\\"{best}\\"]").getAttribute("aria-pressed")') == 'true'
+    p.js('document.querySelector("#orientation-list").children[1].focus()')
+    second = p.js('document.activeElement.dataset.orientation')
+    for kind in ('keyDown', 'keyUp'):
+        p.call('Input.dispatchKeyEvent', type=kind, key='Enter', code='Enter', windowsVirtualKeyCode=13, **({'text': '\r'} if kind == 'keyDown' else {}))
+    time.sleep(.15)
+    assert p.js('corecad.looking.overhang.axis') == second and p.js('document.activeElement.dataset.orientation') == second
+    # the slider ranks anew, and the focused row keeps the focus wherever it goes
+    set_angle(70)
+    at70 = ranked()
+    assert all(r['overhangAreaMm2'] <= areas_by_axis[r['axis']] + .1 for r in at70) and [r['axis'] for r in rows()] == [r['axis'] for r in at70], at70
+    assert p.js('document.activeElement.dataset.orientation') == second
+    set_angle(45)
+    # an open Print bed says which directions are too big for it
+    p.click('#printbed')
+    p.wait('!document.getElementById("printbedbar").hidden', timeout=5)
+    p.js('''(() => { const s = document.getElementById('printbed-printer'); s.value = '180'; s.dispatchEvent(new Event('change', { bubbles: true })); })()''')
+    time.sleep(.2)
+    assert all(r['big'] and 'too big for the print bed' in r['says'] for r in rows()), ('211 mm is more than 180 whichever way', rows())
+    p.js('''(() => { const s = document.getElementById('printbed-printer'); s.value = '256'; s.dispatchEvent(new Event('change', { bubbles: true })); })()''')
+    time.sleep(.2)
+    assert not any(r['big'] for r in rows()), rows()
+    p.click('#printbedbar [data-action="printbed-off"]')
+    p.wait('document.getElementById("printbedbar").hidden', timeout=5)
+    assert [r['fits'] for r in ranked()] == [None] * 6
+    assert p.js('JSON.stringify(corecad.looking.camera)') == camera, 'the list does not turn the camera'
+    assert kept() == doc0 and p.js('document.getElementById("undo").disabled')
+    p.click('#orientation-toggle')
+    p.wait('document.getElementById("orientationbar").hidden', timeout=5)
+    p.click('#overhangbar [data-overhang-axis="+Z"]')
+    time.sleep(.1)
+    step('Best orientation ranks the six directions, turns the check by click and Enter, follows the angle and the print bed')
 
     # ---- Export -> PNG captures overhang visualization; STL & doc/Undo remain completely untouched
     p.click('[data-action="export-menu"]')
@@ -285,6 +344,41 @@ def run(p):
         })()''')
         assert not check['bad'] and not check['sectionOverOverhang'] and not check['overhangOverNote'] and not check['overhangOut'], (tag, check)
         p.screenshot(ROOT / '.scratch' / f'e2e_overhang_{tag}.png')
+        # with the list open: clear of the other bars, the starter note and the model's own room, every row can be reached
+        p.js('document.getElementById("toast").hidden = true')
+        base = check['oBottom'] - check['oTop']
+        assert base <= (48 if width > 560 else 82), ('the bar is as low as before', tag, base)
+        p.click('#orientation-toggle')
+        p.wait('!document.getElementById("orientationbar").hidden', timeout=5)
+        for theme in ('light', 'dark'):
+            p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': theme}])
+            time.sleep(.25)
+            p.screenshot(ROOT / '.scratch' / f'e2e_orientation_{tag}_{theme}.png')
+        card = p.js('''(() => {
+          const v = document.getElementById('viewport').getBoundingClientRect(), box = (e) => { const r = e.getBoundingClientRect(); return r.height ? { l: r.left - v.left, r: r.right - v.left, t: r.top - v.top, b: r.bottom - v.top } : null; },
+            c = document.getElementById('orientationbar'), out = [];
+          for (const row of document.querySelectorAll('#orientation-list button')) {
+            row.scrollIntoView({ block: 'nearest' });
+            const r = row.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            if (hit?.closest('button') !== row || [...row.children].some((x) => x.scrollWidth > x.clientWidth + 1)) out.push(row.dataset.orientation);
+          }
+          const pts = corecad.pickBodies.flatMap(({ bbox: b, matrix: m }) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const p = [b[i & 1][0], b[(i >> 1) & 1][1], b[i >> 2][2]]; return corecad.screen(m ? [0, 4, 8].map((r) => m[r] * p[0] + m[r + 1] * p[1] + m[r + 2] * p[2] + m[r + 3]) : p); })),
+            n = document.getElementById('example-note');
+          return { out, card: box(c), bar: box(document.getElementById('overhangbar')), note: box(n), h: v.height, w: v.width,
+            overhang: parseFloat(getComputedStyle(document.getElementById('viewport')).getPropertyValue('--overhang')),
+            context: document.getElementById('context-note').offsetTop,
+            model: { l: Math.min(...pts.map((q) => q[0])) - v.left, t: Math.min(...pts.map((q) => q[1])) - v.top, b: Math.max(...pts.map((q) => q[1])) - v.top } };
+        })()''')
+        c = card['card']
+        assert not card['out'] and c['t'] >= card['bar']['b'] and c['b'] <= card['h'] and c['r'] <= card['w'], (tag, card)
+        assert abs(card['overhang'] - (c['b'] + 8 - card['bar']['t'])) < 1.5 and card['context'] >= c['b'], (tag, 'what stands under it follows', card)
+        assert not card['note'] or card['note']['t'] >= c['b'] or card['note']['l'] >= c['r'], (tag, 'clear of the starter note', card)
+        if mobile:
+            assert card['model']['t'] >= c['b'] or (card['model']['l'] >= c['r'] and card['model']['t'] >= card['bar']['b']), (tag, 'the model is framed clear of the list', card)
+            assert card['model']['b'] <= card['h'], (tag, card)
+        p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'light'}])
+        p.click('#orientation-toggle')
+        p.wait('document.getElementById("orientationbar").hidden', timeout=5)
     p.call('Emulation.clearDeviceMetricsOverride')
     p.wait('innerWidth === 1400')
     p.click('[data-action="section-off"]')
@@ -292,8 +386,25 @@ def run(p):
     step('Responsive layout with Section + Overhangs + example note clean at 1440x900, 844x390 and 390x844')
 
     # ---- Off button + clean auto-resets: Sketch, Drawing, and switching project
+    p.click('#orientation-toggle')
+    p.wait('!document.getElementById("orientationbar").hidden', timeout=5)
+    # Animate moves the parts: the list follows, and is of the pose it stops in
+    p.js('corecad.run("set_view", { view: "home" })')
+    p.click('#joints')
+    p.wait('!document.getElementById("jointbar").hidden', timeout=5)
+    first = ranked()
+    p.click('#joint-play')
+    time.sleep(.9)
+    p.click('#joint-play')
+    time.sleep(.2)
+    now, at = ranked(), p.js('corecad.overhang')
+    assert now != first and abs(next(r for r in now if r['axis'] == at['axis'])['overhangAreaMm2'] - at['overhangAreaMm2']) < 1e-6, 'the list is of the pose Animate stopped in'
+    p.click('#joints')
+    p.js('corecad.stopAnimation?.()')
+    time.sleep(.2)
     p.click('#overhangbar [data-action="overhang-off"]')
-    p.wait('document.getElementById("overhangbar").hidden', timeout=5)
+    p.wait('document.getElementById("overhangbar").hidden && document.getElementById("orientationbar").hidden', timeout=5)
+    assert p.js('getComputedStyle(document.getElementById("viewport")).getPropertyValue("--overhang")') == '0px'
     assert not p.js('document.getElementById("overhangs").classList.contains("on")')
     assert 'overhang' not in p.js('corecad.looking')
 
@@ -374,6 +485,14 @@ def run(p):
     time.sleep(0.15)
     holeY = p.js('corecad.overhang')
     assert holeY['overhangAreaMm2'] < 1e-3, ('orienting hole vertically along +Y eliminates hole overhangs', holeY)
+    # Best orientation is closed again after Off, and agrees with recommend_orientation
+    assert not shown('#orientationbar')
+    rec = call('recommend_orientation')
+    assert rec['recommended'][1] == 'Y' and rec['orientations'][0]['overhang_area_mm2'] < 1e-3 and 'shown' not in rec, rec
+    assert not shown('#orientationbar'), 'asking does not change the view'
+    rec = call('recommend_orientation', angle_deg=50, show=True)
+    assert rec['shown'] and shown('#orientationbar') and p.js('corecad.looking.overhang') == {'angle': 50, 'axis': rec['recommended']}, rec
+    assert [r['up'] for r in rec['orientations']] == [r['axis'] for r in rows()]
 
     # Conical 45 deg chamfer on a real OpenCascade cylinder: must be 0 mm^2 at 45 deg and flagged at 30 deg
     call('new_document', name='ChamferedCylinderTest')

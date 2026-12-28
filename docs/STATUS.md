@@ -92,9 +92,12 @@ What it does:
 - **Parts list / BOM** under **Export** gives the visible parts, local
   dimensions, colours, volume, area and mass. Each material has a subtotal.
   The list is available as CSV and through [`get_bom`](COMMANDS.md#parts-list-and-materials).
-- **For an agent**: 78 commands behind `window.corecad.run`, 86 where the page has a store
+- **Best orientation** under **Overhangs** ranks the six ways to lay the model
+  on a printer's plate by overhang, contact with the plate and height. An agent
+  asks with [`recommend_orientation`](COMMANDS.md#the-best-way-to-lay-a-print).
+- **For an agent**: 79 commands behind `window.corecad.run`, 87 where the page has a store
   (the public page has, since 2026-11-29) ([COMMANDS.md](COMMANDS.md)), and the same list over MCP through a relay
-  ([bridge/README.md](../bridge/README.md)): 87 tools with the relay's own.
+  ([bridge/README.md](../bridge/README.md)): 88 tools with the relay's own.
   "This", "selected" and "pointed" mean what the person has clicked or rests
   the mouse on, and `get_selection` says how they are looking at the model.
   While an agent is at work the page says so: a frame round the view, a line
@@ -2717,3 +2720,19 @@ hole, a modelled thread, turned and linked parts, the Engine, a plate with
 225 holes), `tools/e2e_holes.py` (the page at 1440 × 900, 844 × 390 and
 390 × 844 in both themes, with a real download), and the API and bridge
 tests, including the cloud tab.
+
+## Which way to lay a print (2026-12-28)
+
+**Overhangs** has all six directions, and **Best orientation** opens a card
+that compares them: overhanging area and share, flat contact with the build
+plate, and height. The first is marked `Best`; a row turns the check that way.
+With **Print bed** open, `Too big` marks a direction the printer has no room
+for. `recommend_orientation` gives an agent the same.
+
+The order is least overhang, then most contact, then lowest: a geometric
+guide, which knows nothing of strength or of supports that can be reached.
+
+Verification: `test/overhang.test.html` (known areas, ties, a turned part, the
+print bed), `tools/e2e_overhang.py` (the list by mouse and keyboard, with the
+slider, Animate and Print bed, at 1440 × 900, 844 × 390 and 390 × 844 in both
+themes), and the API and bridge tests, including the cloud tab.

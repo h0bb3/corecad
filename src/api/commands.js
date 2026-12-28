@@ -40,6 +40,7 @@ import { STANDARD } from '../view/camera-math.js';
 import { sectionText } from '../view/section.js';
 import { MIN_WALL_MM, MAX_WALL_MM, DEFAULT_WALL_MM, analyzeThickness } from '../view/thickness.js';
 import { MIN_DRAFT_ANGLE, MAX_DRAFT_ANGLE, DEFAULT_DRAFT_ANGLE, DEFAULT_DRAFT_AXIS, DRAFT_AXES, DRAFT_TIERS, isDraftAxis, normalizeDraftAxis, analyzeDraft } from '../view/draft.js';
+import { MIN_OVERHANG_ANGLE, MAX_OVERHANG_ANGLE, DEFAULT_OVERHANG_ANGLE, rankOrientations } from '../view/overhang.js';
 import { DEFAULT_CLEARANCE_MM, MIN_CLEARANCE_MM, MAX_CLEARANCE_MM, validClearance } from '../view/clearance.js';
 import { analyzeHoles, holeText } from '../view/holes.js';
 import { analyzeBalance } from '../view/com.js';
@@ -102,7 +103,7 @@ const tool = (name, description, properties = {}, required = []) => ({
 /** The commands that look at the model, or change how it is shown, and never change the model itself. */
 /** The longest STEP file that is taken, in characters. */
 export const MAX_IMPORT = 20e6;
-export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'check_draft', 'inspect_holes', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
+export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'check_draft', 'recommend_orientation', 'inspect_holes', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
   tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
@@ -139,6 +140,14 @@ export const TOOLS = [
       axis: str(`The direction the part is pulled out of the mould, in space (default ${DEFAULT_DRAFT_AXIS}).`, { enum: [...DRAFT_AXES] }),
       min_angle_deg: numb(`The least draft a side wall must have, in degrees (default ${DEFAULT_DRAFT_ANGLE}; common: 1, 2, 3 or 5; above 0 and below 90, ${MIN_DRAFT_ANGLE}–${MAX_DRAFT_ANGLE} when show is true).`),
       show: bool('true: show Draft in the 3D view with this direction and angle. false: hide it. Left out: measure without changing the view.'),
+    }
+  ),
+  tool(
+    'recommend_orientation',
+    'Compares the six ways to lay the visible solids on a 3D printer\'s build plate (+Z, -Z, +X, -X, +Y or -Y of the project pointing up) and ranks them, best first: least overhanging area, then most flat contact with the plate, then lowest. Areas within 5 mm² of each other count as equal. Each has overhang_area_mm2 (faces that lean out more than angle_deg from vertical, without those on the plate), overhang_share of all downward-facing area, plate_contact_mm2, height_mm and footprint_mm; fits_print_bed too while Print bed is open in the page. A geometric guide only: strength along the layers, surface finish and whether supports can be reached are not weighed. All visible solids are judged as one print, faces between parts included: use Show alone in the page for one part. The parts are measured where the project has them. Optionally shows the best direction in the 3D view. Never modifies or turns the model.',
+    {
+      angle_deg: numb(`The steepest overhang the printer makes without support, in degrees from vertical (default ${DEFAULT_OVERHANG_ANGLE}; ${MIN_OVERHANG_ANGLE}–${MAX_OVERHANG_ANGLE}).`),
+      show: bool('true: show Overhangs in the 3D view along the best direction, with the list open (angle_deg in whole degrees). false: hide it. Left out: compare without changing the view.'),
     }
   ),
   tool(
@@ -1871,7 +1880,7 @@ export function createCommands(app) {
       }
       const d = doc(),
         axis = normalizeDraftAxis(a.axis ?? DEFAULT_DRAFT_AXIS),
-        visible = app.draftSolids?.() ?? sceneOf(d, store.state.build?.bodies ?? [], usedUp()),
+        visible = app.printedSolids?.() ?? sceneOf(d, store.state.build?.bodies ?? [], usedUp()),
         res = analyzeDraft(visible, { minAngle, axis, partName: (pid) => partById(d, pid)?.name ?? pid }),
         numbers = (x) => ({
           lowest_draft_deg: x.lowestDeg === null ? null : round(x.lowestDeg, 3),
@@ -1891,6 +1900,37 @@ export function createCommands(app) {
         checked_solids: visible.length,
         ...(a.show !== undefined ? { shown } : {}),
         parts: res.parts.map((p) => ({ part: p.part, name: p.name, ...numbers(p) })),
+      };
+    },
+    async recommend_orientation(a) {
+      const angle = a.angle_deg ?? DEFAULT_OVERHANG_ANGLE;
+      if (typeof angle !== 'number' || !(angle >= MIN_OVERHANG_ANGLE && angle <= MAX_OVERHANG_ANGLE)) throw Error(`"angle_deg" must be a number from ${MIN_OVERHANG_ANGLE} to ${MAX_OVERHANG_ANGLE}.`);
+      if (a.show !== undefined && typeof a.show !== 'boolean') throw Error('"show" must be true or false.');
+      if (a.show && !Number.isInteger(angle)) throw Error('The 3D view takes "angle_deg" in whole degrees (omit "show" to compare at any angle).');
+      const state = await settled();
+      if (state.error) throw Error(state.error);
+      const visible = app.printedSolids?.() ?? sceneOf(doc(), state.build?.bodies ?? [], usedUp()),
+        ranked = rankOrientations(visible, angle, { bed: app.printbedSize?.() ?? null }),
+        axis = ranked[0]?.axis ?? null;
+      let shown = false;
+      if (a.show) shown = !!(axis && app.setOverhang?.({ angle, axis }, { list: true }));
+      else if (a.show === false) app.setOverhang?.(null);
+      return {
+        recommended: axis,
+        angle_deg: angle,
+        basis: 'Geometric guide: least overhang, then most plate contact, then lowest.',
+        checked_solids: visible.length,
+        ...(a.show !== undefined ? { shown } : {}),
+        orientations: ranked.map((r) => ({
+          rank: r.rank,
+          up: r.axis,
+          overhang_area_mm2: round(r.overhangAreaMm2, 3),
+          overhang_share: round(r.share, 4),
+          plate_contact_mm2: round(r.contactAreaMm2, 3),
+          height_mm: round(r.heightMm, 3),
+          footprint_mm: round(r.footprintMm, 3),
+          ...(r.fits === null ? {} : { fits_print_bed: r.fits }),
+        })),
       };
     },
     async inspect_holes(a) {
