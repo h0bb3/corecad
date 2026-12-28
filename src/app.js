@@ -1879,7 +1879,13 @@ function frameHoles() {
       return b ? [{ a: in3d(h.local.a), b: in3d(h.local.b), r: h.local.r }] : [];
     });
   if (!at.length) return;
-  if (section && !at.some(({ a, b }) => keptOf(a, b, halfSpace(section)))) setSection(null); // the cut had taken all of them away
+  if (section) {
+    const left = at.filter(({ a, b }) => keptOf(a, b, halfSpace(section))).length;
+    if (!left) {
+      setSection(null);
+      hint('Section is off: it had cut away what you chose.', 'Section is off');
+    } else if (left < at.length) hint(`Section hides ${at.length - left} of these ${at.length} holes. Whole shows them all.`, `Section hides ${at.length - left} of ${at.length}`);
+  }
   if (at.length === 1) view.view = { ...view.view, quat: lookAcross(view.view.quat, { pointA: at[0].a, pointB: at[0].b, distance: 1 }) };
   const boxes = at.map(({ a, b, r }) => holeFocusBox(a, b, r)),
     corners = at.flatMap(({ a, b }) => [a, b]);
@@ -1916,8 +1922,8 @@ function renderHolesBar() {
       `<button type="button" class="interference-row hole-row ${kind}${chosen ? ' active' : ''}" data-hole-row="${esc(key)}" aria-pressed="${chosen}"${more} title="${esc(title)}"><span class="hole-main">${main}</span><span class="hole-sub">${sub}</span></button>`,
     single = (h, kind = '') =>
       kind
-        ? row(`h ${h.id}`, active?.hole === h.id, kind, `Show this hole: ${holeText(h)}, ${placeText(h)}`, `<span>${esc(h.name)}</span><span>${fmt(h.depth, 2)} mm deep</span>`, `<span>${esc(placeText(h))}</span>`)
-        : row(`h ${h.id}`, active?.hole === h.id, '', `Show this hole: ${holeText(h)}, ${placeText(h)}`, `<b>${esc(sizeText(h))}</b>${ref(h.reference)}`, `<span>${esc(typeText(h))}</span><span>${esc(`${h.name} ${placeText(h)}`)}</span>`);
+        ? row(`h ${h.id}`, active?.hole === h.id, kind, `Show this hole: ${holeText(h)}, its middle ${placeText(h)}`, `<span>${esc(h.name)}</span><span>${fmt(h.depth, 2)} mm deep</span>`, `<span>${esc(placeText(h))}</span>`)
+        : row(`h ${h.id}`, active?.hole === h.id, '', `Show this hole: ${holeText(h)}, its middle ${placeText(h)}`, `<b>${esc(sizeText(h))}</b>${ref(h.reference)}`, `<span>${esc(typeText(h))}</span><span>${esc(`${h.name} ${placeText(h)}`)}</span>`);
   setHTML('holes-title', n ? `<b>${n} ${n === 1 ? 'hole' : 'holes'}</b>${res.groups.length > 1 ? ` · ${res.groups.length} sizes` : ''}${of}` : `No cylindrical holes in ${part ? of.slice(4) : 'visible parts'}`);
   id('holes-title').title = id('holes-title').textContent;
   id('holes-focus').hidden = !chosenHoles().length;

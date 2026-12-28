@@ -118,7 +118,7 @@ def run(p, base=None, part=None, folder=None):
         plain = blue()
         p.click('#holes')
         p.wait('!document.getElementById("holesbar").hidden', timeout=5)
-        assert text('#holes-title') == '15 holes · 8 sizes', text('#holes-title')
+        assert text('#holes-title') == '16 holes · 9 sizes', text('#holes-title')
         assert not shown('#holes-focus') and shown('#holes-csv')
         lit = blue()
         p.screenshot(SHOTS / 'e2e_holes_all.png')
@@ -144,7 +144,7 @@ def run(p, base=None, part=None, folder=None):
         time.sleep(.2)
         on_screen()
         assert kept() == before and call('export', format='stl')['base64'] == stl
-        step('the engine: 15 holes in 8 sizes; a size and a hole are marked and framed, Focus brings them back; nothing of the project changes')
+        step('the engine: 16 holes in 9 sizes; a size and a hole are marked and framed, Focus brings them back; nothing of the project changes')
 
         # ---- the other ways of looking
         for name in ('light', 'dark'):
@@ -165,6 +165,12 @@ def run(p, base=None, part=None, folder=None):
             call('set_section', plane='XZ', at=0, flip=True)
         p.click('#holes-focus')
         assert p.js('corecad.looking.section') is None and blue() > 1500, 'Focus lifts a cut that hides the hole'
+        assert 'Section is off' in text('#toast'), text('#toast')
+        call('set_section', plane='XZ', at=0)
+        pick('Ø 9 × 8 mm')
+        assert 'Section hides 2 of these 4 holes' in text('#toast') and p.js('corecad.looking.section') is not None, text('#toast')
+        call('set_section', plane=None)
+        pick('at (60, 32, -51)')
         p.click('#xray')
         assert blue() > 1500
         p.click('#xray')
@@ -217,7 +223,7 @@ def run(p, base=None, part=None, folder=None):
         assert text('#holes-title') == '4 holes' and call('inspect_holes')['count'] == 4, text('#holes-title')
         press('#alonebar [data-action="alone-off"]')
         time.sleep(.3)
-        assert text('#holes-title') == '15 holes · 8 sizes'
+        assert text('#holes-title') == '16 holes · 9 sizes'
         call('new_document', name='Next')
         settle()
         off()
@@ -354,7 +360,9 @@ def run(p, base=None, part=None, folder=None):
     for name, go in (('engine', engine), ('solids', solids), ('layout', layout)):
         if part in (None, name):
             go()
-    assert not p.errors(), p.errors()
+    # the page's visit counter turns many loads from one address away: that is not the page's error
+    errors = [e for e in p.errors() if 'goatcounter' not in e]
+    assert not errors, errors
 
 
 if __name__ == '__main__':

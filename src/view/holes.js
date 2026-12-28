@@ -13,6 +13,8 @@ const PARALLEL = 1 - 1e-6; // cosine: about 0.08 degrees
 const RADIUS_TOL = 0.002;
 /** Of the turn about its axis, how much a wall must cover: a bore with a keyway is a hole, a slot's end or a fillet is not. */
 export const MIN_COVER = 300 / 360;
+/** How much wider the roots of a modelled thread may be than its crests (M2 has 1.28). */
+const MAX_ROOTS = 1.35;
 /** A step no wider than this times the bore is a counterbore; a wider one is a pocket with a hole in its floor. */
 export const MAX_COUNTERBORE = 2.5;
 /** An opening at least this much wider than the bore is a countersink; a narrower one is a broken edge. */
@@ -183,10 +185,11 @@ function holesOnLine(mesh, pd, beside, line) {
   ).map((set) => ({ r: set[0].r, lo: Math.min(...set.map((s) => s.lo)), hi: Math.max(...set.map((s) => s.hi)), walls: set.map((s) => s.face) }));
   bores = bores.filter((b) => b.hi - b.lo > 1e-4 && coverOf(mesh, line, b.walls) >= MIN_COVER - 1e-9).sort((a, b) => a.r - b.r);
   // The roots of a modelled thread are a wider cylinder at the same height as its crests: one hole, by its crests.
+  // Much wider at the same height is another thing, as the recess round the hub of a wheel.
   const kept = [];
   for (const b of bores) {
     const inner = kept.find((k) => Math.min(k.hi, b.hi) - Math.max(k.lo, b.lo) > (b.hi - b.lo) / 2);
-    if (inner) inner.walls.push(...b.walls);
+    if (inner && b.r <= inner.r * MAX_ROOTS) inner.walls.push(...b.walls);
     else if (hollow(mesh, pd, line, b)) kept.push(b);
   }
 
@@ -246,20 +249,24 @@ function floorOf(mesh, pd, beside, line, bore, side) {
     end = side > 0 ? bore.hi : bore.lo;
   while (next.length)
     for (const { face } of beside[next.pop()]) {
-      if (caps.has(face) || bore.walls.includes(face) || !liesWithin(mesh, line, face, bore.r * 1.001 + 0.01)) continue;
+      if (caps.has(face) || bore.walls.includes(face) || mesh.faces[face].cyl?.convex || // a pin across the bore is no floor
+         !liesWithin(mesh, line, face, bore.r * 1.001 + 0.01)) continue;
       caps.add(face);
       next.push(face);
     }
   if (!caps.size) return null;
   const x = unit(cross(dir, Math.abs(dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])),
     y = cross(dir, x),
-    from = add(p, mul(dir, (bore.lo + bore.hi) / 2)),
-    hits = [0.04, 0.5, 0.5, 0.5].flatMap((share, i) => {
-      const a = 0.37 + (i * 2 * Math.PI) / 3,
-        o = add(from, mul(add(mul(x, Math.cos(a)), mul(y, Math.sin(a))), bore.r * share)),
-        hit = pickFace(mesh, pd, { o, d: mul(dir, side) });
-      return hit && caps.has(hit.face) ? [hit] : [];
-    });
+    /** What closes it, seen from a height in the bore. */
+    seenFrom = (height) =>
+      [0.04, 0.5, 0.5, 0.5].flatMap((share, i) => {
+        const a = 0.37 + (i * 2 * Math.PI) / 3,
+          o = add(add(p, mul(dir, height)), mul(add(mul(x, Math.cos(a)), mul(y, Math.sin(a))), bore.r * share)),
+          hit = pickFace(mesh, pd, { o, d: mul(dir, side) });
+        return hit && caps.has(hit.face) ? [hit] : [];
+      }),
+    // from near the end too: a pin may stand in the way of the middle
+    hits = [(bore.lo + bore.hi) / 2, end - side * 0.05 * (bore.hi - bore.lo)].map(seenFrom).sort((a, b) => b.length - a.length)[0];
   if (hits.length < 2) return null;
   // a flat floor is where the hole ends, also past a rounded corner; the point of a drill is not counted
   const flat = hits.find((h) => mesh.faces[h.face].plane && Math.abs(dot(mesh.faces[h.face].plane.n, dir)) > PARALLEL);

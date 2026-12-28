@@ -253,7 +253,13 @@
     t0 = performance.now();
     found();
     window.__took = { first, again: performance.now() - t0, engine: r.holes.map((h) => `${h.name}: ${holeText(h)} · ${h.axis} (${h.center})`), groups: r.groups.map((g) => g.text) };
-    ok(r.holes.length > 3, JSON.stringify(window.__took));
+    eq([r.holes.length, r.groups.length], [16, 9], JSON.stringify(window.__took));
+    // the bore of the flywheel is its own wall, not the recesses round its hub; the pin across the piston is no floor
+    const hub = r.holes.find((h) => h.name === 'Flywheel' && h.diameter === 16),
+      skirt = r.holes.find((h) => h.name === 'Piston');
+    eq([hub.marked.length, hub.faces.length], [1, 1]);
+    eq([skirt.diameter, skirt.through, skirt.axis], [33, false, 'Z']);
+    near(skirt.depth, 31, 0.01);
     await fresh();
     const pid = await part('Grid');
     await solid(pid, [{ type: 'rectangle', center: [0, 0], width: 170, height: 170 }, ...Array.from({ length: 225 }, (_, i) => ({ type: 'circle', center: [(i % 15) * 11 - 77, Math.floor(i / 15) * 11 - 77], diameter: 4.5 }))], 5);
