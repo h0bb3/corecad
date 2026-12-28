@@ -1879,12 +1879,13 @@ function frameHoles() {
       return b ? [{ a: in3d(h.local.a), b: in3d(h.local.b), r: h.local.r }] : [];
     });
   if (!at.length) return;
+  const ours = barCamera && view.view === barCamera.after; // on a small screen Done gives the camera from before back
   if (section) {
     const left = at.filter(({ a, b }) => keptOf(a, b, halfSpace(section))).length;
     if (!left) {
       setSection(null);
       hint('Section is off: it had cut away what you chose.', 'Section is off');
-    } else if (left < at.length) hint(`Section hides ${at.length - left} of these ${at.length} holes. Whole shows them all.`, `Section hides ${at.length - left} of ${at.length}`);
+    } else if (left < at.length) hint(`Section hides ${at.length - left} of these ${at.length} holes. Whole shows them all.`, `Section hides ${at.length - left} of ${at.length}: Whole shows all`);
   }
   if (at.length === 1) view.view = { ...view.view, quat: lookAcross(view.view.quat, { pointA: at[0].a, pointB: at[0].b, distance: 1 }) };
   const boxes = at.map(({ a, b, r }) => holeFocusBox(a, b, r)),
@@ -1901,6 +1902,7 @@ function frameHoles() {
     if (w - right > 200) view.view = frameWithin(corners, { left: right + 40, right: w - 40, top: bar.offsetTop + 30, bottom: h - 40 }, view.view);
     else if (h - under > 100) view.view = frameWithin(corners, { left: 40, right: w - 40, top: under + 30, bottom: h - 30 }, view.view);
   }
+  if (ours) barCamera = { ...barCamera, after: view.view };
 }
 /** The card of Holes: each size once, and under the one that is chosen its holes. */
 function renderHolesBar() {

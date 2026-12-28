@@ -164,7 +164,7 @@ This describes the existing routine. It grants no permission of its own, and an 
 - Face numbers change when a solid is rebuilt. `measureHoles()` therefore finds a chosen hole again by its place and diameter in the solid's own frame.
 - The screw (`isoReference`) is a guess from the diameter, always written with `~`. Keep it so: the model does not know which screw is meant.
 - `src/view/hole-line.js` draws the axes and is a file of its own, because the cloud tab imports `holes.js` in Node and has no theme. The walls are opaque while all are shown, and in the transparent pass with the solids see-through (`standBack()`, shared with Interference) when some are chosen.
-- `frameHoles()` keeps every chosen hole out from behind the card (`frameWithin()`, shared with `frameUnderBars()`), and lifts a Section that has taken all of them away.
+- `frameHoles()` keeps every chosen hole out from behind the card (`frameWithin()`, shared with `frameUnderBars()`), and lifts a Section that has taken all of them away. On a small screen it keeps `barCamera` going, so that Done gives back the camera from before.
 - Test with `test/holes.test.html` and `tools/e2e_holes.py` (`--part engine`, `solids` and `layout` can run at the same time).
 
 ## Print bed (t1265)

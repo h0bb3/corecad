@@ -318,6 +318,18 @@ def run(p, base=None, part=None, folder=None):
         step('the keyboard; a hole stays chosen through a rebuild, a move and Undo; a dialog closes the card; no holes')
 
     def layout():
+        # ---- on a phone Done gives back the camera from before, also after a hole was framed
+        size(390, 844, True)
+        was = camera()
+        press('#holes')
+        pick('Ø 9 × 8 mm')
+        pick('at (60, 32, -51)')
+        assert camera() != was
+        press('#holesbar .interference-done')
+        time.sleep(.2)
+        assert camera() == was, 'the model stands where it stood, clear of the note'
+        p.screenshot(SHOTS / 'e2e_holes_done_390.png')
+        size(1440, 900)
         plate()
         p.click('#holes')
         call('set_section', plane='XZ')
@@ -354,6 +366,8 @@ def run(p, base=None, part=None, folder=None):
         press('#printbed')
         step('the card fits at 1440 x 900, 844 x 390 and 390 x 844, light and dark')
 
+    if base:  # the test browser's profile may keep a project from an earlier run there, and the page would open that
+        p.call('Storage.clearDataForOrigin', origin='/'.join(base.split('/')[:3]), storageTypes='local_storage')
     p.goto(base or 'index.html')
     p.wait(BUILT, timeout=120)
     settle()
