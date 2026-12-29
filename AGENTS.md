@@ -191,7 +191,7 @@ This describes the existing routine. It grants no permission of its own, and an 
 - The screw (`isoReference`) is a guess from the diameter, always written with `~`. Keep it so: the model does not know which screw is meant.
 - `src/view/hole-line.js` draws the axes and is a file of its own, because the cloud tab imports `holes.js` in Node and has no theme. The walls are opaque while all are shown, and in the transparent pass with the solids see-through (`standBack()`, shared with Interference) when some are chosen.
 - `frameHoles()` keeps every chosen hole out from behind the card (`frameWithin()`, shared with `frameUnderBars()`), and lifts a Section that has taken all of them away. On a small screen it keeps `barCamera` going, so that Done gives back the camera from before.
-- Test with `test/holes.test.html` and `tools/e2e_holes.py` (`--part engine`, `solids` and `layout` can run at the same time).
+- Run `test/holes.test.html` and the full `tools/e2e_holes.py`. The latter shares one tab. After `solids`, reopen the cut engine with **New → The example** for `layout`. Reloading restores the autosaved Block instead. The `--part engine`, `solids` and `layout` runs can run in parallel but miss this transition (t1459).
 
 ## Print bed (t1265)
 

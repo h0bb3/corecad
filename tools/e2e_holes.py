@@ -372,6 +372,11 @@ def run(p, base=None, part=None, folder=None):
         step('the keyboard; a hole stays chosen and marked through a rebuild, a move and Undo, and no other takes its place; Done on a phone; a dialog closes the card; no holes')
 
     def layout():
+        if part is None:  # solids left Block open. A reload would restore its autosave.
+            press('[data-action="new"]')
+            press('[data-modal="example"]')
+            p.wait(BUILT, timeout=120)
+            settle()
         # ---- on a phone Done gives back the camera from before, also after a hole was framed
         size(390, 844, True)
         assert p.js('corecad.looking.section') is not None, 'the example opens cut: one of the holes chosen below is on the side taken away'
