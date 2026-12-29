@@ -259,6 +259,7 @@ function setMaterialPref(next) {
 let notesResolved = pref('notesResolved', false),
   noteDraft = null, // what was typed in an open note when Show was pressed: { id, text, reply }
   notesProject = 0; // store.state.opened when the notes and the folded parts were last looked at: another means another project
+let showPlanes = true;
 let measureOn = pref('measure', true), // sizes where the mouse rests or clicks
   dimsOn = false; // every driving number of the selected part
 // Looking inside. Neither is part of the model, and neither is kept: a tab that is opened shows the model whole.
@@ -351,7 +352,10 @@ function setHTML(key, html) {
     top = list?.scrollTop,
     outerTop = outer?.scrollTop;
   outer?.querySelector(':scope > .browser-room')?.remove();
+  const tool = key === 'tools' && id(key).contains(document.activeElement) &&
+    document.activeElement.matches(':focus-visible') && document.activeElement.dataset.action;
   id(key).innerHTML = html;
+  if (tool) $(`#tools [data-action="${CSS.escape(tool)}"]`)?.focus();
   // The actions under the list are lower now. When .browser or the list was scrolled down, clamping
   // scrollTop would shift rows under the mouse (the second click of a double-click would land on the
   // row above): temporary room at the end holds scrollTop steady until the user scrolls back up.
@@ -525,6 +529,13 @@ const view = createViewport(id('viewport'), {
   },
 });
 view.overlay((ctx) => {
+  // A sketch or a saved camera can also change the projection.
+  const projection = id('projection');
+  if (projection.ariaPressed !== String(view.view.ortho)) {
+    projection.ariaPressed = String(view.view.ortho);
+    projection.textContent = view.view.ortho ? 'Ortho' : 'Perspective';
+    projection.ariaLabel = view.view.ortho ? 'Orthographic projection' : 'Perspective projection';
+  }
   checkMeasureNote();
   if (mirror.viewers.size) mirror.set('joints', jointsForSeat());
   if (view.xr.active) view.xr.joints(jointsShown()); // their handles in the room
@@ -955,21 +966,26 @@ async function applyDimEdit() {
     input.select();
   }
 }
+function viewToggle(name, on) {
+  const button = id(name);
+  button.classList.toggle('on', on);
+  button.setAttribute('aria-pressed', String(on));
+}
 function renderToggles() {
   queueMicrotask(keepClearOfBars); // when the bars have been drawn too
-  id('dimensions').classList.toggle('on', dimsOn);
-  id('measure').classList.toggle('on', measureOn);
-  id('section').classList.toggle('on', !!section);
-  id('xray').classList.toggle('on', xray);
-  id('explode').classList.toggle('on', explode !== null);
-  id('overhangs').classList.toggle('on', !!overhang);
-  id('thickness').classList.toggle('on', !!thickness);
-  id('draft').classList.toggle('on', !!draftAngle);
-  id('interference').classList.toggle('on', !!interference);
-  id('clearance').classList.toggle('on', !!clearance);
-  id('holes').classList.toggle('on', !!holes);
-  id('printbed').classList.toggle('on', !!printbed);
-  id('joints').classList.toggle('on', jointsAll);
+  viewToggle('dimensions', dimsOn);
+  viewToggle('measure', measureOn);
+  viewToggle('section', !!section);
+  viewToggle('xray', xray);
+  viewToggle('explode', explode !== null);
+  viewToggle('overhangs', !!overhang);
+  viewToggle('thickness', !!thickness);
+  viewToggle('draft', !!draftAngle);
+  viewToggle('interference', !!interference);
+  viewToggle('clearance', !!clearance);
+  viewToggle('holes', !!holes);
+  viewToggle('printbed', !!printbed);
+  viewToggle('joints', jointsAll);
   // the same switches on the plate under the model in a headset (view/xr.js); Joints where there are joints
   view.xr.menu([
     { id: 'dimensions', label: 'Dimensions', on: dimsOn },
@@ -2385,8 +2401,7 @@ function setBalance(result) {
   if (!balance && !next) return false;
   balance = next;
   view.balance(next);
-  id('com').classList.toggle('on', !!next);
-  id('com').setAttribute('aria-pressed', String(!!next));
+  viewToggle('com', !!next);
   const bar = id('combar');
   bar.hidden = !next;
   if (next) {
@@ -3911,7 +3926,7 @@ function renderBrowser() {
         errors = hiddenErrors.get(p.id),
         twist = `${open ? 'Fold away' : 'Show'} ${p.group ? 'what is in this group' : 'the history of this part'}`;
       return (
-        `<div role="button" tabindex="0" draggable="true" class="tree-row part-row ${
+        `<div role="button" tabindex="0" aria-label="${esc([p.name, note, errors && `${errors} hidden error${errors === 1 ? '' : 's'}`].filter(Boolean).join(' · '))}" draggable="true" class="tree-row part-row ${
           !selectedFeature && selectedPart === p.id ? 'selected' : ''
         } ${used.has(p.id) ? 'used' : ''} ${p.hidden ? 'hidden-part' : ''} ${aside(p.id, doc) ? 'aside-part' : ''} ${p.group ? 'group-row' : ''}" style="--depth:${depth}" data-part="${
           p.id
@@ -3929,9 +3944,9 @@ function renderBrowser() {
           errors
             ? `<span class="part-problem"><span class="part-caption">${caption}</span><span class="hidden-errors" id="errors-${p.id}">${errors} hidden error${errors === 1 ? '' : 's'}</span></span>`
             : caption
-        }<button class="swatch" data-part-colour="${
+        }<button class="swatch" aria-label="Change colour of ${esc(p.name)}" data-part-colour="${
           p.id
-        }" style="--c:${p.color ?? 'transparent'}" title="The colour of this part: click to change it"></button><button class="eye" data-part-eye="${
+        }" style="--c:${p.color ?? 'transparent'}" title="The colour of this part: click to change it"></button><button class="eye" aria-label="${p.hidden ? 'Show' : 'Hide'} ${esc(p.name)}" data-part-eye="${
           p.id
         }" title="${p.hidden ? 'Show' : 'Hide'} this part and the parts under it">${
           p.hidden ? '○' : '◉'
@@ -3948,7 +3963,7 @@ function renderBrowser() {
                         b.id
                       }" title="Rename this body">${esc(
                         doc.bodies[b.id]?.name ?? 'Body ' + (i + 1)
-                      )}</button><button class="eye" data-visible="${b.id}" title="${
+                      )}</button><button class="eye" aria-label="${doc.bodies[b.id]?.hidden ? 'Show' : 'Hide'} ${esc(doc.bodies[b.id]?.name ?? 'Body ' + (i + 1))}" data-visible="${b.id}" title="${
                         doc.bodies[b.id]?.hidden ? 'Show' : 'Hide'
                       } this body">${doc.bodies[b.id]?.hidden ? '○' : '◉'}</button></div>`
                   )
@@ -3959,6 +3974,8 @@ function renderBrowser() {
     })
     .join('');
   const activeEl = document.activeElement,
+    restoreRow = box.contains(activeEl) && activeEl.matches(':focus-visible') &&
+      ['data-part', 'data-twist', 'data-feature', 'data-part-eye', 'data-part-colour', 'data-drawing'].find(a => activeEl.hasAttribute(a)),
     previousInput = activeEl?.closest?.('.number-editor')
       ? {
           id: activeEl.id || null,
@@ -3974,7 +3991,7 @@ function renderBrowser() {
     foldAll = unfold ? 'Open all parts' : 'Fold away all parts',
     hidden = hiddenIn(doc, bodies),
     showAll = hidden.parts.length || hidden.bodies.length ? 'Show all hidden ' + hiddenNoun(hidden) : '';
-  box.innerHTML = `<div class="tree-section"><div class="group-title">ORIGIN <button class="eye" data-action="planes" title="Show or hide the three origin planes">◇</button></div>${[
+  box.innerHTML = `<div class="tree-section"><div class="group-title">ORIGIN <button class="eye" data-action="planes" aria-label="Origin planes" aria-pressed="${showPlanes}" title="Show or hide the three origin planes">◇</button></div>${[
     'XY',
     'XZ',
     'YZ',
@@ -3993,7 +4010,7 @@ function renderBrowser() {
     folds.length > 1
       ? `<button class="eye" data-twist-all title="${foldAll}" aria-label="${foldAll}">${icon(unfold ? 'unfold-all' : 'fold-all')}</button>`
       : ''
-  }<button class="eye" data-action="new-part" title="Start a new, empty part: the next sketch goes into it">+</button></span></div><div class="tree-section">${
+  }<button class="eye" data-action="new-part" aria-label="New part" title="Start a new, empty part: the next sketch goes into it">+</button></span></div><div class="tree-section">${
     partRows ||
     '<div class="empty-tree">Each part keeps its own<br>editable history.<br>Start with a sketch or a box.</div>'
   }</div>${
@@ -4016,6 +4033,11 @@ function renderBrowser() {
   }`;
   if (numberEdit) wireNumberInput(previousInput);
   renderFeatureActions();
+  // Selecting or folding a part recreates the row, sometimes again after a build.
+  if (!numberEdit && restoreRow) {
+    const value = CSS.escape(activeEl.getAttribute(restoreRow));
+    box.querySelector(`[${restoreRow}="${value}"]`)?.focus();
+  }
 }
 // ------------------------------------------------------------------ notes on the model
 // A note marks a part, a face, an edge or a point of the model and says something about it (doc/notes.js):
@@ -4268,8 +4290,8 @@ function notesSection(doc) {
     resolved = rows.length - open.length,
     list = [...open, ...rows.filter((r) => r.note.status === 'resolved')];
   return `<div class="group-title">NOTES <b>${open.length}${resolved ? ' · ✓' + resolved : ''}</b>${
-    resolved ? `<button class="eye ${notesResolved ? 'on' : ''}" data-action="notes-resolved" title="${notesResolved ? 'Hide' : 'Show'} the bubbles of resolved notes in the view">✓</button>` : ''
-  }<button class="eye" data-action="note" title="A new note: click where it goes on the model · N">+</button></div><div class="tree-section">${
+    resolved ? `<button class="eye ${notesResolved ? 'on' : ''}" data-action="notes-resolved" aria-label="Resolved notes" aria-pressed="${notesResolved}" title="${notesResolved ? 'Hide' : 'Show'} the bubbles of resolved notes in the view">✓</button>` : ''
+  }<button class="eye" data-action="note" aria-label="New note" title="A new note: click where it goes on the model · N">+</button></div><div class="tree-section">${
     list
           .map(({ note, now }) => {
             const gone = now.status !== 'ok',
@@ -4912,7 +4934,7 @@ function modalTab(backwards) {
 /** Keeps a keyboard-focused control in a horizontally scrollable bar clear of its edge shadows (t1145). */
 function keepBarFocusInSight(control) {
   if (!(control instanceof HTMLElement) || !control.matches(':focus-visible')) return;
-  const bar = control.closest('.app-actions, .viewbar');
+  const bar = control.closest('.app-actions, .toolbar, .viewbar');
   if (!bar || bar.scrollWidth <= bar.clientWidth + 1) return;
   const pad = 24;
   const br = bar.getBoundingClientRect(), cr = control.getBoundingClientRect();
@@ -6811,7 +6833,7 @@ const actions = {
     fitModel();
   },
   projection: () => {
-    id('projection').textContent = view.toggleProjection() ? 'Ortho' : 'Perspective';
+    view.toggleProjection();
   },
   'edit-feature': editFeature,
   'rename-feature': () => {
@@ -6912,6 +6934,7 @@ const actions = {
   planes: () => {
     showPlanes = !showPlanes;
     view.planes(showPlanes);
+    $('.eye[data-action="planes"]')?.setAttribute('aria-pressed', String(showPlanes));
   },
   theme: () => void toggleTheme(),
   help: () =>
@@ -7187,7 +7210,7 @@ function openPropertiesModal() {
     }
   });
 }
-let showPlanes = true, lastAgentClick = -Infinity;
+let lastAgentClick = -Infinity;
 document.addEventListener('click', (e) => {
   const target = e.target.closest(
     '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-twist-all],[data-turn],[data-part],[data-drawing],[data-number],[data-note]'
@@ -7510,11 +7533,16 @@ document.addEventListener('keydown', (e) => {
     } else if (key === 'escape') {
       e.preventDefault();
       modal.handler('cancel');
-    } else if (key === 'enter' && (ctrl || !['BUTTON', 'TEXTAREA'].includes(e.target.tagName))) {
+    } else if (key === 'enter' && (ctrl || !e.target.matches('button, textarea, select, a[href], input[type=checkbox], input[type=radio]'))) {
       e.preventDefault();
       const b = $('#modal-root .primary');
       if (b) modal.handler(b.dataset.modal);
     }
+    return;
+  }
+  if (e.target.matches('[role="button"]:is([data-part], [data-cid])') && !ctrl && !e.altKey && (key === 'enter' || key === ' ')) {
+    e.preventDefault();
+    e.target.click();
     return;
   }
   if (openSheet && (!input || key === 'escape') && sheetKey(key)) {
@@ -7795,6 +7823,12 @@ async function renderSheet() {
   const box = id('sheet'),
     st = store.state;
   if (openSheet && !drawingById(st.doc, openSheet)) openSheet = null;
+  // The sheet covers the model. Tool panels and input prompts are above it.
+  if (box.hidden !== !openSheet) {
+    for (const child of box.parentElement.children)
+      if (!child.matches('#sheet, #panel, #sketch-numbers, #toast, .fx-menu')) child.inert = !!openSheet;
+    if (!openSheet && box.contains(document.activeElement)) view.canvas.focus();
+  }
   box.hidden = !openSheet;
   if (!openSheet) {
     box.innerHTML = '';
@@ -7822,13 +7856,14 @@ async function renderSheet() {
     pages = sheetsOf(d),
     scales = [...new Set([...SCALES, d.scale])].sort((a, b) => b - a),
     options = (list, value) => list.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(value) ? ' selected' : ''}>${esc(t)}</option>`).join('');
-  box.innerHTML = `<div class="sheet-bar"><strong>${esc(d.name)}</strong><span>${esc(partById(st.doc, d.part)?.name ?? '')}</span><select id="sheet-paper-bar" title="The size of the paper">${options(
+  const previous = box.contains(document.activeElement) ? document.activeElement : null;
+  box.innerHTML = `<div class="sheet-bar"><strong>${esc(d.name)}</strong><span>${esc(partById(st.doc, d.part)?.name ?? '')}</span><select id="sheet-paper-bar" aria-label="Paper size" title="The size of the paper">${options(
     Object.keys(SHEETS).map((k) => [k, k === 'A4 portrait' ? 'A4 upright' : k]),
     d.sheet
-  )}</select><select id="sheet-scale-bar" title="How big the part is drawn: one scale for every view (a detail has its own). A smaller scale makes the views smaller, round where they stand">${options(
+  )}</select><select id="sheet-scale-bar" aria-label="Drawing scale" title="How big the part is drawn: one scale for every view (a detail has its own). A smaller scale makes the views smaller, round where they stand">${options(
     scales.map((s) => [s, scaleText(s)]),
     d.scale
-  )}</select><select id="sheet-page" title="Which sheet is shown: a drawing can have more than one">${options(
+  )}</select><select id="sheet-page" aria-label="Sheet" title="Which sheet is shown: a drawing can have more than one">${options(
     [
       ...Array.from({ length: pages }, (_, i) => [i + 1, `Sheet ${i + 1} of ${pages}`]),
       ['add', 'Add a sheet'],
@@ -7843,7 +7878,7 @@ async function renderSheet() {
     over.length
       ? `<span class="sheet-note" title="A smaller scale makes every view smaller; or drag the view">${over.length === 1 ? 'A view does' : `${over.length} views do`} not fit the frame</span>`
       : ''
-  }<span class="grow"></span><select id="sheet-view" title="Put a view of the part on the sheet: choose where it is seen from, then click where it is to stand"><option value="">Add view</option>${[
+  }<span class="grow"></span><select id="sheet-view" aria-label="Add view" title="Put a view of the part on the sheet: choose where it is seen from, then click where it is to stand"><option value="">Add view</option>${[
     ['front', 'Front'],
     ['top', 'Top'],
     ['left', 'Left'],
@@ -7861,8 +7896,14 @@ async function renderSheet() {
     }" title="A datum (A, B, …) for tolerances to refer to: click a face seen as a line, or the number of a size">Datum</button><button data-action="sheet-gdt" class="${
       sheetMode?.kind === 'gdt' ? 'active' : ''
     }" title="A geometric tolerance (flatness, position, …) in its frame: click a face seen as a line, or the number of a size">Tolerance</button><button data-action="sheet-setup" title="What the title block and the notes say, and the revisions">Sheet…</button><button data-action="sheet-fit" title="The whole sheet again (scroll zooms; drag the paper, or with the right or middle button, to move it)"${sheetZoom ? '' : ' hidden'}>Whole sheet</button><button data-action="sheet-delete" title="Delete this drawing (Undo brings it back)">Delete drawing</button><span class="bar-gap"></span><button data-action="sheet-pdf" title="The drawing as a PDF, to print at 100 %: it is then at its scale">PDF</button><button data-action="sheet-close" title="Back to the model · Esc">Close</button></div><div class="sheet-help-slot"><div class="sheet-help" id="sheet-help"${sheetHint() || sheetPick ? '' : ' hidden'}></div></div><div class="sheet-paper" title="Scroll to zoom; drag the paper (or with the right or middle button) to move it">${sheet ? sheetToSVG(sheet).replace(/ width="[\d.]+mm" height="[\d.]+mm"/, '') : `<p class="sheet-problem">${esc(problem)}</p>`}</div>`;
+  for (const mode of ['size', 'surface', 'datum', 'gdt'])
+    box.querySelector(`[data-action="sheet-${mode}"]`).setAttribute('aria-pressed', String(sheetMode?.kind === mode));
   applyZoom();
   renderSheetMarks();
+  if (previous) {
+    const next = previous.id ? id(previous.id) : box.querySelector(`[data-action="${previous.dataset.action}"]`);
+    (next ?? id('sheet-paper-bar')).focus();
+  }
 }
 /** The help line, and the marks over the sheet: what is selected, the first line of a size. */
 function renderSheetMarks() {
@@ -7953,7 +7994,7 @@ function renderSheetMarks() {
     const t = sheetMode.target;
     if (t.thing) out.push(`<path d="M${P(t.thing.pts[0])}L${P(t.thing.pts[1])}" class="mark"/>`);
     const kind = sheetMode.characteristic ?? lastCharacteristic;
-    surface = `${t.dimension ? `On what ${esc(t.label)} sizes:` : 'On this face:'} <select id="sheet-gdt-kind">${CHARACTERISTIC_NAMES.map(
+    surface = `${t.dimension ? `On what ${esc(t.label)} sizes:` : 'On this face:'} <select id="sheet-gdt-kind" aria-label="Geometric characteristic">${CHARACTERISTIC_NAMES.map(
       (k) => `<option value="${k}"${k === kind ? ' selected' : ''}>${esc(CHARACTERISTIC_LABELS[k])}</option>`
     ).join('')}</select> <input id="sheet-gdt-value" value="${esc(sheetMode.value ?? '')}" placeholder="0.05, Ø0.1" autocomplete="off" spellcheck="false" title="The size of the tolerance zone, as the frame writes it"> to datums <input id="sheet-gdt-datums" value="${esc(
       sheetMode.datums ?? ''
@@ -8994,6 +9035,10 @@ narrow.addEventListener('change', () =>
   setTree(document.body.classList.contains('tree-open') || (narrow.matches && !!document.activeElement?.closest?.('.number-editor')))
 );
 setTree(false);
+// Tabbing into the view (in either direction) must not leave the drawer over the focus.
+id('viewport').addEventListener('keyup', (e) => {
+  if (e.key === 'Tab' && narrow.matches && document.body.classList.contains('tree-open')) setTree(false);
+});
 // a finger or a click on the model closes the drawer
 document.addEventListener('pointerdown', (e) => {
   if (document.body.classList.contains('tree-open') && e.target.closest?.('#viewport')) setTree(false);

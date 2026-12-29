@@ -7,9 +7,10 @@
   color: light-dark(#293d44, #bfd7df);
   background: light-dark(#edf2f2, #212a2a);
   font-size: 13px;
-  --accent: light-dark(#147d70, #64bfb1);
+  --accent: light-dark(#107367, #64bfb1);
   --border: light-dark(#dce4e4, #2b3737);
-  --muted: light-dark(#7a8b90, #7f9095);
+  --muted: light-dark(#526964, #91a8a2);
+  --field-edge: light-dark(#738880, #6e8580);
   --ink: light-dark(#263d43, #bdd8df);
   --surface: light-dark(#fbfcfc, #1b2121);
 }
@@ -41,11 +42,23 @@ button {
 button:hover {
   background: light-dark(#eaf0ef, #222c2b);
 }
-button:focus-visible,
-a:focus-visible,
-select:focus-visible {
-  outline: 2px solid light-dark(#24a290, #3eb4a2);
-  outline-offset: 2px;
+/* Draw inside scrollable bars and rows, including at the ends of the list. */
+:is(button, a, select, input, textarea, [tabindex]):focus-visible,
+.number-form #number-desc-input:focus-visible {
+  outline: 2px solid light-dark(#006456, #73deca);
+  outline-offset: -2px;
+}
+.primary:focus-visible {
+  outline-color: light-dark(#fff, #191e1e);
+  outline-offset: -3px;
+}
+.tree-row .swatch:focus-visible {
+  outline-offset: 1px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 button:disabled {
   color: light-dark(#a2afb1, #5d696b);
@@ -59,7 +72,7 @@ input,
 .note-input,
 select {
   min-width: 0;
-  border: 1px solid light-dark(#d1dddc, #2f3f3e);
+  border: 1px solid var(--field-edge);
   border-radius: 5px;
   background: light-dark(white, #191e1e);
   padding: 8px 9px;
@@ -113,7 +126,7 @@ input[type='checkbox'] {
   padding: 2px 3px;
   align-self: flex-start;
   margin-top: 2px;
-  color: light-dark(#7d9390, #768c89);
+  color: var(--muted);
 }
 .bar-divider {
   height: 21px;
@@ -129,7 +142,7 @@ input[type='checkbox'] {
 }
 .save-state {
   font-size: 11px;
-  color: light-dark(#84958f, #778882);
+  color: var(--muted);
   white-space: nowrap;
 }
 .app-actions {
@@ -330,7 +343,7 @@ input[type='checkbox'] {
 }
 .tool.active {
   background: light-dark(#dfefea, #1f322c);
-  color: light-dark(#0e7b68, #68c3ae);
+  color: light-dark(#0c6c5c, #68c3ae);
 }
 .tool-divider {
   width: 1px;
@@ -394,7 +407,7 @@ main {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 1.4px;
-  color: light-dark(#6f8388, #869ba0);
+  color: var(--muted);
 }
 .units-tag {
   font-family: Consolas, monospace;
@@ -403,14 +416,14 @@ main {
   border: 1px solid light-dark(#dce5e3, #2a3734);
   border-radius: 4px;
   padding: 3px 5px;
-  color: light-dark(#8c9c9d, #6f7e7f);
+  color: var(--muted);
 }
 .group-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 15px 18px 8px;
-  color: light-dark(#7b8d92, #7d8f94);
+  color: var(--muted);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 1px;
@@ -427,7 +440,7 @@ main {
   margin: 8px 19px 15px;
   font-size: 12px;
   line-height: 1.7;
-  color: light-dark(#9aa9ac, #627073);
+  color: var(--muted);
 }
 .tree-row {
   width: 100%;
@@ -453,7 +466,7 @@ main {
 }
 .tree-row .feature-symbol {
   font-size: 14px;
-  color: light-dark(#7c9795, #6f8987);
+  color: var(--muted);
   width: 17px;
   text-align: center;
 }
@@ -471,7 +484,7 @@ main {
 }
 .tree-row.suppressed,
 .tree-row.rolled {
-  opacity: 0.45;
+  color: var(--muted);
 }
 .tree-row.suppressed .tree-name {
   text-decoration: line-through;
@@ -489,7 +502,7 @@ main {
   flex: none;
   margin-top: auto;
   padding: 18px 17px;
-  color: light-dark(#9cacab, #5f6e6d);
+  color: var(--muted);
   font-size: 8px;
   letter-spacing: 1.3px;
   display: flex;
@@ -527,7 +540,7 @@ main {
   padding: 10px 18px;
   font-size: 11px;
   line-height: 1.6;
-  color: light-dark(#71888b, #80979a);
+  color: var(--muted);
 }
 .dof {
   padding: 15px 17px;
@@ -562,7 +575,7 @@ main {
 }
 .constraint-grid button b {
   display: inline-block;
-  color: light-dark(#458a81, #64a99f);
+  color: var(--muted);
   width: 20px;
 }
 .constraint-row {
@@ -588,7 +601,7 @@ main {
 }
 .constraint-row .c-id {
   font-family: Consolas, monospace;
-  color: light-dark(#a0aeaf, #5e6b6c);
+  color: var(--muted);
   font-size: 9px;
 }
 #viewport {
@@ -629,7 +642,7 @@ main {
 .viewbar button,
 .viewbar select {
   font-size: 10px;
-  color: light-dark(#6a7f83, #8aa0a4);
+  color: var(--muted);
   padding: 5px 8px;
 }
 .viewbar select {
@@ -699,7 +712,7 @@ main {
   border: 0;
   border-radius: 6px;
   background: none;
-  color: light-dark(#7d948f, #758b86);
+  color: var(--muted);
   font-size: 19px;
   line-height: 1;
 }
@@ -722,7 +735,7 @@ main {
   padding: 5px 0 7px;
 }
 .agent-start li::marker {
-  color: light-dark(#8fb0a6, #53736a);
+  color: var(--muted);
   font-weight: 600;
 }
 .agent-start li.now::marker {
@@ -740,7 +753,7 @@ main {
   margin: 4px 0 0;
   font-size: 12px;
   font-weight: 500;
-  color: light-dark(#6b8480, #849e9a);
+  color: var(--muted);
 }
 .agent-start button.primary {
   margin-top: 8px;
@@ -796,7 +809,7 @@ main {
 }
 .eyebrow {
   font-size: 9px;
-  color: light-dark(#77928e, #748f8b);
+  color: var(--muted);
   letter-spacing: 2.1px;
   font-weight: 600;
 }
@@ -810,7 +823,7 @@ main {
   color: light-dark(#264d4a, #aed8d4);
 }
 .welcome p {
-  color: light-dark(#6f8784, #819a97);
+  color: var(--muted);
   line-height: 1.7;
   font-size: 13.5px;
   margin: 0 0 20px;
@@ -823,7 +836,7 @@ main {
 }
 .plane-choices > span {
   font-size: 12px;
-  color: light-dark(#849895, #728582);
+  color: var(--muted);
   margin-right: 4px;
 }
 /* beside an agent the planes are the second way in: smaller */
@@ -858,7 +871,7 @@ main {
 }
 .plane-choices button span {
   font-size: 10px;
-  color: light-dark(#8aa097, #697f76);
+  color: var(--muted);
 }
 .plane-choices button:hover {
   background: light-dark(#e0efe7, #213229);
@@ -866,7 +879,7 @@ main {
 }
 .welcome small {
   display: block;
-  color: light-dark(#9aaba8, #60706d);
+  color: var(--muted);
   font-size: 10px;
   margin-top: 23px;
 }
@@ -899,13 +912,13 @@ main {
   display: flex;
   gap: 5px;
   align-items: center;
-  color: light-dark(#97a9a9, #617272);
+  color: var(--muted);
   font-size: 10px;
   pointer-events: none;
 }
 .view-help b {
   font-weight: 400;
-  color: light-dark(#7c9491, #748b88);
+  color: var(--muted);
 }
 .view-help span {
   margin: 0 7px;
@@ -915,7 +928,7 @@ main {
   top: calc(63px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--thickness, 0px) + var(--draft, 0px) + var(--com, 0px) + var(--interference, 0px) + var(--clearance, 0px) + var(--holes, 0px) + var(--printbed, 0px));
   left: 21px;
   font-size: 11px;
-  color: light-dark(#6b8580, #839e98);
+  color: var(--muted);
   max-width: calc(100% - 350px);
   line-height: 1.6;
   pointer-events: none;
@@ -964,7 +977,7 @@ main {
   flex: 1;
 }
 .panel-head .step-tag {
-  color: light-dark(#8fa7a0, #617871);
+  color: var(--muted);
   font: 10px Consolas, monospace;
 }
 .panel-body {
@@ -973,7 +986,7 @@ main {
 .panel-body p {
   font-size: 11px;
   line-height: 1.6;
-  color: light-dark(#77928b, #759089);
+  color: var(--muted);
   margin: 0 0 15px;
 }
 .field {
@@ -986,7 +999,7 @@ main {
 .field > label {
   font-size: 10px;
   font-weight: 600;
-  color: light-dark(#729087, #76948b);
+  color: var(--muted);
   letter-spacing: 0.25px;
 }
 .field input,
@@ -1006,7 +1019,7 @@ main {
 .input-unit {
   display: flex;
   align-items: center;
-  border: 1px solid light-dark(#d1dddc, #2f3f3e);
+  border: 1px solid var(--field-edge);
   border-radius: 5px;
   overflow: hidden;
   background: light-dark(white, #191e1e);
@@ -1022,7 +1035,7 @@ main {
 }
 .input-unit span {
   font: 10px Consolas, monospace;
-  color: light-dark(#91a69f, #647771);
+  color: var(--muted);
   padding-right: 10px;
 }
 .check {
@@ -1031,7 +1044,7 @@ main {
   gap: 7px;
   font-size: 11px;
   margin: 10px 0;
-  color: light-dark(#607e74, #89a99e);
+  color: var(--muted);
 }
 .panel-actions {
   padding: 13px 17px;
@@ -1056,7 +1069,7 @@ main {
 }
 .preview-state {
   font-size: 10px;
-  color: light-dark(#719289, #72938a);
+  color: var(--muted);
   margin: 9px 0;
 }
 .profile-list,
@@ -1085,7 +1098,7 @@ main {
 .panel-body h3 {
   font-size: 10px;
   letter-spacing: 0.4px;
-  color: light-dark(#779889, #6d8d7e);
+  color: var(--muted);
   font-weight: 500;
   margin: 16px 0 8px;
 }
@@ -1106,7 +1119,7 @@ main {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: light-dark(#779288, #759086);
+  color: var(--muted);
   font-size: 10px;
 }
 .sketch-numbers input {
@@ -1116,7 +1129,7 @@ main {
 }
 .sketch-numbers small {
   font-size: 9px;
-  color: light-dark(#9bada5, #5e6f68);
+  color: var(--muted);
   align-self: center;
   margin-left: 2px;
 }
@@ -1148,7 +1161,7 @@ main {
   gap: 8px;
   padding: 0 17px;
   font-size: 10px;
-  color: light-dark(#768e83, #7b9488);
+  color: var(--muted);
 }
 .statusbar #status {
   min-width: 0;
@@ -1194,14 +1207,10 @@ main {
   border-color: light-dark(#cde0d8, #30423b);
   color: light-dark(#244842, #cde5de);
 }
-.statusbar .status-metrics:focus-visible {
-  outline: 2px solid light-dark(#24a290, #3eb4a2);
-  outline-offset: 1px;
-}
 .status-mm {
   padding: 0 12px;
   border-left: 1px solid light-dark(#d9e4de, #2b3932);
-  color: light-dark(#a0b1a6, #5b6b61);
+  color: var(--muted);
 }
 .statusbar #coordinates {
   font-family: Consolas, monospace;
@@ -1431,7 +1440,7 @@ main {
 }
 .modal p {
   font-size: 12px;
-  color: light-dark(#6b857a, #849f93);
+  color: var(--muted);
   line-height: 1.8;
 }
 /* small notes in the Connect and cloud copies dialogs: readable on the light theme (4.9:1) */
@@ -1452,7 +1461,7 @@ main {
   gap: 12px;
   padding: 8px 17px;
   font-size: 9px;
-  color: light-dark(#8a9e98, #6c7f7a);
+  color: var(--muted);
 }
 .legend span:before {
   content: '';
@@ -1573,9 +1582,6 @@ main {
   }
   .viewbar button {
     padding: 5px;
-  }
-  .viewbar :is(button, select):focus-visible {
-    outline-offset: 1px;
   }
   .panel {
     width: 260px;
@@ -1745,7 +1751,7 @@ main {
   min-width: 14px;
   padding: 0;
   font-size: 10px;
-  color: light-dark(#7c9795, #6f8987);
+  color: var(--muted);
   text-align: center;
 }
 @media (max-width: 760px), (any-pointer: coarse) {
@@ -1763,12 +1769,12 @@ main {
 .part-row.hidden-part .feature-symbol,
 .part-row.aside-part .tree-name,
 .part-row.aside-part .feature-symbol {
-  opacity: 0.5;
+  color: var(--muted);
 }
 .part-note {
   font-size: 10px;
   font-weight: 400;
-  color: light-dark(#8aa0a0, #687d7d);
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1863,7 +1869,7 @@ main {
 /* Numbers on the model: the toggles in the view bar, and the box a number is typed over in. */
 .viewbar button.on {
   background: light-dark(#0d8a6821, #49c4971c);
-  color: light-dark(#0e7b68, #68c3ae);
+  color: light-dark(#0c6c5c, #68c3ae);
 }
 /* An agent is at work in the model: a frame round the view and a line that says what it does. */
 #viewport.agent-active::after {
@@ -2039,19 +2045,19 @@ main {
   border-radius: 6px;
   gap: 2px;
   font-size: 10px;
-  color: light-dark(#6a7f83, #8aa0a4);
+  color: var(--muted);
 }
 .sectionbar[hidden] {
   display: none;
 }
 .sectionbar button {
   font-size: 10px;
-  color: light-dark(#6a7f83, #8aa0a4);
+  color: var(--muted);
   padding: 5px 8px;
 }
 .sectionbar button.on {
   background: light-dark(#dfefea, #1f322c);
-  color: light-dark(#0e7b68, #68c3ae);
+  color: light-dark(#0c6c5c, #68c3ae);
 }
 .sectionbar .bar-group {
   display: flex;
@@ -2709,7 +2715,7 @@ main {
 }
 .interferencebar .interference-done {
   background: light-dark(#dfefea, #1f322c);
-  color: light-dark(#0e7b68, #68c3ae);
+  color: light-dark(#0c6c5c, #68c3ae);
 }
 .interference-list {
   display: flex;
@@ -2851,7 +2857,7 @@ main {
   color: light-dark(#1b67ad, #7dbcf5);
 }
 .hole-ref {
-  color: light-dark(#0e7b68, #68c3ae);
+  color: light-dark(#0c6c5c, #68c3ae);
 }
 .hole-sub {
   font-size: 10px;
@@ -2906,7 +2912,7 @@ main {
 .sectionbar.alonebar button {
   white-space: nowrap;
   background: light-dark(#dfefea, #1f322c);
-  color: light-dark(#0e7b68, #68c3ae);
+  color: light-dark(#0c6c5c, #68c3ae);
 }
 @media (max-width: 1000px) {
   .sectionbar {
@@ -3167,6 +3173,11 @@ main {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .status-dot.busy,
+  .agent.busy i {
+    animation: none;
+  }
+  .browser,
   .jointbar,
   .jointbar button,
   .jointbar select {
@@ -3197,7 +3208,7 @@ main {
   padding: 0;
   border-radius: 50%;
   background: var(--c, transparent);
-  border: 1px solid light-dark(#9fb0b0, #5a6a6a);
+  border: 1px solid var(--field-edge);
 }
 .swatches {
   display: grid;
@@ -3263,7 +3274,7 @@ main {
   gap: 8px;
   margin: 10px 0 14px;
   font-size: 11px;
-  color: light-dark(#6a7f83, #8aa0a4);
+  color: var(--muted);
 }
 .turned button {
   font-size: 11px;
@@ -3433,12 +3444,12 @@ main {
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.4px;
-  color: light-dark(#5c736d, #93aaa3);
+  color: var(--muted);
 }
 .number-field small {
   font-weight: 400;
   letter-spacing: 0;
-  color: light-dark(#819691, #728882);
+  color: var(--muted);
 }
 .number-form .number-input {
   width: 100%;
@@ -3450,7 +3461,7 @@ main {
 .number-form #number-desc-input {
   font-family: inherit;
   min-width: 0;
-  border: 1px solid light-dark(#d1dddc, #2f3f3e);
+  border: 1px solid var(--field-edge);
   border-radius: 5px;
   background: light-dark(white, #191e1e);
   outline: none;
@@ -4119,7 +4130,7 @@ main {
   font-size: 9.5px;
   letter-spacing: 1.6px;
   text-transform: uppercase;
-  color: light-dark(#7d948f, #758b86);
+  color: var(--muted);
   margin: 14px 6px 4px;
 }
 .fx-account {
@@ -4175,7 +4186,7 @@ main {
 }
 .fx-small {
   font-size: 11.5px;
-  color: light-dark(#6b8480, #849e9a);
+  color: var(--muted);
   line-height: 1.5;
 }
 .fx-account .fx-small {
@@ -4203,10 +4214,10 @@ main {
 }
 .fx-place small {
   font-size: 10px;
-  color: light-dark(#8aa19c, #677d79);
+  color: var(--muted);
 }
 .fx-place svg {
-  color: light-dark(#6f9a8f, #648e84);
+  color: var(--muted);
 }
 .fx-place.here {
   background: light-dark(#e0efe9, #20312b);
@@ -4270,7 +4281,7 @@ main {
   text-overflow: ellipsis;
 }
 .fx-crumbs > span {
-  color: light-dark(#a9bab6, #4c625e);
+  color: var(--muted);
 }
 #fx-filter {
   width: 140px;
@@ -4333,7 +4344,7 @@ button.fx-armed {
   padding: 0 12px;
   height: 34px;
   font-size: 12.5px;
-  color: light-dark(#6b8480, #849e9a);
+  color: var(--muted);
   cursor: default;
   user-select: none;
 }
@@ -4358,7 +4369,7 @@ button.fx-armed {
   border-bottom: 1px solid light-dark(#e8efec, #232e2a);
   font-size: 10.5px;
   letter-spacing: 0.4px;
-  color: light-dark(#8aa19c, #677d79);
+  color: var(--muted);
 }
 .fx-cell {
   display: flex;
@@ -4368,7 +4379,7 @@ button.fx-armed {
   color: var(--ink);
 }
 .fx-cell svg {
-  color: light-dark(#6f9a8f, #648e84);
+  color: var(--muted);
 }
 .fx-name {
   overflow: hidden;
@@ -4418,7 +4429,7 @@ button.fx-armed {
 .fx-empty {
   margin: 30px 16px;
   text-align: center;
-  color: light-dark(#8aa19c, #677d79);
+  color: var(--muted);
 }
 .fx-foot {
   display: flex;
@@ -4427,7 +4438,7 @@ button.fx-armed {
   padding: 7px 12px;
   border-top: 1px solid light-dark(#e8efec, #232e2a);
   font-size: 11px;
-  color: light-dark(#8aa19c, #677d79);
+  color: var(--muted);
 }
 .fx-foot button {
   padding: 5px 14px;
@@ -4443,7 +4454,7 @@ button.fx-armed {
 .fx-big svg {
   width: 38px;
   height: 38px;
-  color: light-dark(#6f9a8f, #648e84);
+  color: var(--muted);
   stroke-width: 1.2;
 }
 .fx-detail h3 {
@@ -4458,7 +4469,7 @@ button.fx-armed {
   font-size: 10px;
   letter-spacing: 1.4px;
   text-transform: uppercase;
-  color: light-dark(#7d948f, #758b86);
+  color: var(--muted);
 }
 .fx-detail p {
   margin: 0 0 6px;
@@ -4492,7 +4503,7 @@ button.fx-armed {
 }
 .fx-versions small,
 .fx-links small {
-  color: light-dark(#8aa19c, #677d79);
+  color: var(--muted);
 }
 .fx-links button {
   padding: 3px 8px;
@@ -4704,7 +4715,7 @@ button.fx-armed {
   border-color: light-dark(#d0645a, #b5564d);
 }
 .group-title .eye.on {
-  color: light-dark(#0e7b68, #68c3ae);
+  color: light-dark(#0c6c5c, #68c3ae);
 }
 .modal p.note-meta {
   line-height: 1.5;
@@ -4819,7 +4830,7 @@ button.fx-armed {
   color: light-dark(#27403f, #cfe2e1);
 }
 .modal .note-reply p.note-meta {
-  color: light-dark(#6b857a, #849f93);
+  color: var(--muted);
 }
 .modal button.danger {
   color: light-dark(#a3342a, #f0a59c);

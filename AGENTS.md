@@ -23,6 +23,12 @@ This describes the existing routine. It grants no permission of its own, and an 
 
   Ask the ringmaster once, with the context needed to decide.
 
+## Keyboard and contrast (t1490)
+
+- Run `tools/e2e_a11y.py` locally or with the site URL without `?test`. It needs the example engine. Each combination of width and theme starts with its own profile. The suite reads Chromium's accessibility tree, follows Tab with real key events, and measures computed HTML colours in both themes. Do not capture the Connect dialog in screenshots, logs or error messages since it shows a private address.
+- Keep the original opener across dialog replacements (Export → Parts list / BOM and Connect redraws). Let native links and selects take Enter. When the part list is redrawn, restore keyboard focus by row identity. The NUMBERS editor has its own draft and caret handling.
+- While a drawing covers the model, the controls behind the sheet are inert. Tool panels (#panel) sit above the paper and must still take clicks and focus, even if a panel opens after the drawing. Leave the tree, page bars and drawing controls reachable. The phone drawer closes on Tab into the viewport. Keep keyboard rings inside scrolling rows and use the colour of the label for the ring inside a filled primary button.
+
 ## Browser test runners (t1481)
 
 - Use `tools/run_tests.py --fast` during JS work and `--skip-spikes` to keep ordinary kernel tests. For publication run all pages and whole suites with `tools/run_tests.py --jobs 4 --summary` and `tools/run_e2e.py --jobs 2`. Both default to one worker, accept at most four and use nice 19 where supported. Lower concurrency on busy hosts. A Linux SwiftShader run took 136.89 s for all 51 pages serially, 96.52 s with four workers and 16.78 s for 25 fast pages serially. Two runs of all 32 local E2E suites took 384.16 s and 471.52 s with three workers and hardware WebGL on Wayland.

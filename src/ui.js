@@ -33,8 +33,9 @@ export const icons = {
 };
 export const icon = (name) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name] ?? icons.sketch}"/></svg>`;
-export const tool = (action, label, tip, active = false) =>
-  `<button class="tool${active ? ' active' : ''}" data-action="${action}" title="${escapeHTML(
+// Only tools with an on/off state pass the fourth argument.
+export const tool = (action, label, tip, active) =>
+  `<button class="tool${active ? ' active' : ''}" data-action="${action}"${active === undefined ? '' : ` aria-pressed="${active}"`} title="${escapeHTML(
     tip
   )}">${icon(action)}<span>${escapeHTML(label)}</span></button>`;
 export const field = (id, label, value, tip, unit = 'mm') =>

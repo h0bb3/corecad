@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `ad3169db91`
+`main` is what is published. The page is build `3afde22166`
 (`src/version.js` names the build).
 
 What it does:
@@ -2793,6 +2793,23 @@ The history tests check branches and ID counters. The bridge test changes
 a plate over MCP, checks the button at phone and desktop sizes and counts
 one autosave and one rebuild for the jump. The secondary browser test
 covers manual changes and pauses between commands.
+
+## Keyboard focus and contrast (2026-12-29)
+
+Tab now shows a focus ring inside the scrolling bars and rows. Enter or
+Space selects a part, and focus follows its row when the tree redraws.
+A drawing keeps Tab out of the model behind it. The phone drawer and the
+busy indicators respect reduced motion. Icons have spoken names and view
+switches report their state. The two themes have stronger label and field
+contrast.
+
+`tools/e2e_a11y.py` exercises the example engine, the tree and NUMBERS,
+a hidden part, sketch constraints, Box, an empty project, drawing controls,
+Export, Parts list / BOM, Properties & mass and
+Connect at 1440 × 900 and 390 × 844 in both themes. It checks keyboard
+focus, dialog boundaries and return, names, ID references and WCAG 2.1 AA
+contrast thresholds in HTML. The drawn model and printed sheet still
+need visual review.
 
 ## GLB for 3D viewers (2026-12-29)
 
