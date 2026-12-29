@@ -10,7 +10,7 @@
 // Pure functions of the document.
 import { partById, descendantsOf, renameRefs, copyPart, setParent } from './parts.js';
 import { unposed, keepValues, settleFollowers } from './joints.js';
-import { withoutFormulas } from './numbers.js';
+import { withoutFormulas, withoutPartFormulas } from './numbers.js';
 
 /** @typedef {{ link: string, name: string, version: number, parts: Record<string, string>, features: Record<string, string> }} Source
  *  link: a view link to the file (src/share/client.js). parts, features: the file's id -> the id here. */
@@ -84,7 +84,7 @@ function placed(doc, other, group, known) {
     return free;
   };
   const newParts = other.parts.map((p) => {
-    const q = { ...renameRefs(p, features, parts), name: named(p.name) };
+    const q = { ...withoutPartFormulas(renameRefs(p, features, parts)), name: named(p.name) };
     return (p.parent ?? null) === null ? { ...q, parent: group } : q;
   });
   // its sizes as the file has them: the named numbers they are worked out from are the file's, not this project's

@@ -15,7 +15,7 @@
 //
 // Pure functions of the document.
 import * as Mat from '../core/mat.js';
-import { partById, ancestorsOf, localOf } from './parts.js';
+import { partById, updatePart, ancestorsOf, localOf } from './parts.js';
 import { driveJoint, jointSet, jointProblem, valueText, rangeText } from './joints.js';
 
 /** @typedef {{ at: number[], axis: number[], on: { part: string, at: number[], axis: number[] } }} Pin */
@@ -255,14 +255,69 @@ export function moveJoint(doc, id, value) {
 }
 
 /**
+ * A change of numbers or an explicit coupling can drive several members of a
+ * loop at once. Hold those sets at their fitted values while solving the rest,
+ * just as moveJoint holds the handle being dragged. Follow large turns in steps
+ * to stay on the same branch. Intermediate poses are only solver seeds.
+ * A pin already open (allowed after Move) must not block an unrelated edit.
+ */
+export function closeFormulaLoops(before, doc) {
+  const pins = pinsOf(doc).filter((p) => holds(pinGap(before, p)));
+  if (!pins.length) return { doc };
+  const involved = new Set(pins.flatMap((p) => loopOf(doc, p)));
+  const driven = new Map();
+  let steps = 1;
+  for (const id of involved) {
+    const { joint } = partById(doc, id), from = partById(before, id).joint.value;
+    if (joint.value === from) continue;
+    driven.set(id, { from, to: joint.value });
+    steps = Math.max(steps, Math.ceil(Math.abs(joint.value - from) / STEP[joint.type]));
+  }
+  // Design parameters can span arbitrarily many turns. Bound work per edit.
+  steps = Math.min(steps, 360);
+  const target = doc, fixed = new Set(driven.keys());
+  for (let k = 1; k <= steps; k++) {
+    for (const [id, { from, to }] of driven) {
+      const value = k === steps ? to : from + (to - from) * (k / steps);
+      doc = updatePart(doc, id, (p) => ({ ...p, joint: { ...p.joint, value } }));
+    }
+    const result = closeLoops(doc, pins, fixed);
+    if (result.problem) {
+      // Two new stops in one loop need not both be reached. Try holding
+      // each stop in turn at the final pose, letting the other sets move
+      // inside their limits. An explicit coupling still drives its set.
+      const coupled = new Set(), stops = new Set();
+      for (const id of fixed) {
+        const { order } = jointSet(target, id);
+        const changed = order.some((mid) => {
+          const was = partById(before, mid).joint.follows, now = partById(target, mid).joint.follows;
+          return was?.part !== now?.part || was?.ratio !== now?.ratio || was?.offset !== now?.offset;
+        });
+        (changed ? coupled : stops).add(order[0]);
+      }
+      if (stops.size + coupled.size > 1) {
+        for (const stop of stops) {
+          const retry = closeLoops(target, pins, new Set([...coupled, stop]));
+          if (!retry.problem) return retry;
+        }
+        const retry = closeLoops(target, pins, coupled);
+        if (!retry.problem) return retry;
+      }
+      return result;
+    }
+    doc = result.doc;
+  }
+  return { doc };
+}
+
+/**
  * The loops closed where they are open (after a part in one was placed, or when a pin is made), the
  * joints in them moved the least they can.
  * @returns {{ doc } | { doc, problem }} problem: why a loop stays open
  */
-export function closeLoops(doc) {
-  const pins = pinsOf(doc);
+export function closeLoops(doc, pins = pinsOf(doc), fixed = new Set()) {
   if (!pins.length || pins.every((p) => !pinGap(doc, p) || holds(pinGap(doc, p)))) return { doc };
-  const r = close(doc, new Set());
+  const r = close(doc, fixed, pins);
   if (!r.why) return { doc: r.doc };
   if (r.why.part) {
     const m = partById(r.doc, r.why.part);

@@ -407,6 +407,19 @@ def run(p, relay_port=None):
             dxf = response.read().decode('ascii').splitlines()
         assert '2/2' in dxf and 'LINE' in dxf and 'AC1009' in dxf
         step('away, SVG defaults to sheet one and DXF downloads the requested sheet')
+        # Commands and tool schemas must also work in the tab's stand-in.
+        lead = ok(agent.call('add_part'))['part']['id']
+        slide = ok(agent.call('add_part'))['part']['id']
+        ok(agent.call('set_number', name='stroke', value=5))
+        ok(agent.call('move_part', part=slide, position=['stroke', 0, 0], rotation=[0, 'stroke*2', 0]))
+        ok(agent.call('add_joint', part=lead, type='slider', axis='x', max='stroke'))
+        ok(agent.call('add_joint', part=slide, type='slider', axis='y'))
+        ok(agent.call('edit_joint', part=lead, min='-stroke', value=2))
+        ok(agent.call('follow_joint', part=slide, follows=lead, ratio='-stroke', offset='stroke/2'))
+        ok(agent.call('set_number', name='stroke', value=6))
+        moved = ok(agent.call('get_state'))['parts'][-1]
+        assert moved['position'][0] == 6 and moved['rotation'][1] == 12 and moved['joint']['value'] == -9, moved
+        step('placement and joint formulas work in the cloud')
         ok(agent.call('load_document', document=engine))
         com = ok(agent.call('center_of_mass', show=True))
         assert com['balanced'] and com['margin_mm'] > 40 and com['support_z'] == -55 and not com['shown'], com

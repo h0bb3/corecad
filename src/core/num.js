@@ -55,6 +55,10 @@ function tokens(text) {
  * (null: names are not taken here). Throws a FormulaError with a sentence when it cannot be worked out.
  */
 export function formulaValue(text, lookup = null) {
+  return evaluate(text, lookup, false);
+}
+
+function evaluate(text, lookup, syntaxOnly) {
   const { list } = tokens(text);
   if (!list.length) throw new FormulaError('The formula is empty.');
   let i = 0;
@@ -106,13 +110,14 @@ export function formulaValue(text, lookup = null) {
   }
   const v = sum();
   if (i < list.length) throw new FormulaError(list[i].t === ')' ? 'A bracket is closed that was not opened.' : `Something is missing before "${list[i].t === 'num' || list[i].t === 'name' ? list[i].v : list[i].t}": + - * or /.`);
-  if (!Number.isFinite(v)) throw new FormulaError('It comes to no number (a division by 0?).');
+  if (!syntaxOnly && !Number.isFinite(v)) throw new FormulaError('It comes to no number (a division by 0?).');
   return v;
 }
 
 /** The names a formula uses, each once, in the order they come. Throws when it does not read as a formula. */
 export function namesIn(text) {
-  formulaValue(text, () => 1);
+  // The placeholder values can make a valid divisor (e.g. teeth - 1) zero.
+  evaluate(text, () => 1, true);
   return [...new Set(tokens(text).list.filter((k) => k.t === 'name').map((k) => k.v))];
 }
 

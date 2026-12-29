@@ -2,7 +2,7 @@
 import {test,eq,ok,near,throws,run} from './harness.js';
 import {createDocument,makeFeature,addFeature,updateFeature,featureById} from '../src/doc/model.js';
 import {validateDocument,serialize,parse} from '../src/doc/schema.js';
-import {makePart,addPart,importParts,copyPart} from '../src/doc/parts.js';
+import {makePart,addPart,importParts,copyPart,unlinkPart,setParent} from '../src/doc/parts.js';
 import {addImport} from '../src/doc/library.js';
 import {formulaValue,namesIn,renameIn,parseNumber} from '../src/core/num.js';
 import {setNumber,renameNumber,removeNumber,describeNumber,numberValues,applyNumbers,dropStale,amountOf,usersOfNumber,numberRows,withFormula,withDimensionFormula,nameProblem} from '../src/doc/numbers.js';
@@ -140,11 +140,99 @@ test('what is imported brings its numbers: the same one shared, another renamed;
 
 test('a value given as a formula: worked out, and the formula kept only where it names a number',()=>{
  let d=setNumber(createDocument('N'),'wall',3);
+ eq(amountOf(d,'4 / (wall - 1)'),{value:2,formula:'4 / (wall - 1)'});
  eq(amountOf(d,'wall * 2'),{value:6,formula:'wall * 2'});
  eq(amountOf(d,'60/2'),{value:30});
  eq(amountOf(d,12),{value:12});
  throws(()=>amountOf(d,'walls'),/There is no number named "walls": set_number makes one\. The numbers: wall\./);
  throws(()=>amountOf(d,'wall +'),/cannot be read: The formula ends too soon/);
+});
+
+function mechanism(){
+ let d=setNumber(createDocument(),'travel',4);
+ const joint={type:'slider',axis:[1,0,0],at:[0,0,0],value:2,min:0,max:4,formulas:{max:'travel'}};
+ const a=makePart(d,{name:'Driver',pos:[4,2,0],rot:[0,0,40],formulas:{x:'travel',y:'travel/2',rz:'10*travel'},joint});
+ d=addPart(a.doc,a.part);
+ const b=makePart(d,{name:'Rack',joint:{...joint,min:-8,max:8,value:-4,formulas:{min:'-2*travel'},
+   follows:{part:a.part.id,ratio:-4,offset:4,formulas:{ratio:'-travel',offset:'travel'}}}});
+ return addPart(b.doc,b.part);
+}
+
+test('placement and joint formulas move the mechanism together, clamping the root to follower limits',()=>{
+ const d=mechanism();
+ eq(validateDocument(d),[]);
+ const r=applyNumbers(setNumber(d,'travel',10));
+ ok(!r.problem,r.problem);
+ const [a,b]=r.doc.parts;
+ eq(a.pos,[10,5,0]); eq(a.rot,[0,0,100]); eq(a.joint.max,10);
+ eq(b.joint.min,-20); eq(b.joint.follows.ratio,-10); eq(b.joint.follows.offset,10);
+ eq(b.joint.value,-10);
+ const small=applyNumbers(setNumber(d,'travel',1)).doc;
+ eq(small.parts.map(p=>p.joint.value),[1,0]);
+ eq(d.parts.map(p=>p.joint.value),[2,-4],'the previous state stays intact');
+ eq(validateDocument(small),[]);
+ const limited=structuredClone(d);
+ limited.parts[1].joint.min=-4; delete limited.parts[1].joint.formulas;
+ near(applyNumbers(setNumber(limited,'travel',10)).doc.parts[0].joint.value,1.4,1e-10);
+ ok(/ratio/.test(applyNumbers(setNumber(d,'travel',0)).problem));
+ ok(/min.*more than max/.test(applyNumbers(setNumber(d,'travel',-1)).problem));
+ const impossible=structuredClone(d);
+ impossible.parts[1].joint.max=-3;
+ ok(/no common range/.test(applyNumbers(setNumber(impossible,'travel',1.5)).problem));
+});
+
+test('direct uses, rename, release of one axis, copies, imports and invalid files',()=>{
+ const d=mechanism();
+ eq(numberRows(d)[0].used_by,['x of Driver','y of Driver','rz of Driver','joint max of Driver','joint min of Rack','joint ratio of Rack','joint offset of Rack']);
+ throws(()=>removeNumber(d,'travel'),/joint ratio of Rack/);
+ const n=renameNumber(d,'travel','stroke');
+ eq(n.parts[1].joint.follows.formulas,{ratio:'-stroke',offset:'stroke'});
+ eq(n.parts[0].formulas.rz,'10*stroke');
+ eq(validateDocument(parse(serialize(n))),[]);
+ const drag=structuredClone(n);
+ drag.parts[0].pos[0]=7;
+ ok(validateDocument(drag).some(e=>e.includes('stroke gives 4')));
+ eq(dropStale(drag).parts[0].formulas,{y:'stroke/2',rz:'10*stroke'});
+ eq(validateDocument(dropStale(drag)),[]);
+ for(const linked of [true,false]){
+   const c=copyPart(n,'o1',{linked}).doc;
+   eq(c.parts.at(-1).formulas,n.parts[0].formulas);
+   eq(c.parts.at(-1).joint.formulas,{max:'stroke'});
+   eq(validateDocument(c),[]);
+ }
+ const c=copyPart(n,'o1',{linked:true});
+ c.doc.parts.at(-1).formulas={y:'stroke/2'};
+ const own=unlinkPart(c.doc,c.id).doc;
+ eq(own.parts.at(-1).formulas,{y:'stroke/2'});
+ eq(validateDocument(own),[]);
+ const other=importParts(setNumber(createDocument(),'stroke',3),n).doc;
+ eq(other.parts.at(-1).joint.follows.formulas.offset,'stroke_2');
+ eq(validateDocument(other),[]);
+ const linked=addImport(createDocument(),n,{link:'a'.repeat(22)+'.'+'b'.repeat(22),name:'Pair',version:1}).doc;
+ eq(validateDocument(linked),[]);
+ ok(!linked.parts.some(p=>p.formulas||p.joint?.formulas||p.joint?.follows?.formulas));
+ for(const bad of [{x:'absent'},{x:'stroke+'},{bad:'stroke'},{x:4},[],null]){
+   const broken=structuredClone(n);
+   broken.parts[0].formulas=bad;
+   ok(validateDocument(broken).length>0);
+ }
+ const wrong=structuredClone(n);
+ wrong.parts[1].joint.follows.formulas.ratio='stroke';
+ ok(validateDocument(wrong).some(e=>e.includes('ratio')));
+});
+
+test('round-off at a limit and equivalent Euler angles do not break formulas',()=>{
+ let d=setNumber(createDocument(),'a',0);
+ const m=makePart(d,{rot:[0,0,270],formulas:{rz:'270+a'},
+   joint:{type:'slider',axis:[1,0,0],at:[0,0,0],value:0,min:0,max:0.3,formulas:{min:'a*3'}}});
+ d=addPart(m.doc,m.part);
+ const parent=makePart(d,{pos:[1,2,3]});
+ d=setParent(addPart(parent.doc,parent.part),m.part.id,parent.part.id);
+ eq(dropStale(d).parts[0].formulas,{rz:'270+a'});
+ const r=applyNumbers(setNumber(d,'a',0.1));
+ ok(!r.problem,r.problem);
+ eq(validateDocument(r.doc),[]);
+ near(r.doc.parts[0].joint.value,0.3,1e-12);
 });
 
 run();

@@ -3192,18 +3192,39 @@ main {
   padding: 2px;
 }
 
+/* Leave enough room to read a formula beside the axis and its unit. */
+.move-position .field {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  margin-bottom: 6px;
+}
+.move-position .input-unit:has([aria-invalid="true"]) {
+  border-color: light-dark(#af5e43, #db8569);
+}
+.panel:has(.move-position) .panel-actions {
+  position: sticky;
+  bottom: 0;
+  background: light-dark(#fcfefd, #192020);
+}
+#move-error {
+  overflow-wrap: anywhere;
+}
+
 /* Turning a part: an angle and the three axes to turn it about; how it is turned now. */
 .turn-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: flex-end;
 }
 .turn-row > .field {
-  flex: 0 0 88px;
+  flex: 1 0 70px;
+  min-width: 0;
   margin-bottom: 0;
 }
 .turn-row > .turns {
-  flex: 1;
+  flex: 1 0 166px;
   margin: 0;
 }
 .turned {

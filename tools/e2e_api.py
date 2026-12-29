@@ -105,6 +105,28 @@ def run(p, url='index.html?test=1'):
             call('undo')
         assert content(call('get_document')) == content(doc), 'undo did not come back to where it started'
 
+    call('new_document', name='Placement formulas')
+    pid = part('Bracket')
+    call('set_number', name='wall', value=4)
+    placed = call('move_part', part=pid, position=['wall', 'wall + 1', '2*4'], rotation=[0, 'wall * 5', 0])['part']
+    assert placed['formulas'] == {'x': 'wall', 'y': 'wall + 1', 'ry': 'wall * 5'}, placed
+    copy = call('copy_part', part=pid)['part']
+    assert copy['formulas'] == placed['formulas']
+    call('move_part', part=pid, position=[4, 9, 8])
+    changes = call('set_number', name='wall', value=6, rename='skin')['changed']
+    assert [c['field'] for c in changes if c['part'] == pid] == ['x', 'ry'], changes
+    doc = call('get_document')
+    call('load_document', document=doc)
+    a, b = call('get_state')['parts']
+    assert a['position'] == [6, 9, 8] and a['rotation'] == [0, 30, 0] and a['formulas'] == {'x': 'skin', 'ry': 'skin * 5'}, a
+    assert b['position'][1] == 7 and b['formulas']['y'] == 'skin + 1', b
+    fails('move_part', 'no number named', part=pid, rotation=[0, 'wall', 0])
+    fails('set_number', 'x of Bracket', name='skin', value=None)
+    doc['parts'][0]['pos'][0] = 77
+    fails('load_document', 'skin gives 6', document=doc)
+    assert call('get_state')['parts'][0] == a
+    step('position and rotation follow a renamed number across copies and reload, one axis released')
+
     # ---- a plate: a part, an empty sketch, a rectangle with its dimensions, an extrusion
     call('new_document', name='Command test')
     fails('add_sketch', 'make one with add_part')
@@ -2055,7 +2077,7 @@ def run(p, url='index.html?test=1'):
     assert [t for t in SHARED if 'name' in takes[t]] == ['add_shared_folder', 'save_shared', 'edit_shared'], 'a shared folder or file is named where it is made, and renamed'
     assert [t for t in names if 'description' in takes[t]] == ['edit_document', 'set_number', 'edit_feature', 'edit_part', 'add_revision'], "a description is given where the name is (a revision has one too: what changed)"
     assert takes['add_joint'] == ['part', 'type', 'axis', 'flip', 'min', 'max'] and takes['edit_joint'] == ['part', 'value', 'min', 'max'], 'a joint is moved in one place'
-    assert takes['follow_joint'] == ['part', 'follows', 'ratio'] and [t for t in names if 'ratio' in takes[t]] == ['follow_joint'], 'joints are linked in one place'
+    assert takes['follow_joint'] == ['part', 'follows', 'ratio', 'offset'] and [t for t in names if 'ratio' in takes[t]] == ['follow_joint'], 'joints are linked in one place'
     assert takes['pin_part'] == ['part', 'axis', 'on'], 'a loop is closed in one place'
     assert takes['set_number'] == ['name', 'value', 'rename', 'description'] and [t for t in names if 'rename' in takes[t]] == ['set_number'], 'a named number is made, changed, renamed and deleted in one place'
     assert takes['add_drawing'] == ['part'] and takes['add_view'] == ['drawing', 'look', 'at', 'sheet'], 'a drawing is made of a part; a view takes where it looks from and where it stands'

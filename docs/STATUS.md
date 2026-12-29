@@ -16,8 +16,8 @@ What it does:
 - **Sketches** on origin planes and flat faces, with constraints and driving
   dimensions, solved by CoreCAD's own solver.
 - **Named numbers**: sizes of the project with a name (a wall, a clearance),
-  each a number or a formula of the others; sketch dimensions and the sizes
-  of features are worked out from them and follow when they change.
+  each a number or a formula of the others. Sketch dimensions, feature
+  sizes, placements, joint limits and couplings follow when they change.
 - **Solids**: extrude and revolve (new body, join, cut, intersect), fillet
   and chamfer, shell (a body hollowed out, faces opened), mirror (a half
   made whole, or a left hand from a right), sweep (a profile along a path:
@@ -246,8 +246,8 @@ is decided or ordered, and it was reasoned from the command list and from a
 description of the tablet holder, not from the holder's files:
 
 - **Numbers with a name, shared between sketches, with arithmetic**: done
-  2026-11-29 (the log, "Named numbers"). Not done with them: a part's place
-  or a joint worked out from them.
+  2026-11-29 (the log, "Named numbers"). Placements and joints followed
+  on 2026-12-29.
 - **Import** of STL was added on 2026-12-28 (see "STL as a solid" below).
   STEP and CoreCAD projects have been imported since 2026-11-27.
 - **A sketch that refers to the body it sits on.** A hole "5 mm from the
@@ -1492,9 +1492,9 @@ clearance.
   over, a number on the model given a formula, a sketch's dimension given
   one in its dialog; saved and read; brought into another project.
 
-Not done: a part's position or rotation, and a joint's value or limits,
-worked out from named numbers; functions in formulas; making a number in
-the page by hand.
+Later additions include making a number by hand in NUMBERS and using it
+for placements, joint limits and couplings (see below). The current joint
+value is still numeric. Formulas use arithmetic only.
 
 ## Shell (2026-11-29)
 
@@ -2763,3 +2763,15 @@ See [Bringing things in](COMMANDS.md#bringing-things-in) for limits and
 `tools/e2e_stl_import.py` covers the desktop and phone page, inspection,
 printing checks and exports. `tools/e2e_bridge.py` exercises both encodings
 over MCP in a browser and in a local cloud tab.
+
+## Named numbers in assemblies (2026-12-29)
+
+A number in NUMBERS now lists the part axes, limits and links that use it.
+A single edit moves the parts and updates the mechanism together, including
+the limits shared by a whole chain of joints. Move accepts formulas in its
+position fields. Dragging an arrow frees only that axis. Commands and file
+fields are described in [Named numbers](COMMANDS.md#named-numbers-sizes-that-follow-each-other).
+Existing projects keep their format and numeric placements.
+
+Covered by `test/numbers.test.html` and the numbers, joints, API and bridge
+end-to-end tests, including the cloud stand-in.

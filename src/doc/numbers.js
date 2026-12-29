@@ -13,6 +13,8 @@
 import { formulaValue, namesIn, renameIn, formatNumber } from '../core/num.js';
 import { setDimensions } from '../sketch/solver.js';
 import { DIMENSIONS } from '../sketch/catalogue.js';
+import { fitJointSets } from './joints.js';
+import { closeFormulaLoops } from './loops.js';
 import { validateFeature, descriptionProblem } from './features.js';
 
 /** A name: a letter or _ first, then letters, digits and _; at most 40 of them. */
@@ -32,8 +34,47 @@ export const FORMULA_FIELDS = {
   sketch: { offset: ['plane', 'offset'] },
 };
 
+// Placement, limits and coupling each own their formulas. Removing a joint or a
+// follows link thus also removes exactly the formulas that belonged to it.
+const PLACEMENT_FIELDS = { x: ['pos', 0], y: ['pos', 1], z: ['pos', 2], rx: ['rot', 0], ry: ['rot', 1], rz: ['rot', 2] };
+const partFields = [
+  [[], PLACEMENT_FIELDS],
+  [['joint'], { min: ['min'], max: ['max'] }],
+  [['joint', 'follows'], { ratio: ['ratio'], offset: ['offset'] }],
+];
+const hasPartFormulas = (p) => p.formulas || p.joint?.formulas || p.joint?.follows?.formulas;
 const read = (f, path) => path.reduce((o, k) => o?.[k], f);
-const write = (o, path, v) => (path.length === 1 ? { ...o, [path[0]]: v } : { ...o, [path[0]]: write(o?.[path[0]] ?? {}, path.slice(1), v) });
+function write(o, [key, ...rest], v) {
+  const next = Array.isArray(o) ? [...o] : { ...o };
+  next[key] = rest.length ? write(o?.[key], rest, v) : v;
+  return next;
+}
+
+function mapPartFormulas(part, transform) {
+  let next = part;
+  for (const [path, fields] of partFields) {
+    const owner = read(next, path);
+    if (!owner?.formulas) continue;
+    const updated = transform(owner, fields);
+    if (updated !== owner) next = path.length ? write(next, path, updated) : updated;
+  }
+  return next;
+}
+
+export const withoutPartFormulas = (part) => mapPartFormulas(part, withoutFormulas);
+
+function partSites(part) {
+  const sites = [];
+  for (const [prefix, fields] of partFields) {
+    const owner = read(part, prefix);
+    for (const [key, formula] of Object.entries(owner?.formulas ?? {})) {
+      const field = Object.hasOwn(fields, key) ? fields[key] : null;
+      const path = field && [...prefix, ...field];
+      sites.push({ part, key: [...prefix, key].join('.'), formula, path, value: path && read(part, path) });
+    }
+  }
+  return sites;
+}
 const agrees = (a, b) => typeof a === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
 const fmt = (v) => formatNumber(v, 6);
 
@@ -126,6 +167,7 @@ export function amountOf(doc, given, what = 'The value') {
 /**
  * Every size that is worked out from named numbers: { feature, key, formula, value }, key being a
  * sketch dimension's id (`dimension: true`) or the name of a feature's field.
+ * A placement or joint instead has { part, key, path, formula, value }.
  */
 export function formulaSites(doc) {
   const out = [];
@@ -137,6 +179,7 @@ export function formulaSites(doc) {
       out.push({ feature: f, key, formula, value: path ? read(f, path) : undefined });
     }
   }
+  for (const p of doc.parts ?? []) if (hasPartFormulas(p)) out.push(...partSites(p));
   return out;
 }
 
@@ -155,14 +198,16 @@ export function usersOfNumber(doc, name) {
       .map((n) => ({ number: n.name, text: `the number ${n.name}` })),
     ...formulaSites(doc)
       .filter((s) => uses(s.formula))
-      .map((s) => ({ feature: s.feature.id, key: s.key, text: s.dimension ? `dimension ${s.key} of ${s.feature.name}` : `the ${s.key} of ${s.feature.name}` })),
+      .map((s) => s.part
+        ? { part: s.part.id, key: s.key, text: `${s.key.replace(/^joint\.(follows\.)?/, 'joint ')} of ${s.part.name}` }
+        : ({ feature: s.feature.id, key: s.key, text: s.dimension ? `dimension ${s.key} of ${s.feature.name}` : `the ${s.key} of ${s.feature.name}` })),
   ];
 }
 
 /**
  * The document with every size that is worked out from named numbers worked out again: the sketches
  * solved with their new dimensions, the features given their new numbers.
- * @returns {{ doc: object, changed: { feature: string, key: string, value: number, was: number }[] } | { problem: string }}
+ * @returns {{ doc: object, changed: { feature?: string, part?: string, key: string, value: number, was: number }[] } | { problem: string }}
  */
 export function applyNumbers(doc) {
   const { values, problems } = numberValues(doc);
@@ -215,12 +260,44 @@ export function applyNumbers(doc) {
     }
     features.push(next);
   }
-  return { doc: changed.length ? { ...doc, features } : doc, changed };
+  let next = changed.length ? { ...doc, features } : doc;
+  const joints = new Set();
+  const parts = [];
+  let placed = false;
+  for (const p of doc.parts ?? []) {
+    let part = p;
+    if (hasPartFormulas(p)) for (const { key, path, formula, value: was } of partSites(p)) {
+      const r = valueOf(p, key, formula);
+      if (r.problem) return { problem: r.problem };
+      if (was === r.v) continue;
+      part = write(part, path, r.v);
+      if (path[0] === 'joint') joints.add(p.id);
+      else placed = true;
+      changed.push({ part: p.id, key, value: r.v, was });
+    }
+    parts.push(part);
+  }
+  if (placed || joints.size) {
+    next = { ...next, parts };
+    if (joints.size) {
+      const fitted = fitJointSets(next, joints);
+      if (fitted.problem) return fitted;
+      next = fitted.doc;
+    }
+    const closed = closeFormulaLoops(doc, next);
+    if (closed.problem) return { problem: closed.problem };
+    next = closed.doc;
+    next.parts.forEach((p, i) => {
+      const was = doc.parts[i].joint?.value;
+      if (p.joint && p.joint.value !== was) changed.push({ part: p.id, key: 'joint.value', value: p.joint.value, was });
+    });
+  }
+  return { doc: next, changed };
 }
 
 /** The document with the formulas let go of whose sizes have been given another number (a person typed one over it). */
 export function dropStale(doc) {
-  if (!doc.features.some((f) => f.formulas || f.constraints?.some((c) => c.formula !== undefined))) return doc;
+  if (!doc.parts?.some(hasPartFormulas) && !doc.features.some((f) => f.formulas || f.constraints?.some((c) => c.formula !== undefined))) return doc;
   const { values } = numberValues(doc),
     gives = (formula, v) => {
       try {
@@ -242,7 +319,19 @@ export function dropStale(doc) {
     if (next !== f) any = true;
     return next;
   });
-  return any ? { ...doc, features } : doc;
+  const parts = doc.parts?.map((p) => {
+    if (!hasPartFormulas(p)) return p;
+    const next = mapPartFormulas(p, (owner, fields) => {
+      let kept = owner;
+      for (const [key, formula] of Object.entries(owner.formulas)) {
+        if (!Object.hasOwn(fields, key) || !gives(formula, read(owner, fields[key]))) kept = withFormula(kept, key, null);
+      }
+      return kept;
+    });
+    if (next !== p) any = true;
+    return next;
+  });
+  return any ? { ...doc, features, parts } : doc;
 }
 const withoutKey = (o, key) => {
   const { [key]: _, ...rest } = o;
@@ -301,16 +390,28 @@ export function renameNumber(doc, name, to) {
   const why = nameProblem(doc, to, name);
   if (why) throw Error(why);
   const map = new Map([[name, to]]),
-    re = (formula) => renameIn(formula, map);
+    re = (formula) => renamedFormula(formula, map);
   const numbers = numbersOf(doc).map((n) => ({ ...n, ...(n.name === name ? { name: to } : {}), ...(typeof n.value === 'string' ? { value: re(n.value) } : {}) }));
-  const features = doc.features.map((f) => {
-    let next = f;
-    if (f.formulas) next = { ...next, formulas: Object.fromEntries(Object.entries(f.formulas).map(([k, v]) => [k, re(v)])) };
-    if (f.type === 'sketch' && f.constraints?.some((c) => typeof c.formula === 'string'))
-      next = { ...next, constraints: next.constraints.map((c) => (typeof c.formula === 'string' ? { ...c, formula: re(c.formula) } : c)) };
-    return next;
-  });
-  return { ...withNumbers(doc, numbers), features };
+  return { ...withNumbers(doc, numbers), ...renameFormulas(doc.features, doc.parts, re) };
+}
+
+function renamedFormula(formula, map) {
+  const text = renameIn(formula, map);
+  if (text.length > MAX_FORMULA) throw Error(`Renaming would make a formula longer than ${MAX_FORMULA} characters.`);
+  return text;
+}
+
+function renameFormulas(features, parts, re) {
+  const rename = (owner) => ({ ...owner, formulas: Object.fromEntries(Object.entries(owner.formulas).map(([k, v]) => [k, re(v)])) });
+  return {
+    parts: parts.map((p) => mapPartFormulas(p, rename)),
+    features: features.map((f) => {
+      let next = f.formulas ? rename(f) : f;
+      if (f.type === 'sketch' && f.constraints?.some((c) => typeof c.formula === 'string'))
+        next = { ...next, constraints: next.constraints.map((c) => (typeof c.formula === 'string' ? { ...c, formula: re(c.formula) } : c)) };
+      return next;
+    }),
+  };
 }
 
 /** The document without number `name`. Throws, saying what uses it, while something does. */
@@ -327,11 +428,11 @@ export function removeNumber(doc, name) {
  * The named numbers of another project brought in with its features (doc/parts.js importParts): a number
  * of the same name and the same value is shared, one of the same name and another value comes in under a
  * new name (wall_2), and the formulas of what comes in are changed to match.
- * @returns {{ numbers: object[], features: object[] }}  the numbers to add, and the features with their formulas renamed
+ * @returns {{ numbers: object[], features: object[], parts: object[] }}  the numbers to add, and the features with their formulas renamed
  */
-export function numbersBroughtIn(doc, other, features) {
+export function numbersBroughtIn(doc, other, features, parts) {
   const theirs = numbersOf(other);
-  if (!theirs.length) return { numbers: [], features: features.map(withoutFormulas) };
+  if (!theirs.length) return { numbers: [], features: features.map(withoutFormulas), parts: parts.map(withoutPartFormulas) };
   const mine = numberValues(doc).values,
     yours = numberValues(other).values,
     map = new Map(),
@@ -346,16 +447,9 @@ export function numbersBroughtIn(doc, other, features) {
     if (to !== n.name) map.set(n.name, to);
     added.push(n);
   }
-  const re = (formula) => (map.size ? renameIn(formula, map) : formula);
+  const re = (formula) => (map.size ? renamedFormula(formula, map) : formula);
   const numbers = added.map((n) => ({ ...n, name: map.get(n.name) ?? n.name, ...(typeof n.value === 'string' ? { value: re(n.value) } : {}) }));
-  const renamed = features.map((f) => {
-    let next = f;
-    if (f.formulas) next = { ...next, formulas: Object.fromEntries(Object.entries(f.formulas).map(([k, v]) => [k, re(v)])) };
-    if (f.type === 'sketch' && f.constraints?.some((c) => typeof c.formula === 'string'))
-      next = { ...next, constraints: next.constraints.map((c) => (typeof c.formula === 'string' ? { ...c, formula: re(c.formula) } : c)) };
-    return next;
-  });
-  return { numbers, features: renamed };
+  return { numbers, ...renameFormulas(features, parts, re) };
 }
 export const addNumbers = (doc, list) => (list.length ? withNumbers(doc, [...numbersOf(doc), ...list]) : doc);
 
@@ -381,8 +475,12 @@ export function validateNumbers(doc) {
   const { values, problems } = numberValues(doc);
   errors.push(...problems);
   for (const s of formulaSites(doc)) {
-    const where = s.dimension ? `${s.feature.name}: dimension ${s.key}` : `${s.feature.name}: the ${s.key}`;
-    if (!s.dimension && !FORMULA_FIELDS[s.feature.type]?.[s.key]) {
+    const where = s.part ? `${s.part.name}: ${s.key}` : s.dimension ? `${s.feature.name}: dimension ${s.key}` : `${s.feature.name}: the ${s.key}`;
+    if (s.part && (!s.path || !Number.isFinite(s.value))) {
+      errors.push(`${where} has no numeric field for a formula.`);
+      continue;
+    }
+    if (!s.part && !s.dimension && !FORMULA_FIELDS[s.feature.type]?.[s.key]) {
       errors.push(`${s.feature.name}: a ${s.feature.type} has no ${s.key} to work out from named numbers.`);
       continue;
     }
@@ -404,7 +502,7 @@ export function validateNumbers(doc) {
       errors.push(`${where} = ${s.formula}: ${e.message}`);
       continue;
     }
-    if (Number.isFinite(v) && !agrees(s.value, v)) errors.push(`${where} is ${s.value}, but ${s.formula} gives ${fmt(v)}.`);
+    if (Number.isFinite(v) && (!agrees(s.value, v) || (s.key === 'joint.follows.ratio' && v === 0))) errors.push(`${where} is ${s.value}, but ${s.formula} gives ${fmt(v)}.`);
   }
   return errors;
 }

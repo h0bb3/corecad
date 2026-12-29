@@ -5,6 +5,7 @@ import {validateDocument,serialize,parse} from '../src/doc/schema.js';
 import {makePart,addPart,updatePart,partById,copyPart,unlinkPart,removePart,worldOf} from '../src/doc/parts.js';
 import {addJoint,driveJoint,followJoint} from '../src/doc/joints.js';
 import {setPin,pinGap,loopOf,loopsThrough,moveJoint,closeLoops,validatePin,HELD} from '../src/doc/loops.js';
+import {setNumber,applyNumbers} from '../src/doc/numbers.js';
 import * as Mat from '../src/core/mat.js';
 
 const R=10,L=40; // the crank's throw and the rod's length
@@ -109,6 +110,23 @@ test('pins are checked, saved, copied with what they hold on to, and let go when
  u=unlinkPart(u,l.id);
  eq(partById(u.doc,Rd).pin.on.part,u.id);
  eq(validateDocument(u.doc),[]);
+});
+
+test('two new limits in one loop can close inside the less restrictive stop',()=>{
+ const {d,C,P,Rd}=engine();
+ let start=setNumber(moveJoint(d,C,50).doc,'k',8);
+ const limits=(doc,id,fields)=>updatePart(doc,id,p=>({...p,joint:{...p.joint,...fields}}));
+ start=limits(start,C,{min:0,max:52,formulas:{max:'k*6.5'}});
+ start=limits(start,P,{min:-4.8,formulas:{min:'-k*0.6'}});
+ eq(validateDocument(start),[]);
+ const r=applyNumbers(setNumber(start,'k',7));
+ ok(!r.problem,r.problem);
+ near(value(r.doc,C),45.5,1e-5);
+ near(value(r.doc,P),pistonAt(45.5),1e-6);
+ ok(gap(r.doc,Rd)<HELD);
+ eq(validateDocument(r.doc),[]);
+ const blocked=limits(start,P,{max:-4.1});
+ ok(applyNumbers(setNumber(blocked,'k',7)).problem,'the piston cannot reach the crank within both stops');
 });
 
 test('a gear that drives the crank: what follows and what closes a loop move together',()=>{

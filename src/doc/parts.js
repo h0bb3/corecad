@@ -207,6 +207,12 @@ export function setParent(doc, id, parent, keepWorld = true) {
     const world = worldOf(doc),
       local = parent ? Mat.mul(Mat.invert(world.get(parent)), world.get(id)) : world.get(id);
     placement = placementAt(part, local);
+    // A translated parent can leave the orientation unchanged. Keep the
+    // original Euler representation (e.g. 270° instead of -90°) and formulas.
+    if (part.formulas) {
+      const old = localOf(part);
+      if (local.every((v, i) => i % 4 === 3 || Math.abs(v - old[i]) < 1e-12)) placement.rot = part.rot;
+    }
   }
   return updatePart(doc, id, { parent, ...placement });
 }
@@ -419,6 +425,7 @@ export function copyPart(doc, id, { linked = false } = {}) {
       parent: source.parent ?? null,
       pos: [...source.pos],
       rot: [...source.rot],
+      ...(source.formulas ? { formulas: { ...source.formulas } } : {}),
       link: source.link ?? source.id,
       ...(source.joint ? { joint: structuredClone(source.joint) } : {}),
       ...(source.description ? { description: source.description } : {}),
@@ -473,10 +480,11 @@ export function importParts(doc, other, label = other.meta?.name ?? 'Imported') 
   };
   let newParts = other.parts.map((p) => ({ ...renamed(p, features, parts), name: named(p.name) }));
   // its named numbers come with it: one that is here already with the same value is shared, another is renamed
-  const brought = numbersBroughtIn(doc, other, other.features.map((f) => renamed(f, features, parts))),
+  const brought = numbersBroughtIn(doc, other, other.features.map((f) => renamed(f, features, parts)), newParts),
     newFeatures = brought.features,
     bodies = { ...doc.bodies };
   for (const [from, to] of features) if (other.bodies?.[from]) bodies[to] = structuredClone(other.bodies[from]);
+  newParts = brought.parts;
   const top = newParts.filter((p) => (p.parent ?? null) === null).map((p) => p.id);
   let group = null;
   if (top.length > 1) {
@@ -493,7 +501,7 @@ export function unlinkPart(doc, id) {
   if (!partById(doc, link.link)) throw Error('The part this copy is linked to no longer exists.');
   const copied = copyPart(doc, link.link);
   let next = updatePart(copied.doc, copied.id, (p) => {
-    const { hidden, joint, description, pin, ...rest } = p;
+    const { hidden, joint, description, pin, formulas, ...rest } = p;
     // the copy's own joint, pin and description, not the original's
     return {
       ...rest,
@@ -501,6 +509,7 @@ export function unlinkPart(doc, id) {
       parent: link.parent ?? null,
       pos: [...link.pos],
       rot: [...link.rot],
+      ...(link.formulas ? { formulas: { ...link.formulas } } : {}),
       ...(link.hidden ? { hidden: true } : {}),
       ...(link.joint ? { joint: structuredClone(link.joint) } : {}),
       ...(link.description ? { description: link.description } : {}),

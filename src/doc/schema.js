@@ -91,6 +91,11 @@ export function validateDocument(doc) {
     )
       errors.push(`${name}: a painted face needs its body, its labels and a colour written #rrggbb.`);
     errors.push(...validateSource(p, name));
+    for (const owner of [p, p.joint, p.joint?.follows]) {
+      const formulas = owner?.formulas;
+      if (formulas !== undefined && (!formulas || typeof formulas !== 'object' || Array.isArray(formulas)))
+        errors.push(`${name}: formulas must be an object with a formula for each field.`);
+    }
     errors.push(...validateJoint(p, name));
     errors.push(...validatePin(p, name));
     if (descriptionProblem(p.description)) errors.push(`${name}: ${descriptionProblem(p.description)}`);

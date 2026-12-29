@@ -346,6 +346,13 @@ def run(p, url='index.html?test=1'):
     err = fails('edit_joint', 'Piston would slide to', part=crank, value=180)   # the piston may go 15 mm in, and would go 20
     assert 'past its limits (from -15 mm to 0 mm). Crank goes as far as' in err, err
     assert row(crank)['joint']['value'] == 90, 'a refused move moves nothing'
+    call('set_number', name='stop', value=90)
+    call('edit_joint', part=crank, max='stop')
+    call('set_number', name='stop', value=45)
+    assert row(crank)['joint']['value'] == 45 and row(rod)['pin']['holds']
+    near(row(piston)['joint']['value'], piston_at(45), 1e-3)
+    call('undo')
+    call('edit_joint', part=crank, max=None)
     call('edit_joint', part=piston, min=-25)
     call('edit_joint', part=crank, value=180)
     near(row(piston)['joint']['value'], -20, 1e-3, 'the crank half round: the piston drawn in by twice its throw')
@@ -392,6 +399,49 @@ def run(p, url='index.html?test=1'):
     assert next(x for x in st['parts'] if x['id'] == rack)['joint']['follows']['part'] == pinion
     assert next(x for x in st['parts'] if x['id'] == rod)['pin']['holds'] is True
     step('a project keeps its joints, where they stand and what they follow, its pins, and its descriptions')
+
+    driver = part('Test wheel')
+    call('add_joint', part=driver, type='revolute', axis='z')
+    call('follow_joint', part=crank, follows=driver, ratio=1, offset='stop / 2')
+    assert row(crank)['joint']['value'] == 45 and row(driver)['joint']['value'] == 0 and row(rod)['pin']['holds']
+    call('follow_joint', part=crank, follows=None)
+    lid = part('Test lid')
+    call('move_part', part=crank, position=[0, Y + 500, 0])
+    assert not row(rod)['pin']['holds']
+    call('move_part', part=lid, position=[0, 'stop', 0])
+    call('set_number', name='stop', value=60)
+    assert row(lid)['position'][1] == 60 and not row(rod)['pin']['holds']
+    step('clamping and coupling a crank preserve the loop, a previously open loop does not block a change')
+
+    call('new_document', name='Linked slides')
+    lead = part('Driver')
+    slide = part('Slide')
+    call('set_number', name='span', value=4)
+    call('add_joint', part=lead, type='slider', axis='x', min=0, max='span')
+    call('add_joint', part=slide, type='slider', axis='y', min='-span * 5', max=8)
+    call('edit_joint', part=lead, value=3)
+    link = call('follow_joint', part=slide, follows=lead, ratio='-span', offset='span / 2')['part']['joint']
+    assert link['value'] == -10 and link['follows']['formulas'] == {'ratio': '-span', 'offset': 'span / 2'}, link
+    call('edit_joint', part=slide, min='-span * 4')
+    call('set_number', name='span', value=2, rename='travel')
+    assert row(lead)['joint']['value'] == 2 and row(slide)['joint']['value'] == -3
+    assert row(slide)['joint']['formulas'] == {'min': '-travel * 4'}
+    assert row(slide)['joint']['follows']['formulas']['offset'] == 'travel / 2'
+    call('undo')
+    assert row(slide)['joint']['value'] == -10
+    call('redo')
+    doc = call('get_document')
+    fails('set_number', 'ratio', name='travel', value=0)
+    fails('edit_joint', 'more than max', part=slide, min='travel * 5')
+    fails('follow_joint', 'other than 0', part=slide, follows=lead, ratio='travel - 2')
+    assert call('get_document') == doc
+    call('load_document', document=doc)
+    assert row(slide)['joint']['follows']['formulas']['ratio'] == '-travel'
+    call('follow_joint', part=slide, follows=None)
+    call('edit_joint', part=slide, min=None)
+    assert 'formulas' not in row(slide)['joint']
+    assert call('get_state')['numbers'][0]['used_by'] == ['joint max of Driver']
+    step('joint limits, ratio and offset follow a number together, errors leave everything intact')
 
     errors = p.errors()
     assert not errors, errors

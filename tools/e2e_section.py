@@ -48,7 +48,9 @@ def run(p, url):
         return p.js('document.getElementById("section-summary").innerText')
 
     def layout(tag):
-        time.sleep(.2)
+        # The bar's ResizeObserver writes --section on the next animation frame.
+        # After a resize the first frame can still have the old height under load.
+        p.js('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
         bad = p.js(LAYOUT)
         assert not bad, (tag, bad)
 

@@ -128,7 +128,8 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
 - **Named numbers** (2026-11-29, `set_number`, formulas wherever a size is
   given; STATUS.md "Named numbers"): done and tested, including creating
   and renaming them by hand in the sidebar (`NUMBERS` `+` and inline
-  rename, 2026-12-26). Not done: placements and joints from them, functions.
+  rename, 2026-12-26), placements, joint limits and coupling (2026-12-29).
+  Formulas use arithmetic only.
 - **Not tried by hand**: import of a STEP file from another CAD program;
   revolve with a rise (threads) printed; in the headset: numbers on the
   model, see-through and fine placement (grip + trigger) are not known to

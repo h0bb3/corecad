@@ -60,9 +60,9 @@ export function validateJoint(p, name) {
 }
 
 /** A joint made for a part where it stands now: there it is at 0. `at` and `axis` are in the part's own frame. */
-export function addJoint(doc, id, { type, at, axis, min, max }) {
+export function addJoint(doc, id, { type, at, axis, min, max, formulas }) {
   const n = Math.hypot(...axis),
-    j = { type, at: [...at], axis: axis.map((v) => v / n), value: 0, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
+    j = { type, ...(formulas ? { formulas } : {}), at: [...at], axis: axis.map((v) => v / n), value: 0, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
   return updatePart(doc, id, { joint: j });
 }
 
@@ -156,7 +156,7 @@ export function jointSet(doc, id) {
  * as a joint (for rangeText and clampValue): { type, min?, max?, by: { min?, max? } }, `by` naming whose
  * limit each one is.
  */
-export function jointRange(doc, id) {
+export function jointRange(doc, id, exact = false) {
   const j = partById(doc, id).joint,
     { members } = jointSet(doc, id),
     me = members.get(id);
@@ -182,9 +182,9 @@ export function jointRange(doc, id) {
   if (me.a < 0) [min, max, byLo, byHi] = [max, min, byHi, byLo];
   // its own limits as they are, the others' as near as a millionth of a millionth
   if (byLo === id) min = j.min;
-  else if (Number.isFinite(min)) min = tidy(min);
+  else if (!exact && Number.isFinite(min)) min = tidy(min);
   if (byHi === id) max = j.max;
-  else if (Number.isFinite(max)) max = tidy(max);
+  else if (!exact && Number.isFinite(max)) max = tidy(max);
   return {
     type: j.type,
     ...(Number.isFinite(min) ? { min } : {}),
@@ -223,6 +223,36 @@ export function driveJoint(doc, id, value) {
   return { ...doc, parts: doc.parts.map((p) => (values.has(p.id) ? { ...p, joint: { ...p.joint, value: zero(values.get(p.id)) } } : p)) };
 }
 
+/**
+ * After changing limits or coupling, preserve the root's position where possible.
+ * Fit it once to the intersection of all limits, then drive the whole chain.
+ * Rounding the intersection before multiplying by a large ratio can overshoot.
+ */
+export function fitJointSets(doc, ids) {
+  const done = new Set();
+  for (const id of ids) {
+    if (done.has(id)) continue;
+    const root = rootOf(doc, id);
+    const { order } = jointSet(doc, root.id);
+    for (const mid of order) {
+      done.add(mid);
+      const { name, joint: j } = partById(doc, mid);
+      if (j.follows && (!Number.isFinite(j.follows.ratio) || j.follows.ratio === 0 || !Number.isFinite(j.follows.offset)))
+        return { problem: `${name}: ratio must be a finite number other than 0 and offset must be finite.` };
+      if (j.min > j.max + EPS) return { problem: `${name}: min (${valueText(j, j.min)}) is more than max (${valueText(j, j.max)}).` };
+    }
+    const range = jointRange(doc, root.id, true);
+    if (range.min > range.max + EPS) return { problem: `${root.name}: the joints that move together have no common range inside their limits.` };
+    doc = driveJoint(doc, root.id, clampValue(range, root.joint.value));
+    for (const mid of order) {
+      const p = partById(doc, mid);
+      const problem = jointProblem(p.joint, p.name);
+      if (problem) return { problem };
+    }
+  }
+  return { doc };
+}
+
 /** Why part `id`'s joint cannot follow part `leader`'s, as a sentence, or null. */
 export function followProblem(doc, id, leader) {
   const p = partById(doc, id),
@@ -241,12 +271,12 @@ export function followProblem(doc, id, leader) {
 }
 
 /** Part `id`'s joint made to move with part `leader`'s, `ratio` times as far as it; where each stands now
- *  is how they stand together, so neither moves. `leader` null: it moves on its own again. */
-export function followJoint(doc, id, leader, ratio) {
+ *  sets the offset unless given explicitly. `leader` null: it moves on its own again. */
+export function followJoint(doc, id, leader, ratio, offset, formulas) {
   return updatePart(doc, id, (p) => {
     const { follows: _, ...j } = p.joint;
     if (leader === null) return { ...p, joint: j };
-    return { ...p, joint: { ...j, follows: { part: leader, ratio, offset: zero(j.value - ratio * partById(doc, leader).joint.value) } } };
+    return { ...p, joint: { ...j, follows: { part: leader, ratio, offset: offset ?? zero(j.value - ratio * partById(doc, leader).joint.value), ...(formulas ? { formulas } : {}) } } };
   });
 }
 

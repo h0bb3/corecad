@@ -108,7 +108,7 @@ import { keptOf } from './view/hole-line.js';
 import { faceRefFrom, edgeRefFrom, frameOfSketch, resolveEdgeRef } from './doc/refs.js';
 import { canonicalFrame, basePlane, toWorld, toLocal } from './core/plane.js';
 import { parseNumber, formatNumber as fmt } from './core/num.js';
-import { numberRows, numberByName, amountOf, nameProblem } from './doc/numbers.js';
+import { numberRows, numberByName, amountOf, nameProblem, withFormula, dropStale } from './doc/numbers.js';
 import { keepConflict, conflicts, restore, projectBlob, readProject, filename, download } from './persist.js';
 import { escapeHTML as esc, icon, tool, field, selectField, check, head } from './ui.js';
 import { createCommands, READS } from './api/commands.js';
@@ -5897,6 +5897,7 @@ function startMove(pid) {
     store.cancelPreview();
     rolled = false;
   }
+  if (narrow.matches) setTree(false); // leave the Move panel and its inputs within reach
   mover = { id: p.id, base: d, doc: d, drag: null, hot: null, angle: 90 };
   selectedPart = p.id;
   selectedFeature = null;
@@ -5908,18 +5909,25 @@ function startMove(pid) {
   refreshScene();
   renderBrowser();
 }
+// The gizmo can change one component without touching the others. Only show
+// formulas that still describe the draft, even before the store commits it.
+function movingPart() {
+  const part = partById(mover.doc, mover.id);
+  if (!part.formulas) return part;
+  return dropStale({ numbers: mover.doc.numbers, parts: [part], features: [] }).parts[0];
+}
 function renderMovePanel() {
   const d = mover.doc,
-    p = partById(d, mover.id),
+    p = movingPart(),
     parent = partById(d, p.parent),
     under = new Set([p.id, ...descendantsOf(d, p.id)]);
   id('panel').innerHTML =
     head(p.name, 'MOVE') +
     `<div class="panel-body"><p>Drag an arrow to move it, a ring to turn it. It moves in steps of 1 mm and turns in steps of 15°; Shift turns by single degrees, Ctrl lets go of the steps.</p><h3>POSITION${
       parent ? ' IN ' + esc(parent.name.toUpperCase()) : ''
-    }</h3><div class="fields">${['x', 'y', 'z']
-      .map((a, i) => field('move-' + a, a.toUpperCase(), fmt(p.pos[i], 4), `Where the origin of the part is, along ${a.toUpperCase()}${parent ? ' of its parent' : ''}.`))
-      .join('')}</div><h3>TURN</h3><div class="turn-row">${field(
+    }</h3><div class="move-position">${['x', 'y', 'z']
+      .map((a, i) => field('move-' + a, a.toUpperCase(), p.formulas?.[a] ?? fmt(p.pos[i], 4), `Number or formula of named numbers. Where the origin of the part is, along ${a.toUpperCase()}${parent ? ' of its parent' : ''}.`))
+      .join('')}</div><div class="panel-error" id="move-error" role="alert" hidden></div><h3>TURN</h3><div class="turn-row">${field(
       'move-angle',
       'By',
       fmt(mover.angle, 4),
@@ -5937,14 +5945,24 @@ function renderMovePanel() {
       'The part this one stands under and moves with. Changing it leaves the part where it is.'
     )}</div><div class="panel-actions"><button data-action="cancel-move" title="Put the part back · Esc">Cancel</button><button id="apply-move" class="primary" data-action="apply-move" title="Keep this placement">Apply</button></div>`;
   id('panel').hidden = false;
+  for (const k of MOVE_FIELDS) {
+    id(k).inputMode = 'text';
+    id(k).setAttribute('aria-describedby', 'move-error');
+  }
   for (const input of id('panel').querySelectorAll('input,select'))
     input.addEventListener(input.tagName === 'SELECT' ? 'change' : 'input', readMoveForm);
 }
 const MOVE_FIELDS = ['move-x', 'move-y', 'move-z'];
 const turnedText = (rot) => (rot.some((v) => Math.abs(v) > 1e-9) ? `Turned X ${fmt(rot[0], 2)}° · Y ${fmt(rot[1], 2)}° · Z ${fmt(rot[2], 2)}°` : 'Not turned');
 function fillMoveForm() {
-  const p = partById(mover.doc, mover.id);
-  MOVE_FIELDS.forEach((k, i) => (id(k).value = fmt(p.pos[i], 4)));
+  const p = movingPart();
+  MOVE_FIELDS.forEach((k, i) => {
+    id(k).value = p.formulas?.[k.at(-1)] ?? fmt(p.pos[i], 4);
+    id(k).setCustomValidity('');
+    id(k).removeAttribute('aria-invalid');
+  });
+  id('move-error').hidden = true;
+  id('move-error').textContent = '';
   id('move-rot').textContent = turnedText(p.rot);
   id('apply-move').disabled = false;
 }
@@ -5962,10 +5980,25 @@ function readMoveForm(e) {
     if (angle !== null) mover.angle = angle; // how far the buttons turn; nothing moves yet
     return;
   } else {
-    const values = MOVE_FIELDS.map((k) => parseNumber(id(k).value));
-    id('apply-move').disabled = values.includes(null);
-    if (values.includes(null)) return;
-    mover.doc = updatePart(mover.doc, mover.id, { pos: values });
+    // Never round untouched axes by parsing their displayed values again.
+    const input = e.target, i = MOVE_FIELDS.indexOf(input.id), key = input.id.at(-1);
+    try {
+      const given = amountOf(mover.doc, input.value, key.toUpperCase());
+      mover.doc = updatePart(mover.doc, mover.id, (p) => {
+        const pos = [...p.pos];
+        pos[i] = given.value;
+        return withFormula({ ...p, pos }, key, given.formula);
+      });
+      input.setCustomValidity('');
+    } catch (error) {
+      input.setCustomValidity(error.message);
+    }
+    input.setAttribute('aria-invalid', String(!input.validity.valid));
+    const problem = MOVE_FIELDS.map((k) => id(k).validationMessage).find(Boolean);
+    id('move-error').hidden = !problem;
+    id('move-error').textContent = problem ?? '';
+    id('apply-move').disabled = !!problem;
+    if (problem) return;
   }
   moved();
 }
@@ -6119,7 +6152,7 @@ function upright() {
   moved();
 }
 function endMove(apply) {
-  if (!mover) return;
+  if (!mover || (apply && id('apply-move').disabled)) return;
   clearTimeout(previewTimer);
   const { base, doc: next, id: pid } = mover,
     name = partById(next, pid)?.name ?? 'part';

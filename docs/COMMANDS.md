@@ -139,8 +139,9 @@ its own place, and may stand under another part and move with it.
   `combine`.
 - **Place**: `move_part` gives `position` and `rotation` (degrees about the
   fixed X, then Y, then Z axis, round the part's origin), and `parent`.
-  Positions are in the parent's frame. Moving rebuilds nothing unless a
-  combine depends on it.
+  Positions are in the parent's frame. Each component can be a
+  [formula](#named-numbers-sizes-that-follow-each-other). Moving rebuilds
+  nothing unless a combine depends on it.
 - **Combine** joins other parts to a part, cuts them out of it, or keeps
   what they share, where they stand. It is a feature of the part that is
   changed. The others become its tools: hidden, placed under it, still there.
@@ -197,7 +198,9 @@ await corecad.run('edit_joint', { part: 'Button', value: -3 });
   goes with the part when `move_part` places it, and does not move as the part
   moves on it.
 - **Limits**: `min` and `max`, from 0, are how far it may go; they must take
-  in 0 when the joint is made. A value outside them is refused with them;
+  in 0 when the joint is made. Both limits take numbers or formulas with
+  `add_joint` and `edit_joint`. The current `value` takes a number only.
+  When setting limits directly, give a value inside them if needed.
   `null` takes a limit away. A wheel has none.
 - `delete_joint` takes the joint off; the part stays where it stands, and its
   `position` and `rotation` become that. A part has one joint: to change its
@@ -250,9 +253,11 @@ await corecad.run('edit_joint', { part: 'Rack', value: 15.708 });   // the pinio
   fixed nut: its lead / 360, the screw a part that turns in a group that
   slides), degrees per millimetre the other way round, millimetres per
   millimetre for two that slide. Negative: the other way.
-- **Nothing moves when they are linked**: where each stands is how they stand
-  together (the `offset` in `get_state`). To mesh them otherwise, make the
-  follower follow nothing (`follows: null`), move it, and link it again.
+- **Offset** gives the follower's value when its leader is at zero. Omit
+  it to keep both where they stand when linked. CoreCAD then calculates a
+  fixed offset. Both `ratio` and `offset` accept formulas. The follower's
+  value is always `offset + ratio * leaderValue`. Use `follows: null` to
+  unlink it and release both formulas.
 - **Limits**: every joint keeps its own, and they hold for all that move
   together. A value that would take one of them past its limits is refused,
   naming it: `Rack moves with Gear and slides from -30 mm to 30 mm, so Gear
@@ -638,6 +643,27 @@ await corecad.run('set_number', { name: 'tail', value: 30 });
   same in `edit_feature`. Arithmetic without a name (`"60/2"`) is worked
   out once, as in any field. The holes, boxes, cylinders and spheres of the
   page's own buttons take numbers only.
+- **Placements and mechanisms** can share the same numbers. For example,
+  with two existing parts, Driver and Slide, try the following.
+
+```js
+await corecad.run('set_number', { name: 'travel', value: 30 });
+await corecad.run('move_part', { part: 'Slide', position: ['travel + 2', 0, 0], rotation: [0, 0, 'travel / 2'] });
+await corecad.run('add_joint', { part: 'Driver', type: 'slider', axis: 'x', min: 0, max: 'travel' });
+await corecad.run('add_joint', { part: 'Slide', type: 'slider', axis: 'x' });
+await corecad.run('follow_joint', { part: 'Slide', follows: 'Driver', ratio: '-travel / 60', offset: 'travel / 2' });
+```
+
+  A change to `travel` updates all five fields together. The first joint in
+  the chain stays at its current value if possible. It moves to the nearest
+  value allowed by all the joints when needed. A zero ratio, reversed limits,
+  limits with no common range or a loop that cannot close cancel the change.
+  Changing a coordinate by hand or with `move_part` releases that component's
+  formula. The other components keep theirs. A numeric component sent back
+  as shown by `get_state` keeps its formula and full precision. To release it
+  at that same value, send a numeric string such as `"12"` or type over the
+  formula in Move. Update older tabs before editing a file with these formulas.
+
 - **Changing a number** (`set_number`) works out again every size that uses
   it, solves the sketches with their new dimensions and builds the model
   first: it is refused, with the reason, when a size would be 0 or less, a
@@ -651,7 +677,11 @@ await corecad.run('set_number', { name: 'tail', value: 30 });
   deletes it, refused while something uses it (the answer says what).
   A number that would be worked out from itself is refused.
 - `get_state` lists the numbers (`numbers`: name, value, formula,
-  description, `used_by`), a feature's `formulas`, and `get_sketch` a
+  description, `used_by`). Each part can have `formulas` keyed by `x`, `y`,
+  `z`, `rx`, `ry`, `rz`, plus `joint.formulas` for `min` and `max` and
+  `joint.follows.formulas` for `ratio` and `offset`. The reply to `set_number`
+  lists changes by `part` and `field`, including `joint.value` when it moved.
+  `get_state` also gives a feature's `formulas`, and `get_sketch` a
   dimension's `formula`; the Dimensions view and `get_selection` show it
   too (`24 = socket`).
 - **What is brought in** (`import` of a project) brings its numbers: one of
@@ -660,8 +690,8 @@ await corecad.run('set_number', { name: 'tail', value: 30 });
   them, without formulas: it is not changed here.
 - In the page the numbers are listed above the parts. Click one and type a
   number or a formula; a number on the model, and a dimension in a sketch's
-  dialog, take a formula the same way. Making and naming them is done by
-  an agent.
+  dialog and the position fields in Move take formulas too. Use + in
+  NUMBERS to create a number. Click its name while editing to rename it.
 
 ## Shell: hollowing a body out
 
@@ -1330,7 +1360,7 @@ Arguments in brackets are optional.
 | `move_part` | [part], [position], [rotation], [parent] | Places a part: where it stands, how it is turned, what it stands under. |
 | `add_joint` | [part], type, axis, [flip], [min], [max] | A joint: the part turns about (revolute) or slides along (slider) an axis taken from the model, where it stands under its parent. |
 | `edit_joint` | [part], [value], [min], [max] | Moves a part on its joint, or changes its limits. |
-| `follow_joint` | [part], follows, [ratio] | Makes a part's joint move with another's, `ratio` times as far; `follows: null`: on its own again. |
+| `follow_joint` | [part], follows, [ratio], [offset] | Makes a part's joint move with another's, `ratio` times as far; `follows: null`: on its own again. |
 | `pin_part` | [part], [axis], on | Holds a line of the part on a line of another, closing a loop of joints; `on: null` takes it off. |
 | `delete_joint` | [part] | Takes a joint off; the part stays where it stands. |
 | `copy_part` | [part], [linked] | A copy of its own, or a linked copy that follows the original, where the original stands. |

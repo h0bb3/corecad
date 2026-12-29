@@ -31,8 +31,8 @@ import { partById, featuresOf, worldOf, makePart, addPart, updatePart, removePar
 import { PALETTE, colorFrom } from './colors.js';
 import * as Mat from '../core/mat.js';
 import { sizeOf, between, total, axisOf } from './measure3d.js';
-import { JOINT_TYPES, UNIT, addJoint, removeJoint, jointProblem, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, followJoint, followProblem, followersOf } from '../doc/joints.js';
-import { setPin, pinGap, pinHolds, loopOf, loopsThrough, moveJoint, closeLoops } from '../doc/loops.js';
+import { JOINT_TYPES, UNIT, addJoint, removeJoint, jointProblem, axisInSpace, valueText, rangeText, moveProblem, jointRange, jointSet, fitJointSets, followJoint, followProblem, followersOf } from '../doc/joints.js';
+import { setPin, pinGap, pinHolds, loopOf, loopsThrough, moveJoint, closeLoops, closeFormulaLoops } from '../doc/loops.js';
 import { descriptionProblem, MAX_DESCRIPTION } from '../doc/features.js';
 import { amountOf, setNumber, describeNumber, renameNumber, removeNumber, numberByName, numbersOf, numberRows, applyNumbers, withFormula, withDimensionFormula, FORMULA_FIELDS } from '../doc/numbers.js';
 import { faceRefFrom, edgeRefFrom, anyFaceRefFrom, topoOfBody } from '../doc/refs.js';
@@ -84,6 +84,7 @@ const FACE_ARG = {
 const EDGES_ARG = {
   description: 'Which edges: "this" (the edges the person has selected in the page, or else the one their mouse rests on; also "selected", "pointed"); or "all"; or an array of indices from list_edges; or an object whose conditions must all hold: { "part": id or name, "body": id, "indices": [..], "kind": "line" | "circle", "parallel": "x" | "y" | "z", "on": a face (as for sketching), "length": mm }. Example: { "parallel": "z" } is every straight vertical edge.',
 };
+const placementArg = (description) => ({ type: 'array', items: { type: ['number', 'string'] }, description: `${description} Each component may be a formula of named numbers (set_number). Unchanged numeric components keep their formulas.` });
 const VEC = (description) => ({ type: 'array', items: { type: 'number' }, description });
 const SHAPES_ARG = {
   type: 'array',
@@ -100,7 +101,7 @@ const SHAPES_ARG = {
 };
 const DESCRIPTION_ARG = (what) =>
   str(`What ${what} is, what it is for and why it is made so, in plain words, as a comment in code says it: for whoever works on the model next, a person or an agent (get_state gives it). At most ${MAX_DESCRIPTION} characters; "" takes it away.`);
-const LIMIT_ARG = (which) => ({ type: ['number', 'null'], description: `How far it may go ${which === 'min' ? 'the other way' : 'its own way'}: degrees for revolute, mm for slider, from where it stood when the joint was made (0). null: no limit. Left out: as it is (none, for a new joint).` });
+const LIMIT_ARG = (which) => ({ type: ['number', 'string', 'null'], description: `Number or formula of named numbers (set_number). How far it may go ${which === 'min' ? 'the other way' : 'its own way'}: degrees for revolute, mm for slider, from where it stood when the joint was made (0). null: no limit. Left out: as it is (none, for a new joint).` });
 const tool = (name, description, properties = {}, required = []) => ({
   name,
   description,
@@ -181,7 +182,7 @@ export const TOOLS = [
   ),
   tool(
     'set_number',
-    'Makes a named number of the project, or changes it: a size that others are worked out from, such as a wall thickness or a clearance. Its value is a number or a formula of other named numbers ("tail + 2 * clearance"). A sketch dimension or a feature\'s size is worked out from them when it is given a formula instead of a number (set_dimension, add_dimension, extrude, revolve, fillet, chamfer, edit_feature); changing a number then works out again everything that uses it, and is refused, with the reason, when the model cannot take it. get_state lists the numbers with what uses each.',
+    'Makes a named number of the project, or changes it: a size that others are worked out from, such as a wall thickness or a clearance. Its value is a number or a formula of other named numbers ("tail + 2 * clearance"). Sizes, placements, joint limits and couplings can use a formula instead of a number (set_dimension, add_dimension, extrude, revolve, fillet, chamfer, edit_feature, move_part, add_joint, edit_joint, follow_joint); changing a number then works out again everything that uses it, and is refused, with the reason, when the model cannot take it. get_state lists the numbers with what uses each.',
     {
       name: str('Its name: letters, digits and _, beginning with a letter or _, such as "wall" or "clearance".'),
       value: { type: ['number', 'string', 'null'], description: 'A number (mm, or degrees where it is used for an angle), or a formula of other named numbers with + - * / and brackets. null: deletes it (refused while something uses it). Left out: as it is.' },
@@ -350,8 +351,8 @@ export const TOOLS = [
     'Places a part: where it stands, how it is turned, what it stands under. Nothing is rebuilt unless a combine depends on it. What is left out stays as it is.',
     {
       part: PART_ARG,
-      position: VEC('Where the part\'s origin is: [x, y, z] in mm, in its parent\'s frame (in space when it has no parent).'),
-      rotation: VEC('How it is turned: [rx, ry, rz] in degrees, about the fixed X axis first, then Y, then Z, round the part\'s origin.'),
+      position: placementArg('Where the part\'s origin is: [x, y, z] in mm, in its parent\'s frame (in space when it has no parent).'),
+      rotation: placementArg('How it is turned: [rx, ry, rz] in degrees, about the fixed X axis first, then Y, then Z, round the part\'s origin.'),
       parent: { description: 'Put it under another part or into a group (id or name), or null for none. It stays where it is in space unless position or rotation are given too.' },
     }
   ),
@@ -383,13 +384,14 @@ export const TOOLS = [
   ),
   tool(
     'follow_joint',
-    'Makes a part\'s joint move with another part\'s joint, as meshed gears, a rack and its pinion, or a screw in its nut do: when either is moved (edit_joint, or by hand), the other moves too, "ratio" times as far as the one it follows. Neither moves now: where each stands is how they stand together. Every joint keeps its limits, and they hold for all that move together. A joint follows one other (following another takes its place); many can follow one, and one that follows can be followed in turn (a gear train). follows: null, and it moves on its own again. Answers the part, with its joint.',
+    'Makes a part\'s joint move with another part\'s joint, as meshed gears, a rack and its pinion, or a screw in its nut do: when either is moved (edit_joint, or by hand), the other moves too, "ratio" times as far as the one it follows. Without offset, neither moves now. Every joint keeps its limits, and they hold for all that move together. A joint follows one other (following another takes its place); many can follow one, and one that follows can be followed in turn (a gear train). follows: null, and it moves on its own again. Answers the part, with its joint.',
     {
       part: PART_ARG,
       follows: { type: ['string', 'null'], description: 'The part whose joint it moves with: id or name. null: it moves on its own again.' },
-      ratio: numb(
+      ratio: amount(
         'How far it moves for each degree or mm the other moves, in its own unit: degrees per degree for two that turn (meshed gears: minus the other\'s teeth over its own; a belt or a chain: plus), mm per degree for one that slides with one that turns (a rack with its pinion: the pitch diameter × π / 360; a screw turning in a fixed nut: its lead / 360), degrees per mm the other way round, mm per mm for two that slide. Negative: the other way. Not 0.'
       ),
+      offset: amount('Follower value when the leader is at zero. Omit to keep both where they stand.'),
     },
     ['follows']
   ),
@@ -1087,10 +1089,15 @@ export function createCommands(app) {
     const inv = Mat.invert(worldOf(doc()).get(p.id));
     return { at: Mat.point(inv, line.p), axis: Mat.dir(inv, line.dir), from: line.from };
   }
-  const limitFrom = (v, k) => {
-    if (v === null || v === undefined) return v;
-    if (!Number.isFinite(v)) throw Error(`"${k}" is a number, or null for no limit.`);
-    return v;
+  const limitsFrom = (joint, args) => {
+    for (const k of ['min', 'max']) {
+      if (args[k] === undefined) continue;
+      const given = args[k] === null ? null : amountOf(doc(), args[k], k);
+      joint = withFormula(joint, k, given?.formula);
+      if (given) joint[k] = given.value;
+      else delete joint[k];
+    }
+    return joint;
   };
 
   /** Resolves with the store's state once the kernel has answered the latest request. */
@@ -1173,6 +1180,7 @@ export function createCommands(app) {
         parent: p.parent ?? null,
         position: round(p.pos),
         rotation: round(p.rot),
+        ...(p.formulas ? { formulas: { ...p.formulas } } : {}),
         ...(p.joint ? { joint: jointRow(d, p) } : {}),
         ...(p.pin ? { pin: pinRow(d, p) } : {}),
         ...(p.hidden ? { hidden: true } : {}),
@@ -1210,7 +1218,8 @@ export function createCommands(app) {
       ...(j.max !== undefined ? { max: round(j.max) } : {}),
       through: round(through),
       along: round(along),
-      ...(j.follows ? { follows: { part: j.follows.part, ratio: round(j.follows.ratio, 6), offset: round(j.follows.offset) } } : {}),
+      ...(j.formulas ? { formulas: { ...j.formulas } } : {}),
+      ...(j.follows ? { follows: { part: j.follows.part, ratio: round(j.follows.ratio, 6), offset: round(j.follows.offset), ...(j.follows.formulas ? { formulas: { ...j.follows.formulas } } : {}) } } : {}),
       ...(followers.length ? { followed_by: followers.map((x) => x.id) } : {}),
       moves: `${j.type === 'revolute' ? 'turns about' : 'slides along'} the line through "through" along "along"${rangeText(j) ? ', ' + rangeText(j) : ''}; at ${valueText(j)} now${said.length ? '; ' + said.join('; ') : ''}. position and rotation are where it stands at 0.`,
     };
@@ -2362,6 +2371,7 @@ export function createCommands(app) {
       return {
         number: numberRows(doc()).find((x) => x.name === at),
         changed: worked.changed.map((c) => {
+          if (c.part) return { part: c.part, part_name: partById(doc(), c.part).name, field: c.key, value: round(c.value, 6), was: round(c.was, 6) };
           const f = featureById(doc(), c.feature);
           return { feature: c.feature, feature_name: f?.name, [f?.type === 'sketch' ? 'dimension' : 'size']: c.key, value: round(c.value, 6), was: typeof c.was === 'number' ? round(c.was, 6) : c.was };
         }),
@@ -2740,8 +2750,22 @@ export function createCommands(app) {
       if (a.parent === undefined && a.position === undefined && a.rotation === undefined) throw Error('Say where: give position, rotation or parent.');
       let next = doc();
       if (a.parent !== undefined) next = setParent(next, p.id, parentFrom(a.parent)); // it stays where it is in space
-      const cur = partById(next, p.id);
-      next = updatePart(next, p.id, { pos: vec3(a.position, 'position', cur.pos), rot: vec3(a.rotation, 'rotation', cur.rot) });
+      let placed = partById(next, p.id);
+      for (const [arg, field, keys] of [['position', 'pos', ['x', 'y', 'z']], ['rotation', 'rot', ['rx', 'ry', 'rz']]]) {
+        const v = a[arg];
+        if (v === undefined) continue;
+        if (!Array.isArray(v) || v.length !== 3) throw Error(`"${arg}" must be three numbers or formulas.`);
+        const values = keys.map((key, i) => {
+          const given = amountOf(next, v[i], key);
+          // A client may send the other axes back exactly as get_state rounded them.
+          const current = placed[field][i];
+          if (placed.formulas?.[key] && typeof v[i] === 'number' && (v[i] === current || v[i] === round(current))) return current;
+          placed = withFormula(placed, key, given.formula);
+          return given.value;
+        });
+        placed = { ...placed, [field]: values };
+      }
+      next = updatePart(next, p.id, () => placed);
       // a part in a loop that is placed elsewhere: the joints in the loop close it again, or it is said that they cannot
       const closed = closeLoops(next),
         moved = closed.problem ? [] : movedJoints(next, closed.doc);
@@ -2754,9 +2778,8 @@ export function createCommands(app) {
       if (p.joint) throw Error(`${p.name} has a joint already (${p.joint.type}): edit_joint moves it and changes its limits; delete_joint takes it off, to give it another.`);
       if (!JOINT_TYPES.includes(a.type)) throw Error('"type" is "revolute" (it turns about the axis) or "slider" (it slides along it).');
       const { at, axis, from } = jointAxis(p, a.axis),
-        min = limitFrom(a.min, 'min') ?? undefined,
-        max = limitFrom(a.max, 'max') ?? undefined,
-        joint = { type: a.type, at, axis: a.flip ? axis.map((v) => -v) : axis, value: 0, min, max };
+        joint = limitsFrom({ type: a.type, at, axis: a.flip ? axis.map((v) => -v) : axis, value: 0 }, a),
+        { min, max } = joint;
       if ((min !== undefined && min > 1e-9) || (max !== undefined && max < -1e-9))
         throw Error(`Where ${p.name} stands now is 0 of its joint, and the limits must take it in: min at most 0, max at least 0 (a door that opens one way: min 0, max 110). To start it elsewhere, edit_joint moves it after.`);
       const why = jointProblem(joint, p.name);
@@ -2772,12 +2795,7 @@ export function createCommands(app) {
       if (a.value !== undefined && !Number.isFinite(a.value)) throw Error('"value" is a number: degrees for revolute, mm for slider.');
       let next = doc();
       if (a.min !== undefined || a.max !== undefined) {
-        const j = { ...p.joint };
-        for (const k of ['min', 'max']) {
-          const v = limitFrom(a[k], k);
-          if (v === null) delete j[k];
-          else if (v !== undefined) j[k] = v;
-        }
+        const j = limitsFrom(p.joint, a);
         const why = jointProblem({ ...j, value: a.value ?? j.value }, p.name);
         if (why) throw Error(why + (a.value === undefined ? ' Give a value inside the new limits with them.' : ''));
         next = updatePart(next, p.id, { joint: j });
@@ -2807,9 +2825,22 @@ export function createCommands(app) {
       const l = partOf(a.follows),
         why = followProblem(doc(), p.id, l.id);
       if (why) throw Error(why);
-      if (!Number.isFinite(a.ratio) || a.ratio === 0)
+      const ratio = amountOf(doc(), a.ratio, 'The ratio'),
+        offset = a.offset === undefined ? null : amountOf(doc(), a.offset, 'The offset');
+      if (ratio.value === 0)
         throw Error(`"ratio" is how far ${p.name} moves for each ${l.joint.type === 'revolute' ? 'degree' : 'mm'} ${l.name} moves, in ${p.joint.type === 'revolute' ? 'degrees' : 'mm'}: a number other than 0 (negative: the other way).`);
-      return partChange(followJoint(doc(), p.id, l.id, a.ratio), `${p.name} follows ${l.name}`, p.id);
+      const { formulas } = withFormula(withFormula({}, 'ratio', ratio.formula), 'offset', offset?.formula);
+      const linked = followJoint(doc(), p.id, l.id, ratio.value, offset?.value, formulas);
+      if (!offset) {
+        if (!Number.isFinite(partById(linked, p.id).joint.follows.offset)) throw Error('The computed joint offset is not finite.');
+        return partChange(linked, `${p.name} follows ${l.name}`, p.id);
+      }
+      const fitted = fitJointSets(linked, [p.id]);
+      if (fitted.problem) throw Error(fitted.problem);
+      const closed = closeFormulaLoops(doc(), fitted.doc);
+      if (closed.problem) throw Error(closed.problem);
+      const others = movedJoints(doc(), closed.doc, p.id);
+      return partChange(closed.doc, `${p.name} follows ${l.name}`, p.id, others.length ? { moved_with: others } : undefined);
     },
     async pin_part(a) {
       free();
