@@ -28,6 +28,9 @@ await corecad.run('combine', { part: 'o1', with: [pin], operation: 'cut' });
 
 - `corecad.run(name, args)` never throws: it answers `{ ok: true, result }`
   or `{ ok: false, error }` with a sentence that says what was wrong.
+  A script can mark its calls with `corecad.run(name, args, { source: 'agent' })`
+  to group changes for the page's **Undo agent** button. MCP does this
+  automatically. The option belongs to the caller, outside the tool arguments.
 - `corecad.commands.<name>(args)` is the same as a function that throws.
 - `corecad.tools` is the list itself: for each command its name, a
   description and the JSON Schema of its arguments. It is the authority;

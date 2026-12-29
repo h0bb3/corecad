@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `d3de26190d`
+`main` is what is published. The page is build `ed56a2cb3e`
 (`src/version.js` names the build).
 
 What it does:
@@ -233,8 +233,8 @@ Not verified:
 Operations that the others cannot make up: **shell**, **mirror**,
 **sweep** and **loft**, all done 2026-11-29 in the owner's order (the log,
 "Shell", "Mirror", "Sweep", "Loft"). STL import was added on 2026-12-28.
-Two ideas from 2026-11-26 remain open, a sketch that refers to the body it
-sits on and an agent's work as one thing in the history.
+Undo agent followed on 2026-12-29. One idea from 2026-11-26 remains open,
+a sketch that refers to the body it sits on.
 
 Each of the four was tried in a spike page of its own first
 (`test/spike-shell.test.html`, `spike-mirror`, `spike-sweep`, `spike-loft`)
@@ -253,8 +253,7 @@ description of the tablet holder, not from the holder's files:
 - **A sketch that refers to the body it sits on.** A hole "5 mm from the
   edge" is a number from the origin, and stays where it is when the plate
   grows.
-- **An agent's work as one thing**: a mark in the history where it began,
-  and a way back to it. Undo goes a command at a time.
+- **An agent's work as one thing** was added on 2026-12-29 (see “Undo agent” below).
 - **A thread** was on this list and is done: `revolve` with a `rise`
   (the log, "A thread is one feature").
 
@@ -2775,3 +2774,22 @@ Existing projects keep their format and numeric placements.
 
 Covered by `test/numbers.test.html` and the numbers, joints, API and bridge
 end-to-end tests, including the cloud stand-in.
+
+## Undo agent (2026-12-29)
+
+After two or more consecutive changes over MCP, **Undo agent (N)** in the
+lower left of the view takes the model back to just before the first of
+those changes. The button stays when the activity message fades. Undo and
+Redo still move one step at a time, including after a jump.
+
+A change or Undo/Redo by hand, a new tab connection or a pause of 20 seconds
+between commands starts a new group on the next change. An agent can undo
+its own last step and continue in the same group. Opening a project
+starts a new history. The button only offers complete groups within the
+last 200 steps. The group markers live in the tab and stay out of files.
+Cloud work still comes back as one step.
+
+The history tests check branches and ID counters. The bridge test changes
+a plate over MCP, checks the button at phone and desktop sizes and counts
+one autosave and one rebuild for the jump. The secondary browser test
+covers manual changes and pauses between commands.

@@ -260,6 +260,48 @@ def run(p, url='index.html?test=1'):
     assert abs(p.js('corecad.build.bodies[0].volume') - expected) < .02
     print('PASS plane redefinition, part visibility and history rollback')
 
+    # UI commands share the queue with scripts. Only explicitly marked calls join a batch.
+    undo = 'document.getElementById("undo-agent")'
+    assert p.js(undo + '.hidden')
+    def rename_pair(prefix):
+        assert p.js(f"""Promise.all(['A','B'].map(suffix =>
+            corecad.run('edit_document', {{name: '{prefix}' + suffix}}, {{source: 'agent'}})
+        )).then(results => results.every(r => r.ok))""")
+        assert p.js(f'!{undo}.hidden && {undo}.textContent === "Undo agent (2)"')
+
+    rename_pair('First')
+    p.click('#tools [data-action="new-part"]'); wait()
+    assert p.js(undo + '.hidden')
+    rename_pair('Second')
+    p.click('#undo-agent'); wait()
+    assert p.js('corecad.doc.meta.name === "FirstB" && corecad.parts.length === 2')
+    p.key('z', modifiers=2); wait()
+    assert p.js(f'!{undo}.hidden && corecad.parts.length === 1')
+    p.click('#undo-agent'); wait()
+    assert p.js('corecad.doc.meta.name') == plate['meta']['name']
+    rename_pair('Third')
+    # Advance only the wall clock, without making the test sleep for the activity timeout.
+    p.js('window.realNow = Date.now; Date.now = () => realNow() + 21000')
+    try:
+        rename_pair('Fourth')
+    finally:
+        p.js('Date.now = realNow')
+    p.click('#undo-agent'); wait()
+    assert p.js('corecad.doc.meta.name') == 'ThirdB'
+    # Even if the first rebuild has already finished, the second click of
+    # a double-click must not take the previous group too.
+    p.move(*p.centre('#undo-agent'))
+    p.down(count=2); p.up(count=2); wait()
+    assert p.js('corecad.doc.meta.name') == 'ThirdB'
+    call('edit_document', name='By hand')
+    assert p.js(undo + '.hidden')
+    call('new_document')
+    rename_pair('Empty')
+    assert p.js('document.getElementById("welcome").hidden')
+    call('load_document', document=plate)
+    assert p.js(undo + '.hidden')
+    print('PASS agent history stops at user changes, quiet periods and project loads')
+
     # Hover help is attached to every visible, enabled control in the final shell.
     missing = p.js('[...document.querySelectorAll("button,input,select,a")].filter(e=>e.getClientRects().length&&!e.closest("[title]")).map(e=>e.outerHTML)')
     assert not missing, missing

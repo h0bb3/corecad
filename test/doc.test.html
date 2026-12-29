@@ -26,5 +26,43 @@ test('Extents are signed in modelling direction',()=>{
  eq(extentInterval({type:'twoSides',distance:8,distance2:3},[0,20]),[-3,8]);
  eq(extentInterval({type:'oneSide',distance:'all'},[0,20]),[0,21]);
 });
+test('Agent batches stop at a manual change, a new session and a branch',()=>{
+ const h=createHistory(createDocument());
+ const step=(label,source='agent',key=null)=>h.commit({...h.doc,label},label,key,source);
+ step('manual','user','drag');step('a','agent','drag');eq(h.agentUndoSteps,1);
+ step('b');eq(h.agentUndoSteps,2);
+ h.endBatch();step('c');step('d');eq(h.agentUndoSteps,2);
+ eq(h.undoBatch().label,'b');eq(h.agentUndoSteps,2);eq(h.redoLabel,'c');
+ eq(h.redo().label,'c');eq(h.agentUndoSteps,1);eq(h.redo().label,'d');
+ eq(h.undo().label,'c');eq(h.undoBatch().label,'b');
+ step('e');eq(h.agentUndoSteps,1);ok(!h.canRedo);
+ step('f');step('hand','user');eq(h.agentUndoSteps,0);
+ eq(h.undoBatch().label,'hand');eq(h.undo().label,'f');eq(h.agentUndoSteps,2);
+ eq(h.undoBatch().label,'b');eq(h.undoBatch().label,'manual');eq(h.agentUndoSteps,0);
+ eq(h.redo().label,'a');eq(h.redo().label,'b');eq(h.redo().label,'e');eq(h.redo().label,'f');eq(h.redo().label,'hand');
+});
+test('An agent can correct its own last step without joining an earlier batch',()=>{
+ const h=createHistory(createDocument());
+ const step=label=>h.commit({...h.doc,label},label,null,'agent');
+ step('a');step('b');h.endBatch();step('c');step('d');step('bad');
+ h.undo('agent');h.redo('agent');h.undo('agent');step('fixed');
+ eq(h.agentUndoSteps,3);ok(!h.canRedo);eq(h.undoBatch().label,'b');eq(h.agentUndoSteps,2);
+});
+test('Batch undo reserves feature, part and sketch ids even when the redo branch is replaced',()=>{
+ const d=createDocument(),s=makeFeature(d,'sketch').feature,h=createHistory(addFeature(d,s));
+ h.commit({...h.doc,pseq:4,features:[{...s,seq:15}]},'Sketch','drag','agent');
+ h.commit({...h.doc,seq:8},'Feature',null,'agent');
+ const old=h.undoBatch();
+ eq([old.seq,old.pseq,old.features[0].seq],[8,4,15]);ok(!h.canUndo);
+ h.commit(old,'Other');ok(!h.canRedo);
+ eq(makeFeature(h.doc,'sketch').feature.id,'f9');eq(makePart(h.doc).part.id,'o5');
+});
+test('A batch needs its starting snapshot inside the undo limit',()=>{
+ const d=createDocument(),h=createHistory(d,2);
+ h.commit(d,'a',null,'agent');h.commit(d,'b',null,'agent');eq(h.agentUndoSteps,2);
+ h.commit(d,'c',null,'agent');eq(h.agentUndoSteps,0);h.undoBatch();eq(h.undoLabel,'c');
+ h.endBatch();h.commit(d,'d',null,'agent');h.commit(d,'e',null,'agent');
+ eq(h.agentUndoSteps,2);h.undoBatch();eq(h.undoLabel,'c');ok(!h.canUndo);
+});
 run();
 </script>

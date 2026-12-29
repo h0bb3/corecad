@@ -67,6 +67,12 @@ export function createStore() {
       state.saveError = 'Autosave failed: ' + e.message;
     }
   }
+  function restoreStep(doc) {
+    preview = null;
+    state.doc = doc;
+    save();
+    rebuild();
+  }
   kernel.on('ready', () => {
     state.kernelReady = true;
     emit();
@@ -101,7 +107,7 @@ export function createStore() {
       return () => listeners.delete(fn);
     },
     /** Makes `next` the document. Returns false, and says why in state.refused, when it would change a linked import. */
-    commit(next, label) {
+    commit(next, label, source = 'user') {
       const refused = libraryRefusal(state.doc, next);
       if (refused) {
         state.refused = { message: refused, n: (state.refused?.n ?? 0) + 1 };
@@ -115,7 +121,7 @@ export function createStore() {
       // a size given a number of its own lets go of the formula it was worked out from
       next = dropStale(next);
       next = { ...next, meta: { ...next.meta, modified: new Date().toISOString() } };
-      state.doc = history.commit(next, label);
+      state.doc = history.commit(next, label, null, source);
       save();
       rebuild();
       return true;
@@ -125,17 +131,14 @@ export function createStore() {
       save();
       emit();
     },
-    undo() {
-      preview = null;
-      state.doc = history.undo();
-      save();
-      rebuild();
+    undo(source) {
+      restoreStep(history.undo(source));
     },
-    redo() {
-      preview = null;
-      state.doc = history.redo();
-      save();
-      rebuild();
+    undoBatch() {
+      if (history.agentUndoSteps >= 2) restoreStep(history.undoBatch());
+    },
+    redo(source) {
+      restoreStep(history.redo(source));
     },
     /** Makes `next` the project, with a history of its own. `keep` false (the example): the browser keeps no
      *  project from here on, neither this one nor the one before it, until this one is changed. */

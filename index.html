@@ -292,7 +292,10 @@
           <div id="holes-list" class="interference-list" hidden></div>
         </div>
         <div id="printbedbar" class="sectionbar printbedbar" role="group" aria-label="Print bed" hidden></div>
-        <button id="agent" class="agent" data-action="connect" title="An agent is at work in this model. Click for the connection." hidden><i></i><span></span></button>
+        <div class="agent-line">
+          <button id="agent" class="agent" data-action="connect" title="An agent is at work in this model. Click for the connection." hidden><i></i><span></span></button>
+          <button id="undo-agent" data-action="undo-agent" hidden></button>
+        </div>
         <div id="welcome" class="welcome">
           <div class="agent-only">
             <div class="eyebrow">CAD FOR YOU AND AN AGENT</div>

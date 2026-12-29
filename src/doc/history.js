@@ -1,6 +1,7 @@
 /** Immutable snapshots, with id watermarks retained when an undo branch is replaced. */
 export function createHistory(initial, limit = 200) {
-  let entries = [{ doc: initial, label: '', mergeKey: null }],
+  let entries = [{ doc: initial, label: '', mergeKey: null, source: 'user', batch: null }],
+    batch = null,
     at = 0,
     featureSeq = initial.seq,
     partSeq = initial.pseq ?? 0;
@@ -35,13 +36,28 @@ export function createHistory(initial, limit = 200) {
     get redoLabel() {
       return entries[at + 1]?.label ?? '';
     },
-    commit(doc, label, mergeKey = null) {
+    // A batch is an identity shared by its steps, never a field of the project.
+    endBatch() {
+      batch = null;
+    },
+    get agentUndoSteps() {
+      const current = entries[at].batch;
+      if (!current) return 0;
+      let start = at;
+      while (start > 0 && entries[start].batch === current) start--;
+      // If the history limit claimed the starting snapshot, never offer a partial jump.
+      return entries[start].batch === current ? 0 : at - start;
+    },
+    commit(doc, label, mergeKey = null, source = 'user') {
       doc = reserve(doc);
-      const merge = mergeKey && entries[at].mergeKey === mergeKey && at === entries.length - 1;
+      batch = source === 'agent' ? batch ?? Symbol() : null;
+      const entry = { doc, label, mergeKey, source, batch };
+      const last = entries[at];
+      const merge = mergeKey && last.mergeKey === mergeKey && last.source === source && last.batch === batch && at === entries.length - 1;
       entries = entries.slice(0, at + 1);
-      if (merge) entries[at] = { doc, label, mergeKey };
+      if (merge) entries[at] = entry;
       else {
-        entries.push({ doc, label, mergeKey });
+        entries.push(entry);
         at++;
       }
       if (entries.length > limit + 1) {
@@ -50,12 +66,27 @@ export function createHistory(initial, limit = 200) {
       }
       return doc;
     },
-    undo() {
-      if (at > 0) at--;
+    // An agent can correct its own last step and carry on in the same batch.
+    undo(source = 'user') {
+      if (this.canUndo) {
+        if (source !== 'agent') this.endBatch();
+        at--;
+      }
       return this.doc;
     },
-    redo() {
-      if (at < entries.length - 1) at++;
+    undoBatch() {
+      const steps = this.agentUndoSteps;
+      if (steps) {
+        this.endBatch();
+        at -= steps;
+      }
+      return this.doc;
+    },
+    redo(source = 'user') {
+      if (this.canRedo) {
+        if (source !== 'agent') this.endBatch();
+        at++;
+      }
       return this.doc;
     },
   };

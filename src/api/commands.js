@@ -11,6 +11,7 @@
 // is one undo step, is autosaved, shows in the history and in the view. A solid
 // feature is tried as a preview first, as the dialogs do, and is only made part
 // of the document when the kernel could build it: a failed command changes nothing.
+import { QUIET_MS } from './bridge.js';
 import { addShapes, SHAPE_TYPES } from './shapes.js';
 import { findBody, findFace, findEdges, describeFaces, describeEdges, sidesOf, SIDE_NAMES } from './select.js';
 import { sketchContours, contoursToDXF, contoursToSVG } from '../export2d.js';
@@ -1030,7 +1031,7 @@ export function createCommands(app) {
   }
   /** Makes `next` the document: a change of notes only, which leaves the camera and what is selected as they are. */
   async function noteChange(next, label) {
-    store.commit(next, label);
+    store.commit(next, label, source);
     const st = await settled();
     if (st.error) throw Error(st.error);
     app.notesChanged?.();
@@ -1391,7 +1392,7 @@ export function createCommands(app) {
       await settled();
       throw Error(refused);
     }
-    store.commit(next, label);
+    store.commit(next, label, source);
     const st = await settled();
     if (st.error) throw Error(st.error);
     app.shown(id ?? null, partId);
@@ -2973,7 +2974,7 @@ export function createCommands(app) {
       free();
       if (!store.history.canUndo) throw Error('There is nothing to undo.');
       const label = store.history.undoLabel;
-      store.undo();
+      store.undo(source);
       await settled();
       app.shown(null);
       return { undone: label, ...stateInfo() };
@@ -2982,7 +2983,7 @@ export function createCommands(app) {
       free();
       if (!store.history.canRedo) throw Error('There is nothing to redo.');
       const label = store.history.redoLabel;
-      store.redo();
+      store.redo(source);
       await settled();
       app.shown(null);
       return { redone: label, ...stateInfo() };
@@ -3240,8 +3241,10 @@ export function createCommands(app) {
   };
 
   // One command at a time, in the order they were asked: a preview of one must not meet the commit of another.
-  let queue = Promise.resolve();
-  function run(name, args = {}) {
+  // Only the two commit paths in this queue use source. A click in the page while
+  // a command awaits the kernel still commits as the person.
+  let queue = Promise.resolve(), source = 'user', lastSession, lastAnswer = 0;
+  function run(name, args = {}, origin = {}) {
     const job = queue.then(async () => {
       const spec = tools.find((t) => t.name === name);
       if (!spec || !impl[name]) return { ok: false, error: `Unknown command "${name}". Commands: ${tools.map((t) => t.name).join(', ')}.` };
@@ -3251,9 +3254,17 @@ export function createCommands(app) {
         if (unknown.length) throw Error(`${name} has no argument ${unknown.map((k) => `"${k}"`).join(', ')}. It takes: ${Object.keys(spec.input.properties).join(', ') || 'nothing'}.`);
         const lacking = spec.input.required.filter((k) => args[k] === undefined);
         if (lacking.length) throw Error(`${name} needs ${lacking.map((k) => `"${k}"`).join(', ')}.`);
+        source = origin.source === 'agent' ? 'agent' : 'user';
+        if (source === 'agent') {
+          if (lastSession !== origin.session || Date.now() - lastAnswer >= QUIET_MS) store.history.endBatch();
+          lastSession = origin.session;
+        }
         return { ok: true, result: await impl[name](args) };
       } catch (e) {
         return { ok: false, error: String(e?.message ?? e) };
+      } finally {
+        if (source === 'agent') lastAnswer = Date.now();
+        source = 'user';
       }
     });
     queue = job;

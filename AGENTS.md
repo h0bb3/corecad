@@ -23,6 +23,12 @@ This describes the existing routine. It grants no permission of its own, and an 
 
   Ask the ringmaster once, with the context needed to decide.
 
+## Undo agent (t1467)
+
+- The tab groups consecutive MCP commits. The bridge gives each connection a fresh in-memory session. The serial command queue passes the source only to its own commits (including notes). The page also calls `api.run` for manual edits, so unmarked calls stay manual. Never mark the whole store while awaiting a command.
+- Each user commit, manual history jump, session change or pause of `QUIET_MS` between agent commands ends the batch for future writes. Opening a document creates a history. An agent's own Undo/Redo can correct its work within the batch. An old batch can still be undone after disconnect or when reached by Undo/Redo. Cloud work returns as its own single step as before.
+- `#undo-agent` shares the activity line and stays available after the activity message fades. A jump needs at least two steps and the snapshot before the first step inside the 200-step history. It uses the same ID watermarks as Undo and saves and rebuilds once. Redo advances one step at a time. Covered by `test/doc.test.html`, `tools/e2e_more.py` and `tools/e2e_bridge.py`.
+
 ## The project tree (t1009, t1014, t1035)
 
 - Folding a part hides only its history. Its children still have rows. A folded group hides the rows below it too. Count each failing feature once at the outermost folded group hiding it, otherwise at its own folded part. Use the same build result as the feature rows, including during preview. A linked copy has no history to count.

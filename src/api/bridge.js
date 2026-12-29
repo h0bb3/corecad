@@ -116,7 +116,7 @@ const MAX_ANSWER = 6e6; // the relay takes 8 MB; leave room
 
 /**
  * @param {object} o
- * @param {(name: string, args: object) => Promise<{ok: boolean}>} o.run   corecad.run
+ * @param {(name: string, args: object, origin: object) => Promise<{ok: boolean}>} o.run   corecad.run
  * @param {{name: string, description: string, input: object}[]} o.tools  corecad.tools
  * @param {(state: object) => void} [o.onChange]
  * @param {string} [o.url]        the relay's WebSocket address
@@ -165,6 +165,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     write(KEY_CODE, code);
   }
   let ws = null,
+    session = null,
     wanted = false,
     attempt = 0,
     timer = null;
@@ -448,6 +449,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
       }
       if (m.type === 'ready') {
         attempt = 0;
+        session = Symbol(); // separate history even on an immediate reconnect to the same address
         state.status = 'on';
         state.note = '';
         state.viewing = Array.isArray(m.viewers); // an older relay does not say, and does not pass anything on
@@ -550,7 +552,7 @@ export function createBridge({ run, tools, onChange = () => {}, onViewer = () =>
     let result;
     try {
       // Only the commands that were announced; run() refuses anything else by name anyway.
-      result = toContent(tools.some((t) => t.name === m.name) ? await run(m.name, m.arguments ?? {}) : { ok: false, error: `CoreCAD has no tool "${m.name}".` });
+      result = toContent(tools.some((t) => t.name === m.name) ? await run(m.name, m.arguments ?? {}, { source: 'agent', session }) : { ok: false, error: `CoreCAD has no tool "${m.name}".` });
     } catch (e) {
       result = toContent({ ok: false, error: String(e?.message ?? e) });
     }

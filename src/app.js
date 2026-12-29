@@ -182,6 +182,7 @@ const share = SHARE_STORE
     })
   : null;
 let editor = null,
+  agentBusy = false,
   sketchSession = null,
   draft = null,
   selectedFeature = null,
@@ -3603,6 +3604,19 @@ function renderTools() {
   }
   id('undo').disabled = editor ? !editor.canUndo : !store.history.canUndo;
   id('redo').disabled = editor ? !editor.canRedo : !store.history.canRedo;
+  renderAgentUndo();
+}
+function renderAgentUndo() {
+  const button = id('undo-agent'), steps = store.history.agentUndoSteps;
+  button.hidden = steps < 2 || !!(editor || draft || mover || replaneId);
+  if (button.hidden) return;
+  button.disabled = agentBusy || store.state.busy;
+  const text = `Undo agent (${steps})`;
+  if (button.textContent !== text) {
+    button.textContent = text;
+    button.title = `Undo ${steps} agent changes`;
+    button.setAttribute('aria-label', button.title);
+  }
 }
 let browserSignature = '';
 /** The drawing shown over the model (the sheet), what it was last drawn from, and the newest drawing of it. */
@@ -4599,7 +4613,8 @@ function renderWelcome(state = store.state) {
     startAway = false;
   }
   const working = !!(editor || draft || mover);
-  id('welcome').hidden = !!(exampleComing || startAway || working || state.doc.features.length || state.doc.parts.length);
+  // A script can also work on an empty project (numbers or a name) without connecting.
+  id('welcome').hidden = !!(exampleComing || startAway || working || state.doc.features.length || state.doc.parts.length || store.history.agentUndoSteps >= 2);
   // the example says what it is, until it is changed or the note is put away
   id('example-note').hidden = !asItCame(state) || exampleAway || working;
 }
@@ -5246,6 +5261,7 @@ function beginFeature(type, existing = null) {
   view.hover(null);
   renderWelcome();
   renderFeaturePanel();
+  renderAgentUndo();
   schedulePreview(0);
   renderBrowser();
   refreshScene();
@@ -5906,6 +5922,7 @@ function startMove(pid) {
   view.hover(null);
   renderWelcome();
   renderMovePanel();
+  renderAgentUndo();
   refreshScene();
   renderBrowser();
 }
@@ -6637,6 +6654,13 @@ const actions = {
     else if (editor) editor.undo();
     else store.undo();
   },
+  'undo-agent': () => {
+    if (editor || draft || mover || jointDrag || agentBusy || store.state.busy) return;
+    const focused = document.activeElement === id('undo-agent') && id('undo-agent').matches(':focus-visible');
+    rolled = false;
+    store.undoBatch();
+    if (focused && id('undo-agent').hidden) id('redo').focus();
+  },
   redo: () => (editor ? editor.redo() : !draft && !mover && store.redo()),
   'rename-project': () =>
     textDialog(
@@ -7163,7 +7187,7 @@ function openPropertiesModal() {
     }
   });
 }
-let showPlanes = true;
+let showPlanes = true, lastAgentClick = -Infinity;
 document.addEventListener('click', (e) => {
   const target = e.target.closest(
     '[data-action],[data-plane],[data-view],[data-feature],[data-cid],[data-constraint],[data-modal],[data-region],[data-remove-edge],[data-visible],[data-body],[data-part-eye],[data-part-colour],[data-colour],[data-twist],[data-twist-all],[data-turn],[data-part],[data-drawing],[data-number],[data-note]'
@@ -7315,7 +7339,12 @@ document.addEventListener('click', (e) => {
       return;
     }
     if (['suppress', 'rollback', 'delete-feature'].includes(d.action)) showToo(featureById(store.state.doc, selectedFeature)?.part);
+    // On a small model the next batch can be ready before a double-click
+    // lands. Touch browsers may report both taps as single clicks.
+    const batchClick = d.action === 'undo-agent' && e.detail;
+    if (batchClick && (e.detail > 1 || e.timeStamp - lastAgentClick < 400)) return;
     actions[d.action]?.();
+    if (batchClick && !target.hidden) lastAgentClick = e.timeStamp;
     return;
   }
   if (d.plane) {
@@ -9010,6 +9039,8 @@ let agentTimer = null;
 function renderAgent(b) {
   const a = activity(b, READS),
     pill = id('agent');
+  agentBusy = b.busy > 0;
+  renderAgentUndo();
   clearTimeout(agentTimer);
   id('viewport').classList.toggle('agent-active', !!a);
   pill.hidden = !a;

@@ -88,6 +88,90 @@ LIVE_PAGE = 'https://corecad.vibedit.app/?test=1&connect'
 LIVE_PREFIX = 'https://vibedit.app/CoreCAD/mcp/'
 
 
+def undo_agent(p, mcp, ok, live):
+    """The plate after reload has no undo history. Only commits count."""
+    hidden = 'document.getElementById("undo-agent").hidden'
+    assert p.js(hidden)
+    before = p.js('corecad.doc')
+    part = before['parts'][0]['id']
+    fillet = next(f['id'] for f in before['features'] if f['type'] == 'fillet')
+    ok(mcp.call('edit_part', part=part, name='Bracket'))
+    assert p.js(hidden)
+    ok(mcp.call('get_state'))
+    ok(mcp.call('set_color', part=part, color='#328e86'))
+    assert p.js('document.getElementById("undo-agent").textContent') == 'Undo agent (2)'
+    changed = ok(mcp.call('edit_feature', id=fillet, radius=2))['bodies'][0]['volume']
+    assert abs(changed - 23360) > 1
+    assert p.js("""(() => {
+        const b = document.getElementById('undo-agent');
+        return !b.hidden && !b.disabled && b.textContent === 'Undo agent (3)' &&
+          b.title === 'Undo 3 agent changes' && b.getAttribute('aria-label') === b.title;
+    })()""")
+    for width, height in [(1440, 900), (1000, 760), (844, 390), (761, 760), (390, 844)]:
+        p.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=width == 390)
+        p.wait(f'innerWidth === {width} && innerHeight === {height}')
+        ok(mcp.call('set_view', fit=True))
+        for theme in ('light', 'dark'):
+            p.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': theme}])
+            p.js('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
+            clash = p.js("""(() => {
+                const fits = e => {
+                    const r = e.getBoundingClientRect();
+                    return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+                        e.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+                };
+                const bar = document.querySelector('.app-actions'), undo = document.getElementById('undo-agent');
+                if (!fits(undo) || undo.scrollWidth > undo.clientWidth || document.documentElement.scrollWidth > innerWidth) return 'undo';
+                if (!document.getElementById('agent').hidden && !fits(document.getElementById('agent'))) return 'activity';
+                // The phone's top bar scrolls. Its last two actions must still be reachable.
+                if (innerWidth <= 760) bar.scrollLeft = bar.scrollWidth;
+                const clipped = [...bar.querySelectorAll('.export-button,[data-action=help]')].filter(e => !fits(e));
+                bar.scrollLeft = 0;
+                return clipped.map(e => e.dataset.action).join();
+            })()""")
+            assert not clash, (width, height, theme, clash)
+            if width in (390, 1440, 844):
+                kind = 'live' if live else 'local'
+                p.screenshot(ROOT / '.scratch' / f'undo-agent-{kind}-{width}-{theme}.png')
+    # One press restores the original model and writes just that revision.
+    p.js("""(() => {
+        const save = Storage.prototype.setItem, send = Worker.prototype.postMessage;
+        let saves = 0, builds = 0;
+        Storage.prototype.setItem = function(k, ...args) {
+            if (k === 'corecad.autosave.v1.test') saves++;
+            return save.call(this, k, ...args);
+        };
+        Worker.prototype.postMessage = function(m, ...args) {
+            if (m.type === 'rebuild') builds++;
+            return send.call(this, m, ...args);
+        };
+        window.finishCount = () => {
+            Storage.prototype.setItem = save;
+            Worker.prototype.postMessage = send;
+            return [saves, builds];
+        };
+    })()""")
+    p.click('#undo-agent')
+    p.wait('!corecad.busy && ' + hidden)
+    assert p.js('finishCount()') == [1, 1]
+    assert p.js('corecad.doc') == before == p.js('JSON.parse(localStorage.getItem("corecad.autosave.v1.test"))')
+    assert abs(p.js('corecad.build.bodies[0].volume') - 23360) < .01
+    p.call('Emulation.setDeviceMetricsOverride', width=1400, height=900, deviceScaleFactor=1, mobile=False)
+    p.call('Emulation.setEmulatedMedia', features=[])
+    for key, count in zip('yyyz', (1, 2, 3, 2)):
+        p.key(key, modifiers=2)
+        p.wait('!corecad.busy')
+        assert p.js(hidden) == (count == 1)
+        if count > 1:
+            assert p.js('document.getElementById("undo-agent").textContent') == f'Undo agent ({count})'
+        expected = changed if count == 3 else 23360
+        assert abs(p.js('corecad.build.bodies[0].volume') - expected) < .01
+    p.click('#undo-agent')
+    p.wait('!corecad.busy && ' + hidden)
+    assert p.js('corecad.doc') == before
+    print('PASS Undo agent restores the plate in one save and rebuild, with stepwise Redo and Undo')
+
+
 def run(p, relay_port=None):
     """relay_port: a relay on this machine; None: the public page and relay."""
     def step(text):
@@ -289,11 +373,13 @@ def run(p, relay_port=None):
     assert p.js('corecad.bridge.address') == address, 'the same address after the reload'
     assert abs(ok(mcp.call('get_state'))['bodies'][0]['volume'] - volume_before) < 1e-9
     assert [t['name'] for t in mcp.request('tools/list')['tools']] == names
+    undo_agent(p, mcp, ok, not local)
     p.click('#connect-button')
     p.wait('!!document.getElementById("bridge-address")')
     step('reload_app over MCP: the tab comes back by itself, connected, with its project')
 
     # ---- the person is in charge: disconnect, a new address
+    ok(mcp.call('edit_document', name='Before disconnect'))
     ok(mcp.call('get_state'))
     assert p.js('!document.getElementById("agent").hidden'), 'an agent was at work a moment ago'
     p.click('[data-modal="toggle"]')
@@ -305,6 +391,8 @@ def run(p, relay_port=None):
     p.click('[data-modal="toggle"]')
     p.wait('corecad.bridge.status === "on"', timeout=20)
     assert abs(ok(mcp.call('get_state'))['bodies'][0]['volume'] - 23360) < 0.01
+    ok(mcp.call('edit_document', name='Reconnected'))
+    assert p.js('document.getElementById("undo-agent").hidden'), 'a fresh connection starts a fresh batch'
     p.click('[data-modal="renew"]')
     p.wait(f'corecad.bridge.status === "on" && corecad.bridge.address !== {json.dumps(address)}', timeout=20)
     fresh = p.js('corecad.bridge.address')
