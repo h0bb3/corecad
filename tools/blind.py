@@ -268,11 +268,25 @@ def main():
         print(json.dumps(ask(a[0], a[1:]), indent=1, ensure_ascii=False))
 
 
+def ours(pid, name):
+    """Whether the process is this file serving that device: a number kept from a run that died may be another program's now."""
+    try:
+        words = [w.decode(errors='replace') for w in Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')]
+    except OSError:
+        try:
+            words = subprocess.run(['ps', '-p', str(pid), '-o', 'command='], capture_output=True, text=True, timeout=5).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return '_serve' in words and name in words and any(w.endswith('blind.py') for w in words)
+
+
 def stop(name):
     pid = WORK / 'run' / name / 'pid'
     try:
-        os.kill(int(pid.read_text()), signal.SIGTERM)
-        time.sleep(1)
+        number = int(pid.read_text())
+        if ours(number, name):
+            os.kill(number, signal.SIGTERM)
+            time.sleep(1)
     except (OSError, ValueError):
         pass
     for f in (pid, WORK / 'run' / name / 'port'):

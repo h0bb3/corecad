@@ -2857,19 +2857,23 @@ mended:
 
 - **The numbers on a chosen face looked like fields.** A tap on one only chose the
   edge under it, and nothing said that sizes are changed under Dimensions. The note
-  on a chosen face or edge now ends with "Dimensions changes sizes." until Dimensions
-  is on.
+  on a chosen face or edge, flat or round, now ends with "Dimensions changes sizes."
+  until Dimensions is on.
 - **On a phone the form of Box and of Hole covered the model**, so neither the
   preview nor the face that was to be tapped was seen. A tool's panel is now a sheet
   along the lower edge of an upright phone, its fields two abreast, and the model is
   framed in the room over it. The camera from before comes back when the sheet
-  closes, unless it was moved by hand. A low window keeps the panel at the side.
+  closes, unless it was moved by hand. Fit, Section, the checks and Print bed keep
+  the model over the sheet and give back the camera they took, in any order. While
+  a part is dragged in Move the picture stands still. A low window keeps the panel
+  at the side.
 - **Replacing a 5 by a 10 took five actions with a finger.** A size field now has its
   value selected by the tap or click that enters it, as after Tab. A second press puts
-  the caret.
+  the caret, and a drag over a part of the value selects that part.
 - **A hole placed by a click stood at 0.1175, −0.1922.** A click close to the middle
-  of a face is the middle, and any other click is a round number of what a few pixels
-  are at that zoom. What is typed is exact, as before.
+  of a face is the middle, unless the middle is in a hole through the face, and any
+  other click is a round number of what a few pixels are at that zoom. What is typed
+  is exact, as before.
 - **"Through all" left a depth of 10 mm on show**, on a box of 20. The depth, and the
   distance of an extrusion through all, is put away with its label while it is not used.
 
@@ -2883,6 +2887,7 @@ STL button stands apart from what is said of STL; the file is "Untitled.stl" wit
 being asked for a name; a warning comes while a value is still being typed.
 
 `tools/e2e_byhand.py` makes the box and the hole as they did, with fingers at
-390 × 844 and 844 × 390 and with the mouse. `tools/blind.py` is the device of the
+390 × 844 and with the mouse, sees that a window of 844 × 390 keeps the panel at the
+side, and holds what a review of the sheet found. `tools/blind.py` is the device of the
 round: a browser with a fresh profile that answers each tap or click with a
 screenshot and the words under the point, for a reviewer who is to see nothing else.

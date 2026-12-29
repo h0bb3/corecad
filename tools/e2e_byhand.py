@@ -1,13 +1,13 @@
 """A box with a hole, made by hand as a newcomer makes it, on a phone and on a desktop (t1499).
 
-Run with: python tools/e2e_byhand.py ["https://corecad.vibedit.app/?test=1"] [--part phone|low|desktop] (all, without it;
+Run with: python tools/e2e_byhand.py ["https://corecad.vibedit.app/?test=1"] [--part phone|sheet|low|desktop] (all, without it;
 the parts can run at the same time).
 What a blind round found and what holds since: on a phone a tool's panel is a sheet along the lower edge with the model
 framed over it, and the camera comes back unless it was moved; a size field has its value selected by the tap that
 enters it; a hole placed by a tap is in the middle of the face or at a round number; "Through all" puts the depth away;
 and the note on a chosen face says where sizes are changed.
 """
-import json
+import json, math
 import sys
 import time
 from pathlib import Path
@@ -33,6 +33,9 @@ LOOK = '''(() => {
     panel: at(document.getElementById('panel')), toast: at(document.getElementById('toast')),
     room: getComputedStyle(document.getElementById('viewport')).getPropertyValue('--panel').trim() };
 })()'''
+
+
+PARTS = ('phone', 'sheet', 'low', 'desktop')
 
 
 def run(p, base, part):
@@ -181,6 +184,7 @@ def run(p, base, part):
         press(*p.js('corecad.screen([20, 10, 20])'))
         press('[data-action="hole"]')
         ready()
+        assert camera() == framed, 'the same model over the same sheet is framed the same'
         x, y = look()['w'] / 2, 150 + p.rect('#viewport')[1]
         p.call('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=x, y=y)])
         for i in range(1, 9):
@@ -189,10 +193,154 @@ def run(p, base, part):
         time.sleep(.3)
         turned = camera()
         assert turned != framed
+        # a preview drawn again leaves it too
+        press('#hole-diameter')
+        p.type('8')
+        ready()
+        assert camera() == turned, 'a camera turned by hand stays while the hole is changed'
         press('[data-action="cancel-feature"]')
         closed()
         assert camera() == turned, 'a camera turned by hand is left as it is'
         print('PASS phone: the sheet, the model over it, the fields, the hole in the middle, the note, the camera')
+
+    if part in (None, 'sheet'):
+        # what a review of the sheet found (t1499): a plate with a hole through its middle, made by hand
+        press = device(390, 844, True)
+        js_click = lambda sel: (p.js(f'document.querySelector({json.dumps(sel)}).click()'), time.sleep(.4))
+        metrics = lambda text: p.wait(f"document.getElementById('metrics').textContent.includes({json.dumps(text)})", timeout=30)
+        press('[data-action="box"]')
+        ready()
+        for key, text in (('box-x', '160'), ('box-y', '120'), ('box-z', '10')):
+            press('#' + key)
+            p.type(text)
+        ready()
+        press('#apply-feature')
+        closed()
+        metrics('192 cm')
+        top = lambda x, y: p.js(f'corecad.screen([{x}, {y}, 10])')
+        mid = top(0, 0)
+        press(mid[0] + 3, mid[1] + 2)
+        press('[data-action="hole"]')
+        ready()
+        assert [val('hole-x'), val('hole-y')] == ['0', '0']
+        press('#hole-diameter')
+        p.type('4')
+        ready()
+        press('#apply-feature')
+        closed()
+        metrics('191.9 cm')
+        home = camera()
+
+        # the middle of the face is now in the hole: a tap beside it is not drawn into it
+        mid, at = top(0, 0), top(9, 0)
+        assert 12 < math.hypot(at[0] - mid[0], at[1] - mid[1]) <= 22, ('close enough to the middle to be taken for it', mid, at)
+        press(*at)
+        press('[data-action="hole"]')
+        ready()
+        got = [float(val('hole-x')), float(val('hole-y'))]
+        assert abs(got[0] - 9) <= 1 and abs(got[1]) <= 1, ('a hole beside the hole, where the tap was', got)
+        assert 'touch' not in p.js("document.getElementById('preview-state').textContent"), p.js("document.getElementById('preview-state').textContent")
+
+        # Fit, asked for while the sheet is open, keeps the model over it; the bar of Section too
+        js_click('[data-action="fit"]')
+        got = look()
+        assert got['bottom'] <= got['panel']['top'] + 1 and got['top'] >= got['under'] - 1, ('Fit over the sheet', got)
+        js_click('#section')
+        p.wait('!document.getElementById("sectionbar").hidden', timeout=10)
+        time.sleep(.4)
+        got = look()
+        assert got['top'] >= got['under'] - 1 and got['bottom'] <= got['panel']['top'] + 1, ('under the bar of Section and over the sheet', got)
+        js_click('#section')
+        p.wait('document.getElementById("sectionbar").hidden', timeout=10)
+        press('[data-action="cancel-feature"]')
+        closed()
+        fitted = camera()
+        assert json.loads(fitted)['dist'] <= json.loads(home)['dist'] * 1.01, ('the camera of Fit, without the sheet', fitted, home)
+
+        # Print bed frames the bed, the sheet frames that over itself, and each gives back what it took
+        js_click('#printbed')
+        p.wait('!document.getElementById("printbedbar").hidden', timeout=10)
+        time.sleep(.4)
+        bed = camera()
+        assert bed != fitted
+        press(*top(40, 30))
+        press('[data-action="hole"]')
+        ready()
+        assert camera() != bed, 'the sheet frames the bed and the model over itself'
+        js_click('[data-action="printbed-off"]')
+        p.wait('document.getElementById("printbedbar").hidden', timeout=10)
+        time.sleep(.4)
+        got = look()
+        assert got['bottom'] <= got['panel']['top'] + 1, ('without the bed the model is still over the sheet', got)
+        press('[data-action="cancel-feature"]')
+        closed()
+        assert camera() == fitted, 'the bed and the sheet are gone: the camera from before both'
+        # the other way round: the sheet first, then a check, then the sheet away, then the check
+        press(*top(40, 30))
+        press('[data-action="hole"]')
+        ready()
+        js_click('#com')
+        p.wait('!document.getElementById("combar").hidden', timeout=10)
+        time.sleep(.4)
+        press('[data-action="cancel-feature"]')
+        closed()
+        js_click('#com')
+        p.wait('document.getElementById("combar").hidden', timeout=10)
+        time.sleep(.4)
+        assert camera() == fitted, 'a check that came while the sheet was open gives the camera back as well'
+
+        # close on a detail the sheet leaves the camera; zoomed out by hand it stays through a new preview
+        vx, vy, vw, vh = p.rect('#viewport')
+        zoom = lambda dy: [p.call('Input.dispatchMouseEvent', type='mouseWheel', x=vx + vw / 2, y=vy + 200, deltaX=0, deltaY=dy) for _ in range(6)] and time.sleep(.4)
+        zoom(-240)
+        got = look()
+        assert got['left'] < 0 and got['right'] > got['w'], ('close on a detail', got)
+        close = camera()
+        # a point of the top face that is in the picture, clear of the bars
+        seen = [q for q in (top(x, y) for x in range(-70, 71, 10) for y in range(-50, 51, 10) if abs(x) > 20 or abs(y) > 20)
+                if vx + 40 < q[0] < vx + vw - 40 and vy + 80 < q[1] < vy + vh - 60]
+        assert seen, 'some of the top face is in the picture'
+        press(*seen[len(seen) // 2])
+        assert note().startswith('Flat face'), note()
+        press('[data-action="hole"]')
+        ready()
+        assert camera() == close, 'close on a detail: the camera is left'
+        zoom(120)
+        away = camera()
+        assert away != close
+        press('#hole-diameter')
+        p.type('6')
+        ready()
+        assert camera() == away, 'zoomed by hand while the sheet is open: a new preview leaves the camera'
+        press('[data-action="cancel-feature"]')
+        closed()
+        assert camera() == away
+        js_click('[data-action="fit"]')
+
+        # Move: the part goes with the finger and comes back with it, and the picture stands still meanwhile
+        press(*top(40, 30))
+        press('[data-action="move-part"]')
+        p.wait('!document.getElementById("panel").hidden && corecad.arrows', timeout=10)
+        time.sleep(.6)
+        got = look()
+        assert got['bottom'] <= got['panel']['top'] + 1, ('the part to be moved stands over the sheet', got)
+        held = camera()
+        z = next(a for a in p.js('corecad.arrows') if a['axis'] == 2)
+        x0, y0 = z['a'][0] + (z['b'][0] - z['a'][0]) * .7, z['a'][1] + (z['b'][1] - z['a'][1]) * .7
+        p.call('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=x0, y=y0)])
+        for dy in (*range(-3, -31, -3), *range(-27, 1, 3)):
+            p.call('Input.dispatchTouchEvent', type='touchMove', touchPoints=[dict(x=x0, y=y0 + dy)])
+            time.sleep(.05)
+            if dy == -30:
+                assert float(val('move-z')) > 0, ('the part goes up with the finger', val('move-z'))
+                assert camera() == held, 'the picture stands still under the finger'
+        p.call('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+        time.sleep(.3)
+        assert float(val('move-z')) == 0, ('back where the finger began: the part too', val('move-z'))
+        assert camera() == held, 'and the camera has not followed the part'
+        press('[data-action="cancel-move"]')
+        closed()
+        print('PASS phone, the sheet and the others: a hole beside a hole, Fit, Section, Print bed, a check, a close camera, Move')
 
     if part in (None, 'low'):
         # a phone on its side: half of 390 px is no room for a form, so the panel stays at the side
@@ -220,12 +368,22 @@ def run(p, base, part):
                 assert 'Sketch or Hole to continue' in note(), note()
             if step == 'hole':
                 assert camera() == before, 'on a desktop the camera stays where it is'
-        # Tab selects as it always did, and the fields of Move are size fields too
+        # Tab selects as it always did, and a drag over a part of a value selects that part
         press('[data-action="box"]')
         ready()
         press('#box-x')
         p.key('Tab')
         assert chosen() == ['box-y', 0, 2, 2], chosen()
+        p.type('123.4567')
+        p.key('Tab')
+        x, y, w, h = p.rect('#box-y')
+        p.call('Input.dispatchMouseEvent', type='mousePressed', x=x + 22, y=y + h / 2, button='left', buttons=1, clickCount=1)
+        for dx in (30, 38, 46):
+            p.call('Input.dispatchMouseEvent', type='mouseMoved', x=x + dx, y=y + h / 2, button='left', buttons=1)
+        p.call('Input.dispatchMouseEvent', type='mouseReleased', x=x + 46, y=y + h / 2, button='left', buttons=0, clickCount=1)
+        time.sleep(.3)
+        got = chosen()
+        assert got[0] == 'box-y' and got[1] < got[2] and got[2] - got[1] < got[3], ('a part of the value, as it was dragged over', got)
         press('[data-action="cancel-feature"]')
         closed()
         print('PASS desktop: the fields, the hole in the middle, the note; the panel and the camera as before')
@@ -238,6 +396,7 @@ def main():
         i = args.index('--part')
         part = args[i + 1]
         del args[i:i + 2]
+        assert part in PARTS, f'--part is one of {", ".join(PARTS)}'
     SHOTS.mkdir(exist_ok=True)
     with Browser(size=(1280, 800)) as b:
         run(b.page, args[0] if args else None, part)
