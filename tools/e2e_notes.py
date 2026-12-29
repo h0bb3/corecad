@@ -13,7 +13,6 @@ store on this computer: a note saved there is read and answered in another tab. 
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from e2e_bridge import relay_port  # noqa: E402
 from browser import Browser, ROOT  # noqa: E402
 
 SHOTS = ROOT / '.scratch'
@@ -511,15 +511,13 @@ def main():
     if '--no-store' in sys.argv or not node:
         print('Shared folders not tried' + ('' if node else ': this needs Node for the store (on the PATH, or NODE)'))
     else:
-        with socket.socket() as s:
-            s.bind(('127.0.0.1', 0))
-            port = s.getsockname()[1]
         store_dir = tempfile.mkdtemp(prefix='corecad-store-')
         server = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')],
-                                  env={**os.environ, 'PORT': str(port), 'ALLOW_LOCAL': '1', 'STORE_DIR': store_dir, 'STORE_DEV': '1'},
+                                  env={**os.environ, 'PORT': '0', 'ALLOW_LOCAL': '1', 'STORE_DIR': store_dir, 'STORE_DEV': '1'},
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
             line = server.stdout.readline()
+            port = relay_port(server, line)
             assert 'with a store' in line, 'the store did not start: ' + line
             with Browser(size=(1440, 900)) as b:
                 try:

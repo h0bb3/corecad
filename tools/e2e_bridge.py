@@ -12,11 +12,11 @@ the deployed chain, through whatever stands in front of it.
 import base64
 import hashlib
 import pathlib
+import re
 import tempfile
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -29,6 +29,20 @@ from browser import Browser, ROOT, chrome_path  # noqa: E402
 from e2e_export import read_glb, volume  # noqa: E402
 from e2e_stl_import import brick  # noqa: E402
 
+
+
+def relay_port(proc, line):
+    # PORT=0 leaves the port reserved from listen() on, even with other suites starting.
+    match = re.search(r'listening on :(\d+)/', line)
+    if not match:
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+        else:
+            line += proc.stdout.read()
+        raise RuntimeError('the relay did not start: ' + line)
+    return int(match[1])
 
 
 def node_path():
@@ -640,17 +654,14 @@ def main():
     if not node:
         print('This test needs Node for the relay: put it on the PATH or set NODE.')
         return 2
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
     store_dir, cloud_dir = tempfile.mkdtemp(prefix='corecad-store-'), tempfile.mkdtemp(prefix='corecad-cloud-')
     globals()['cloud_dir'] = cloud_dir
     relay = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')],
-                             env={**os.environ, 'CORECAD_CHROME': os.environ.get('CORECAD_CHROME') or chrome_path(), 'PORT': str(port), 'ALLOW_LOCAL': '1', 'CLOUD': '1', 'TOOK_MS': '2500', 'STORE_DIR': store_dir, 'STORE_DEV': '1', 'CLOUD_DIR': cloud_dir},
+                             env={**os.environ, 'CORECAD_CHROME': os.environ.get('CORECAD_CHROME') or chrome_path(), 'PORT': '0', 'ALLOW_LOCAL': '1', 'CLOUD': '1', 'TOOK_MS': '2500', 'STORE_DIR': store_dir, 'STORE_DEV': '1', 'CLOUD_DIR': cloud_dir},
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = relay.stdout.readline()
-        assert 'listening' in line, 'the relay did not start: ' + line + relay.stdout.read()
+        port = relay_port(relay, line)
         with Browser(size=(1400, 900)) as b:
             try:
                 run(b.page, port)

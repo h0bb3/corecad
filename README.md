@@ -335,36 +335,74 @@ list of tools again.
 
 There is no build step or npm dependency. Serve the folder with
 `python -m http.server` and open `http://localhost:8000/` (ES modules and workers
-need HTTP, not `file://`). Tests run in a real browser:
+need HTTP, not `file://`). After changing page files, name the build with
 
 ```sh
-python tools/stamp.py        # after any change to the page: names the build (src/version.js)
-python tools/run_tests.py
-python tools/e2e.py
-python tools/e2e_more.py
-python tools/e2e_parts.py
-python tools/e2e_api.py
-python tools/e2e_export.py
-python tools/e2e_stl_import.py  # ASCII and binary STL, print checks and export
-python tools/e2e_bom.py     # parts, materials, 3D focus and CSV downloads on desktop and phone
-python tools/e2e_bridge.py   # the MCP bridge; this one needs Node
-python tools/e2e_share.py    # shared folders, with a store on this computer; Node too
-python tools/e2e_joints.py   # joints, gears, a crank and its rod, descriptions: by command and by hand
-python tools/e2e_numbers.py  # named numbers and the sizes worked out from them: by command and by hand
-python tools/e2e_example.py  # the example a first visit opens with
-python tools/e2e_headset.py  # the page in a headset that is not there (test/headset-standin.js): its plate, the joints
-python tools/e2e_notes.py    # notes on the model: by hand at 1440 and 390 px, by the agent, in a shared folder (Node)
+python tools/stamp.py
 ```
 
-These need Python 3 and Chrome; `tools/browser.py` uses only Python's standard
-library to drive headless Chrome. Set `CHROME` if Chrome is in a nonstandard
-location, and extra flags for it in `CHROME_FLAGS` (where headless Chrome gets
-no WebGL: `CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader'`). The end-to-end scripts edit with actual mouse and keyboard events.
-Their test autosave is separate from normal projects; screenshots and downloads
-go under ignored `.scratch/`. Tests do not import any scratch prototypes.
+### Running tests
 
-- `tools/run_tests.py` runs every `test/*.test.html` and fails with "NOT
-  CURRENT" if `tools/stamp.py` was not run after the last change to the page.
+Both runners use Python 3.10 or later and headless Chrome. The browser
+driver uses only the standard library. The E2E scripts use real mouse and
+keyboard events and keep their autosaves separate from normal projects.
+Set `CHROME` for a nonstandard location. On Linux with a working Wayland GPU, try
+`CHROME_FLAGS='--enable-gpu --ozone-platform=wayland'`. Without hardware WebGL,
+use `CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader'`.
+The local relay suites also need Node (25 or newer for cloud tests), its
+dependencies installed with `npm ci` in `bridge/`, and OpenSSL for the move test.
+
+Start with a short JS check during editing. Before publishing, run the full
+page and E2E sets. Each runner defaults to one worker. Use `--jobs 1` through
+`--jobs 4` as machine capacity allows. On systems with `nice`, both run at 19.
+
+```sh
+python tools/run_tests.py --fast --summary
+```
+
+```sh
+python tools/run_tests.py --jobs 4 --summary
+```
+
+```sh
+python tools/run_e2e.py --jobs 2
+```
+
+- **Pages** run serially by default. With no arguments the runner prints
+  every test result from every `test/*.test.html` page. Give paths to select pages and `--only text` to select tests
+  by name within them. `--skip-spikes` omits the experiments. `--fast` also
+  omits every page that loads OpenCascade. The build stamp and colour pairs are
+  checked even on filtered runs. `--timeout S` defaults to 120 seconds per page.
+  Allow `--timeout 240` on a busy host with four workers.
+  Add `--summary` for timings in input order, wall time and the five slowest.
+- **End-to-end tests** use `tools/e2e*.py`. Preview the selection with
+  `--list`. Give
+  names or paths for a subset, or use `--only` and `--exclude` with a filename
+  substring or a quoted shell glob. Repeat either filter for more matches.
+  Exclusions win. Each whole suite has its own process and temporary profile.
+  The default timeout is 600 seconds per suite. Failures include the suite log.
+  The table always includes timings. Only `--live` switches the bridge test
+  to the public relay. Other suites stay local. Screenshots and downloaded
+  files use the individual suites' paths under ignored `.scratch/`.
+- **Runner checks** in `tools/test_runners.py` cover selection, timings,
+  errors and cleanup with stand-ins, without starting Chrome.
+
+```sh
+python tools/run_e2e.py --only 'e2e_export*' --exclude export2d --list
+```
+
+```sh
+python tools/run_e2e.py e2e.py e2e_api.py --jobs 2 --timeout 900
+```
+
+One Linux run with Chromium and SwiftShader took 136.89 s for 401 tests on
+51 pages with one worker, 96.52 s with four, and 16.78 s for the 218 tests on
+25 fast pages with one worker. With hardware WebGL on Wayland, three workers
+ran all 32 local E2E suites in 384.16 s and 471.52 s across two runs.
+Load and browser caches affect these times.
+
+### Development notes
+
 - `assets/engine.corecad` is the example a browser that keeps no project
   opens with (`openExample` in `src/app.js`). It is a project file like any
   other: to change it, open it in CoreCAD, change it, **Save**, and put the

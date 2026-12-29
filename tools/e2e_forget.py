@@ -11,7 +11,6 @@ Synthetic projects, a throwaway store and keepDir; nothing leaves this machine.
 import os
 import pathlib
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -20,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT, chrome_path  # noqa: E402
-from e2e_bridge import Mcp, code_key, node_path  # noqa: E402
+from e2e_bridge import Mcp, code_key, node_path, relay_port  # noqa: E402
 
 
 def step(text):
@@ -43,7 +42,8 @@ class Relay:
         if not cloud:
             assert 'the cloud is off' in line, 'the cloud started: ' + line
             line = self.proc.stdout.readline()
-        assert 'listening' in line, 'the relay did not start: ' + line
+        self.port = relay_port(self.proc, line)
+        self.env['PORT'] = str(self.port)  # a restart must return to the same address
 
     def down(self):
         if self.proc:
@@ -210,11 +210,8 @@ def main():
     if not node:
         print('This test needs Node for the relay: put it on the PATH or set NODE.')
         return 2
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
     store_dir, cloud_dir = tempfile.mkdtemp(prefix='corecad-store-'), tempfile.mkdtemp(prefix='corecad-cloud-')
-    relay = Relay(node, port, store_dir, cloud_dir)
+    relay = Relay(node, 0, store_dir, cloud_dir)
     relay.up()
     try:
         with Browser(size=tuple(int(n) for n in __import__('os').environ.get('CORECAD_SIZE', '1400x900').split('x'))) as b:

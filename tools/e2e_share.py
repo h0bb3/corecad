@@ -13,7 +13,6 @@ Needs Node: on the PATH, or its path in the NODE environment variable.
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from e2e_bridge import relay_port  # noqa: E402
 from browser import Browser, ROOT  # noqa: E402
 from e2e_api import COMMANDS, SHARED  # noqa: E402
 
@@ -380,16 +380,14 @@ def main():
     if not node:
         print('This test needs Node for the store: put it on the PATH or set NODE.')
         return 2
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
     store_dir = tempfile.mkdtemp(prefix='corecad-store-')
     server = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')],
-                              env={**os.environ, 'PORT': str(port), 'ALLOW_LOCAL': '1', 'STORE_DIR': store_dir, 'STORE_DEV': '1'},
+                              env={**os.environ, 'PORT': '0', 'ALLOW_LOCAL': '1', 'STORE_DIR': store_dir, 'STORE_DEV': '1'},
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = server.stdout.readline()
-        assert 'with a store' in line, 'the store did not start: ' + line + server.stdout.read()
+        port = relay_port(server, line)
+        assert 'with a store' in line, 'the store did not start: ' + line
         with Browser(size=(1400, 900)) as b:
             try:
                 run(b.page, port, store_dir)

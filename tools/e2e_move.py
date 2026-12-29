@@ -566,23 +566,20 @@ def main():
     cloud_dir = os.path.join(tmp, 'cloud')
     os.makedirs(cloud_dir)
     os.makedirs(os.path.join(tmp, 'tls'))
-    import socket
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
-    relay = Relay(node, port, os.path.join(tmp, 'store'), cloud_dir)
+    relay = Relay(node, 0, os.path.join(tmp, 'store'), cloud_dir)
     tls = certificate(os.path.join(tmp, 'tls'))
-    sites, front = Front(tls, partial(Sites, directory=str(ROOT))), Front(tls, port=port)
+    sites, front = Front(tls, partial(Sites, directory=str(ROOT))), Front(tls, port=0)
     here, there = sites.server_address[1], front.server_address[1]
     flags = ['--ignore-certificate-errors',
              '--disable-features=LocalNetworkAccessChecks',  # vibedit.app is this machine here, and a public address elsewhere
              f'--host-resolver-rules=MAP h0bb3.github.io 127.0.0.1:{here}, MAP corecad.vibedit.app 127.0.0.1:{here}, MAP vibedit.app 127.0.0.1:{there}']
     try:
         relay.up()
+        front.to = relay.port
         with Browser(size=(1280, 860), flags=flags) as b:
             # Mcp() posts to https://vibedit.app: this machine's relay, by its plain port
             real = Mcp.__init__
-            Mcp.__init__ = lambda self, address: real(self, address.replace('https://vibedit.app/', f'http://127.0.0.1:{port}/'))
+            Mcp.__init__ = lambda self, address: real(self, address.replace('https://vibedit.app/', f'http://127.0.0.1:{relay.port}/'))
             b.page.call('Network.setCacheDisabled', cacheDisabled=False)
             run(b, relay, cloud_dir)
     finally:

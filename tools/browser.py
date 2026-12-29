@@ -83,6 +83,19 @@ def alive(pid):
 def claim_profile():
     """A profile folder nobody else is using, and the lock that says so."""
     POOL.mkdir(parents=True, exist_ok=True)
+    # Serialize stale-lock removal too. Otherwise two workers can read a
+    # dead PID, then one unlinks the other's newly created lock.
+    with (POOL / 'claim.lock').open('a+b') as guard:
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(guard.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(guard, fcntl.LOCK_EX)
+        return _claim_profile()
+
+
+def _claim_profile():
     for attempt in range(2):
         for i in range(32):
             d = POOL / f'p{i}'
@@ -108,14 +121,19 @@ class Socket:
     def __init__(self, url):
         host, rest = url[5:].split('/', 1)
         name, port = host.split(':')
-        self.s = socket.create_connection((name, int(port)))
+        self.deadline = None
+        self.s = socket.create_connection((name, int(port)), timeout=30)
         key = base64.b64encode(os.urandom(16)).decode()
         self.s.sendall((f'GET /{rest} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
                         f'Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
         buf = b''
         while b'\r\n\r\n' not in buf:
-            buf += self.s.recv(4096)
+            chunk = self.s.recv(4096)
+            if not chunk:
+                raise ConnectionError('the browser closed the connection')
+            buf += chunk
         assert b' 101 ' in buf.split(b'\r\n')[0], buf
+        self.s.settimeout(None)
         self.rest = buf.split(b'\r\n\r\n', 1)[1]
 
     def pending(self):
@@ -123,6 +141,12 @@ class Socket:
 
     def read(self, n):
         while len(self.rest) < n:
+            # A busy JS main thread may never answer Runtime.evaluate.
+            if self.deadline is not None:
+                remaining = self.deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError('page deadline exceeded')
+                self.s.settimeout(remaining)
             chunk = self.s.recv(1 << 20)
             if not chunk:
                 raise ConnectionError('the browser closed the connection')
@@ -359,23 +383,25 @@ class Browser:
     def __enter__(self):
         self.server = Server(('127.0.0.1', 0), partial(Quiet, directory=str(self.root)))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        profile, self.lock = claim_profile()
-        port_file = profile / 'DevToolsActivePort'
-        port_file.unlink(missing_ok=True)
-        w, h = self.size
-        self.chrome = subprocess.Popen(
-            [chrome_path(), '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={profile}',
-             f'--window-size={w},{h}', '--hide-scrollbars', '--no-first-run', '--mute-audio', '--disable-extensions',
-             '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-             *os.environ.get('CHROME_FLAGS', '').split(), *self.flags, 'about:blank'],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
+            profile, self.lock = claim_profile()
+            port_file = profile / 'DevToolsActivePort'
+            port_file.unlink(missing_ok=True)
+            w, h = self.size
+            self.chrome = subprocess.Popen(
+                [chrome_path(), '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={profile}',
+                 f'--window-size={w},{h}', '--hide-scrollbars', '--no-first-run', '--mute-audio', '--disable-extensions',
+                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+                 *os.environ.get('CHROME_FLAGS', '').split(), *self.flags, 'about:blank'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             end = time.time() + 30
             port = None
             while port is None:
                 try:    # Chrome may be in the middle of writing the file
                     port = int(port_file.read_text().split()[0])
                 except (OSError, IndexError, ValueError):
+                    if self.chrome.poll() is not None:
+                        raise RuntimeError('Chrome exited during startup')
                     if time.time() > end:
                         raise TimeoutError('Chrome did not start')
                     time.sleep(0.1)
@@ -402,6 +428,8 @@ class Browser:
         return page
 
     def __exit__(self, *exc):
+        if self.page:
+            self.page.ws.s.close()
         if self.chrome:
             if os.name == 'nt':
                 subprocess.run(['taskkill', '/F', '/T', '/PID', str(self.chrome.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -411,8 +439,10 @@ class Browser:
                 self.chrome.wait(10)
             except subprocess.TimeoutExpired:
                 self.chrome.kill()
+                self.chrome.wait()
         if self.server:
             self.server.shutdown()
+            self.server.server_close()
         if self.lock:
             for _ in range(20):
                 try:

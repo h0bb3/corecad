@@ -9,7 +9,6 @@ address finds nothing. Synthetic projects, a throwaway store and keepDir; nothin
 import json
 import pathlib
 import shutil
-import socket
 import sys
 import tempfile
 import time
@@ -154,11 +153,8 @@ def main():
     if not node:
         print('This test needs Node for the relay: put it on the PATH or set NODE.')
         return 2
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
     store_dir, cloud_dir = tempfile.mkdtemp(prefix='corecad-store-'), tempfile.mkdtemp(prefix='corecad-cloud-')
-    relay = Relay(node, port, store_dir, cloud_dir)
+    relay = Relay(node, 0, store_dir, cloud_dir)
     relay.up()
     try:
         with Browser(size=tuple(int(n) for n in __import__('os').environ.get('CORECAD_SIZE', '1400x900').split('x'))) as b:

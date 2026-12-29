@@ -23,6 +23,13 @@ This describes the existing routine. It grants no permission of its own, and an 
 
   Ask the ringmaster once, with the context needed to decide.
 
+## Browser test runners (t1481)
+
+- Use `tools/run_tests.py --fast` during JS work and `--skip-spikes` to keep ordinary kernel tests. For publication run all pages and whole suites with `tools/run_tests.py --jobs 4 --summary` and `tools/run_e2e.py --jobs 2`. Both default to one worker, accept at most four and use nice 19 where supported. Lower concurrency on busy hosts. A Linux SwiftShader run took 136.89 s for all 51 pages serially, 96.52 s with four workers and 16.78 s for 25 fast pages serially. Two runs of all 32 local E2E suites took 384.16 s and 471.52 s with three workers and hardware WebGL on Wayland.
+- Add a new OpenCascade page without the kernel or spike prefix to `KERNEL_PAGES`, including indirect loads through the real store. The page runner reuses one browser per worker. Serial order and output stay unchanged. Parallel runs start the two long thread builds first and report in input order. The stamp and colour checks always run on a selected set.
+- `tools/run_e2e.py --list` discovers `e2e*.py`, including `e2e.py`. Use names or `--only` / `--exclude` filters, `--timeout S` per suite and explicit `--live` for the public bridge. Keep one script per suite with its own screenshot and download names under `.scratch/`. The runner deduplicates explicit names. It gives each process a private temporary directory for profiles and stores. The local relay takes port zero and reports the port it bound. A restart in the same test needs that port again.
+- On Linux each E2E worker adopts orphaned children, including detached browser processes. It must reap them before removing the suite's temporary directory. The runner itself does the same if a worker dies. The cancellation flag is lock-free because a dead worker cannot release a lock. Run `tools/test_runners.py` for fast self-tests. Check timeout and Ctrl+C with real Chrome too. Count only the runner's children on a shared machine.
+
 ## Undo agent (t1467)
 
 - The tab groups consecutive MCP commits. The bridge gives each connection a fresh in-memory session. The serial command queue passes the source only to its own commits (including notes). The page also calls `api.run` for manual edits, so unmarked calls stay manual. Never mark the whole store while awaiting a command.

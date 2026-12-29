@@ -12,7 +12,6 @@ Needs Node: on the PATH, or its path in the NODE environment variable.
 """
 import json
 import os
-import socket
 import subprocess
 import sys
 import time
@@ -20,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
-from e2e_bridge import node_path  # noqa: E402
+from e2e_bridge import node_path, relay_port  # noqa: E402
 from e2e_headset import Headset  # noqa: E402
 
 
@@ -339,14 +338,11 @@ def main():
     if not node:
         print('This test needs Node for the relay: put it on the PATH or set NODE.')
         return 2
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
-    relay = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')], env={**os.environ, 'PORT': str(port), 'ALLOW_LOCAL': '1'},
+    relay = subprocess.Popen([node, str(ROOT / 'bridge' / 'server.js')], env={**os.environ, 'PORT': '0', 'ALLOW_LOCAL': '1'},
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = relay.stdout.readline()
-        assert 'listening' in line, 'the relay did not start: ' + line + relay.stdout.read()
+        port = relay_port(relay, line)
         with Browser(size=(1400, 900)) as b:
             try:
                 run(b, port)
