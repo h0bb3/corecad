@@ -419,7 +419,7 @@ export const TOOLS = [
   ),
   tool(
     'set_color',
-    `Gives a part a colour, or single faces a colour of their own. Colours show in the view and go into 3MF files (each part an object with its colour, painted faces as painted triangles) and STEP files. Without "faces" the whole part is coloured.`,
+    `Gives a part a colour, or single faces a colour of their own. The view, 3MF and GLB show both part and face colours. STEP keeps part colours. Without "faces" the whole part is coloured.`,
     {
       color: { description: `"#rrggbb", or a name: ${PALETTE.map(([, n]) => n.toLowerCase()).join(', ')}. null takes the colour away.` },
       part: PART_ARG,
@@ -443,12 +443,12 @@ export const TOOLS = [
   tool('cancel_edit', 'Closes a sketch or a feature dialog that is open in the page without keeping its changes. The commands that change the model need this to be closed.'),
   tool(
     'export',
-    'The model, a drawing or a 2D profile as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. "dxf" and "svg" with "drawing": one sheet at paper size in mm with views at their stated scales, dimensions and title block. Without "drawing": 1:1 mm 2D contours (outer outline and inner holes) of a flat face, sketch or section for laser cutting, vinyl cutting, waterjet or 2.5D CNC (ASCII DXF R12 on OUTER and HOLES layers; SVG with true mm width/height/viewBox, hairline strokes, no background). Hidden parts are left out of 3D formats. Returned as text (step, dxf, svg) or base64 (3mf, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
+    'The model, a drawing or a 2D profile as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "glb": binary glTF 2.0 for Blender and 3D viewers, one named node per visible part with part and face colours, in metres with Y up. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. "dxf" and "svg" with "drawing": one sheet at paper size in mm with views at their stated scales, dimensions and title block. Without "drawing": 1:1 mm 2D contours (outer outline and inner holes) of a flat face, sketch or section for laser cutting, vinyl cutting, waterjet or 2.5D CNC (ASCII DXF R12 on OUTER and HOLES layers; SVG with true mm width/height/viewBox, hairline strokes, no background). Hidden parts are left out of 3D formats. Returned as text (step, dxf, svg) or base64 (3mf, glb, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
     {
-      format: str('Default "step".', { enum: ['3mf', 'step', 'stl', 'pdf', 'dxf', 'svg'] }),
+      format: str('Default "step".', { enum: ['3mf', 'glb', 'step', 'stl', 'pdf', 'dxf', 'svg'] }),
       drawing: str('Drawing id such as "d1" or name. For "pdf" the default is the newest drawing. For "svg" or "dxf" supply this instead of face, sketch or section to export a drawing sheet.'),
       sheet: numb('With "drawing" for "svg" or "dxf": sheet number from 1. Defaults to the active sheet of that drawing, otherwise 1.'),
-      part: str('Only this part and what stands under it (for 3mf, stl, step): an id, a name, or "this" (the part the person has selected). Left out: everything that is to be seen.'),
+      part: str('Only this part and what stands under it (for 3mf, glb, stl, step): an id, a name, or "this" (the part the person has selected). Left out: everything that is to be seen.'),
       per_part: bool('For "stl" with several parts: a .zip with one STL file for each part, named after it.'),
       face: { description: `For "dxf" or "svg": a flat face of a solid to export at 1:1 mm scale. ${FACE_ARG.description}` },
       sketch: str('For "dxf" or "svg": a sketch to export at 1:1 mm scale, by feature id such as "f1", or "this" (the selected or currently open sketch).'),
@@ -2997,8 +2997,8 @@ export function createCommands(app) {
     async export(a) {
       await settled();
       const format = a.format ?? 'step';
-      if (!['3mf', 'step', 'stl', 'pdf', 'dxf', 'svg'].includes(format))
-        throw Error('"format" is "3mf", "step", "stl", "pdf", "dxf" or "svg". (The project itself is get_document.)');
+      if (!['3mf', 'glb', 'step', 'stl', 'pdf', 'dxf', 'svg'].includes(format))
+        throw Error('"format" is "3mf", "glb", "step", "stl", "pdf", "dxf" or "svg". (The project itself is get_document.)');
       const vector = format === 'dxf' || format === 'svg',
         contour = a.face !== undefined || a.sketch !== undefined || a.section !== undefined;
       if (a.drawing !== undefined && contour) throw Error('Give "drawing" on its own, without "face", "sketch" or "section".');
@@ -3114,7 +3114,7 @@ export function createCommands(app) {
         return { format, filename: name, bytes: blob.size, downloaded: true };
       }
       if (blob.size > 30e6) throw Error(`The file is ${Math.round(blob.size / 1e6)} MB: too large to return; ask for download: true.`);
-      return format === 'stl' || format === '3mf'
+      return format === 'stl' || format === '3mf' || format === 'glb'
         ? { format, filename: name, bytes: blob.size, ...(zipped ? { zip: true } : {}), base64: toBase64(new Uint8Array(await blob.arrayBuffer())) }
         : { format, filename: name, bytes: blob.size, text: await blob.text() };
     },

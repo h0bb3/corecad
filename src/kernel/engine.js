@@ -5,6 +5,7 @@ import { partById, worldOf, contentOf, consumedIn, buildOrder, sceneOf, appearan
 import { evaluate, emptyState } from './features.js';
 import { packBody, meshOf, topoOf } from './topo.js';
 import { weld, package3mf } from './threemf.js';
+import { packageGlb } from './glb.js';
 import { zip } from '../core/zip.js';
 import { dispose, movedShape, bounds, intersectSolids, facesDistance, faceContours } from './shapes.js';
 import { MIN_INTERFERENCE_VOLUME, boxesOverlap, sortInterferences } from '../view/interference.js';
@@ -292,6 +293,7 @@ export function createEngine(post) {
      * The visible solids, each where it stands in the world, as a file. One object for every part that
      * shows something, with the part's name and colour:
      *   '3mf'  a package for slicers: named objects, their colours and the colours of painted faces
+     *   'glb'  named meshes with part and face materials for 3D viewers
      *   'step' exact solids, named and coloured
      *   'stl'  a mesh; with job.split and more than one part, a zip of one STL for each part
      *          (an STL file cannot tell one object from another)
@@ -312,7 +314,7 @@ export function createEngine(post) {
             ? `${job.parts.map((id) => partById(doc, id)?.name ?? id).join(', ')} shows no solid to export: it is empty, hidden, or was used up as a tool.`
             : 'There are no visible solids to export.'
         );
-      if (!['3mf', 'step', 'stl'].includes(job.format)) throw Error('Choose 3MF, STL or STEP.');
+      if (!['3mf', 'glb', 'step', 'stl'].includes(job.format)) throw Error('Choose 3MF, GLB, STL or STEP.');
       // The parts, in the order of the document, each with what it shows and a name of its own.
       const objects = [],
         byPart = new Map(),
@@ -330,15 +332,16 @@ export function createEngine(post) {
       }
       const look = (it) => appearanceOf(doc, it, topoOf(it.body).faces),
         MESH = { tolerance: 0.02, angularTolerance: 0.2 };
-      if (job.format === '3mf') {
-        const colors = [],
+      if (job.format === '3mf' || job.format === 'glb') {
+        const glb = job.format === 'glb',
+          colors = [],
           colorOf = (hex) => {
             const c = hex.toLowerCase();
             if (!colors.includes(c)) colors.push(c);
             return colors.indexOf(c);
           };
         const out = objects.map((o) => {
-          const mesh = { vertices: [], triangles: [], colors: [] };
+          const mesh = { vertices: [], normals: [], triangles: [], colors: [] };
           let own = null;
           for (const it of o.items) {
             const m = it.body.shape.mesh(MESH),
@@ -350,12 +353,17 @@ export function createEngine(post) {
               const hex = a.faces.get(faceOf.get(g.faceId));
               if (hex) tri.fill(colorOf(hex), g.start / 3, (g.start + g.count) / 3);
             }
-            let positions = m.vertices;
-            if (!Mat.isIdentity(it.matrix)) {
-              positions = new Float64Array(m.vertices.length);
-              for (let i = 0; i < positions.length; i += 3) positions.set(Mat.point(it.matrix, [m.vertices[i], m.vertices[i + 1], m.vertices[i + 2]]), i);
-            }
-            const w = weld(positions, m.triangles, (t) => tri[t]),
+            const placed = (values, transform) => {
+              if (Mat.isIdentity(it.matrix)) return values;
+              const result = new Float64Array(values.length);
+              for (let i = 0; i < values.length; i += 3)
+                result.set(transform(it.matrix, [values[i], values[i + 1], values[i + 2]]), i);
+              return result;
+            };
+            // Welding across faces would lose the different normals at a sharp edge.
+            if (glb) for (const n of placed(m.normals, Mat.dir)) mesh.normals.push(n);
+            const vertices = placed(m.vertices, Mat.point),
+              w = glb ? { vertices, triangles: m.triangles, colors: tri } : weld(vertices, m.triangles, (t) => tri[t]),
               offset = mesh.vertices.length / 3;
             for (const v of w.vertices) mesh.vertices.push(v);
             for (const i of w.triangles) mesh.triangles.push(i + offset);
@@ -365,7 +373,8 @@ export function createEngine(post) {
           const painted = mesh.colors.some((c) => c >= 0);
           return { name: o.name, color: own ? colorOf(own) : painted ? colorOf('#bac8ca') : -1, ...mesh };
         });
-        return package3mf({ title: doc.meta?.name ?? 'CoreCAD', objects: out, colors }).buffer;
+        const write = glb ? packageGlb : package3mf;
+        return write({ title: doc.meta?.name ?? 'CoreCAD', objects: out, colors }).buffer;
       }
       const placed = (it) => (Mat.isIdentity(it.matrix) ? it.body.shape.clone() : movedShape(it.body.shape, it.matrix)),
         made = [],

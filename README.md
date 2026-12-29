@@ -75,7 +75,7 @@ More on how it works, and what the address protects, under
    edited by double-clicking their labels inside a sketch.
 7. **Save** downloads an editable `.corecad` project. **Export** produces
    3MF for printing (every part an object of its own in the slicer, with its
-   name and colours), STL, or STEP with exact solid geometry.
+   name and colours), GLB for 3D viewers, STL, or STEP with exact solid geometry.
 
 ## Several parts
 
@@ -180,6 +180,8 @@ see [bridge/README.md](bridge/README.md), "The store".
 - For printing, export **3MF**: each part arrives in the slicer as its own
   object, named, coloured and where you placed it. An STL file is only one
   mesh, so several parts as STL come as a .zip with one file for each.
+- For Blender and web viewers, export **GLB** (binary glTF 2.0). Each part
+  keeps its name, colour and painted faces. The file uses metres with Y up.
 - To export one part alone, select it and use its **Export** button (under
   the list), or tick "Only the selected part" in the Export dialog.
 

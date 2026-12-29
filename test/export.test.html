@@ -6,6 +6,9 @@ import {makePart,addPart,updatePart,copyPart,setPartColor,paintFaces,appearanceO
 import {validateDocument} from '../src/doc/schema.js';
 import {zip,unzip,crc32} from '../src/core/zip.js';
 import {weld,isClosed,modelXml,package3mf} from '../src/kernel/threemf.js';
+import {sk,line} from './fixtures/sketches.js';
+import {findRegions,profileRefFrom} from '../src/sketch/profiles.js';
+import {packageGlb} from '../src/kernel/glb.js';
 const k=createKernel();
 const part=(d,data={})=>{const m=makePart(d,data);return [addPart(m.doc,m.part),m.part.id];};
 const feat=(d,type,p,data={})=>{const m=makeFeature(d,type,{part:p,...data});return [addFeature(m.doc,m.feature),m.feature.id];};
@@ -83,6 +86,100 @@ test('3MF: every part an object of its own, named, coloured, closed, where it st
  // a part with painted faces but no colour of its own gets the plain one for the rest
  const plain=read3mf(new Uint8Array(await (await k.export(setPartColor(doc,plate,null),{format:'3mf'})).arrayBuffer()));eq(plain.objects[0].color,'#BAC8CA');
 });
+function readGlb(buffer) {
+ const view=new DataView(buffer), uint=i=>view.getUint32(i,true);
+ eq([uint(0),uint(4),uint(8),uint(16)],[0x46546c67,2,buffer.byteLength,0x4e4f534a]);
+ const bin=20+uint(12), start=bin+8;
+ eq(bin%4,0);eq(uint(bin+4),0x004e4942);eq(uint(bin)%4,0);eq(start+uint(bin),buffer.byteLength);
+ const json=text(new Uint8Array(buffer,20,uint(12)));
+ ok(/} *$/.test(json));
+ const g=JSON.parse(json);
+ eq(g.asset.version,'2.0');eq(g.buffers,[{byteLength:uint(bin)}]);
+ function read(id) {
+  const a=g.accessors[id], b=g.bufferViews[a.bufferView], Type=({5126:Float32Array,5123:Uint16Array,5125:Uint32Array})[a.componentType];
+  eq(b.byteOffset%4,0);
+  const values=new Type(buffer,start+b.byteOffset,a.count*(a.type==='VEC3'?3:1));
+  eq(values.byteLength,b.byteLength);
+  if(a.type==='SCALAR')return values;
+  eq(a.componentType,5126);
+  return Array.from({length:a.count},(_,i)=>[values[i*3],values[i*3+1],values[i*3+2]]);
+ }
+ return g.scenes[g.scene].nodes.map(id=>{
+  const node=g.nodes[id], primitives=g.meshes[node.mesh].primitives, attr=primitives[0].attributes;
+  const vertices=read(attr.POSITION), normals=read(attr.NORMAL), pos=g.accessors[attr.POSITION];
+  eq(vertices.length,normals.length);
+  ok(normals.every(n=>Math.abs(Math.hypot(...n)-1)<1e-6),'unit normals');
+  for(let i=0;i<3;i++){
+   eq(pos.min[i],vertices.reduce((v,p)=>Math.min(v,p[i]),Infinity));
+   eq(pos.max[i],vertices.reduce((v,p)=>Math.max(v,p[i]),-Infinity));
+  }
+  const triangles=[], paints=new Map();
+  for(const p of primitives){
+   eq(p.attributes,attr);
+   const indices=read(p.indices), {name,pbrMetallicRoughness:m}=g.materials[p.material];
+   eq(indices.length%3,0);ok(indices.every(i=>i<vertices.length));
+   eq(m.metallicFactor,0);eq(m.baseColorFactor[3],1);
+   ok(!paints.has(name));paints.set(name,{rgba:m.baseColorFactor,indices});
+   for(const i of indices)triangles.push(i);
+  }
+  return {name:node.name,vertices,normals,triangles,paints};
+ });
+}
+test('GLB: names, metres, Y up, face materials and a rotated part',async()=>{
+ const file=await k.export(doc,{format:'glb'});eq(file.type,'model/gltf-binary');
+ const models=readGlb(await file.arrayBuffer()),[a,b,c]=models;
+ eq(models.map(o=>o.name),['Plate','Pin','Plate 2']);
+ near(measure(c).box,[[-.03,0,-.08],[.03,.012,-.04]]);
+ near(measure(b).box,[[.1,-.005,-.005],[.13,.005,.005]],.00002);
+ near(measure(b).volume*1e9,Math.PI*25*30,8);
+ eq([...b.paints.keys()],['#bac8ca']);
+ ok(b.normals.some((n,i)=>n[0]>.999&&b.vertices[i][0]>.1299),'the end points along X');
+ near(a.paints.get('#d43f3a').rgba,[0.658375,0.049707,0.042311,1],1e-5);
+ ok(c.paints.has('#58a84a'));
+ for(const o of [a,c]){
+  near(measure(o).volume*1e9,28800-Math.PI*25*12,2);
+  eq(o.paints.size,3);
+  const blue=o.paints.get('#2f6fd0').indices;
+  ok(blue instanceof Uint16Array && blue.length>=6);
+  ok(blue.every(i=>Math.abs(o.vertices[i][1]-.012)<1e-7&&o.normals[i][1]>.999),'blue top faces up');
+  ok(o.paints.get('#f2c230').indices.length>=24);
+ }
+ const single=readGlb(await (await k.export(doc,{format:'glb',parts:[pin]})).arrayBuffer());
+ eq(single,[b]);eq([...single[0].paints.keys()],['#bac8ca']);
+ await throws(()=>k.export(doc,{format:'glb',parts:[hidden]}),/Spare shows no solid/);
+ await throws(()=>k.export(createDocument('Empty'),{format:'glb'}),/no visible solids/);
+});
+test('GLB: unit normals at sphere poles and a cone tip, also after rotation',async()=>{
+ let d=createDocument('Curves'),sphere,cone,sid;
+ [d,sphere]=part(d,{name:'Sphere'});[d]=feat(d,'sphere',sphere,{diameter:20});
+ [d,cone]=part(d,{name:'Cone',pos:[35,0,0]});
+ const s=sk();line(s,0,0,10,0);line(s,10,0,0,20);
+ const axis=line(s,0,20,0,0).id;
+ [d,sid]=feat(d,'sketch',cone,{...s,plane:{kind:'base',base:'XZ'}});
+ const profiles=findRegions(d.features.find(f=>f.id===sid)).map(profileRefFrom);
+ [d]=feat(d,'revolve',cone,{sketch:sid,profiles,axis});
+ for(const rot of [[0,0,0],[30,45,-15]]){
+  const scene=updatePart(updatePart(d,sphere,{rot}),cone,{rot});
+  const models=readGlb(await (await k.export(scene,{format:'glb'})).arrayBuffer());
+  eq(models.map(o=>o.name),['Sphere','Cone']);
+  near(measure(models[0]).volume*1e9,4000*Math.PI/3,25);
+  near(measure(models[1]).volume*1e9,2000*Math.PI/3,6);
+ }
+});
+test('GLB: 65535 is reserved in 16 bits, Unicode names and odd triangle counts survive padding',()=>{
+ for(const count of [65535,65536]){
+  const vertices=new Float32Array(count*3),normals=new Float32Array(count*3);
+  for(let i=2;i<normals.length;i+=3)normals[i]=2;
+  vertices[3]=1000;vertices[vertices.length-2]=1000;
+  const name='Röd 🔧', triangles=[0,1,count-1];
+  const bytes=packageGlb({title:'Test',colors:['#050aff'],objects:[{name,vertices,normals,triangles,colors:[0]}]});
+  const [o]=readGlb(bytes.buffer),paint=o.paints.get('#050aff');
+  eq(o.name,name);eq(o.triangles,triangles);
+  ok(paint.indices instanceof (count===65535?Uint16Array:Uint32Array));
+  near(paint.rgba,[5/255/12.92,10/255/12.92,1,1]);
+  if(count===65535)eq([...bytes.slice(-2)],[0,0]);
+ }
+});
 test('Only one part: it, and what stands under it',async()=>{
  const names=async(d,o)=>read3mf(new Uint8Array(await (await k.export(d,{format:'3mf',...o})).arrayBuffer())).objects.map(x=>x.name);
  eq(await names(doc,{parts:[pin]}),['Pin']);eq(await names(doc,{parts:[plate]}),['Plate'],'its used-up tool stands under it, but is no object');eq(await names(doc,{parts:[twin]}),['Plate']);
@@ -99,7 +196,7 @@ test('STL: one file for each part when there are several; STEP carries names and
  const whole=readStl(await bytes({format:'stl'}));eq(whole.triangles,meshes.reduce((n,m)=>n+m.triangles,0),'without split: everything as one mesh, as before');near(whole.box,[[-30,-20,-5],[130,80,12]],.02);
  let one=updatePart(updatePart(doc,pin,{hidden:true}),twin,{hidden:true});near(readStl(await bytes.call(null,{format:'stl',split:true}).then(()=>k.export(one,{format:'stl',split:true})).then(b=>b.arrayBuffer()).then(b=>new Uint8Array(b))).box,[[-30,-20,0],[30,20,12]],1e-4,'a single part is a plain STL');
  const step=text(await bytes({format:'step'}));ok(step.startsWith('ISO-10303-21;'));ok(step.includes("'Plate'")&&step.includes("'Pin'")&&step.includes("'Plate 2'"),'the parts by name');ok(/COLOUR_RGB\('',0\.8[23]\d*,0\.2[45]\d*,0\.2[23]\d*\)/.test(step),'the plate\'s red, as it was chosen: '+(step.match(/COLOUR_RGB[^;]*/g)??[]).join(' '));
- await throws(()=>k.export(doc,{format:'obj'}),/3MF, STL or STEP/);
+ await throws(()=>k.export(doc,{format:'obj'}),/3MF, GLB, STL or STEP/);
  k.dispose();
 });
 run();

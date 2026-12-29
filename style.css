@@ -4831,6 +4831,9 @@ button.fx-armed {
   margin-right: auto;
 }
 @media (max-width: 760px) {
+  .modal .panel-actions:has([data-modal="glb"]) button {
+    padding-inline: 5px;
+  }
   .modal .panel-actions button {
     padding-left: 9px;
     padding-right: 9px;

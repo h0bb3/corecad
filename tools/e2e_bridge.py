@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT, chrome_path  # noqa: E402
+from e2e_export import read_glb, volume  # noqa: E402
 from e2e_stl_import import brick  # noqa: E402
 
 
@@ -264,6 +265,10 @@ def run(p, relay_port=None):
     assert s['sketch']['degrees_of_freedom'] == 0
     r = ok(mcp.call('extrude', distance=10))
     assert abs(r['bodies'][0]['volume'] - 24000) < 0.01, r
+    assert 'glb' in next(t for t in tools if t['name'] == 'export')['inputSchema']['properties']['format']['enum']
+    model, = read_glb(base64.b64decode(ok(mcp.call('export', format='glb'))['base64']))
+    assert abs(volume(model) - 24000) < .01
+    step('GLB over MCP, closed plate at scale')
     assert 'inspect_section' in names
     section = ok(mcp.call('inspect_section', plane='XY', at=5))
     assert (section['area_mm2'], section['perimeter_mm'], section['loops']) == (2400, 200, 1), section
@@ -494,6 +499,13 @@ def run(p, relay_port=None):
         with urllib.request.urlopen(urllib.request.Request(fresh, headers={'X-CoreCAD-File': item['fileId']})) as response:
             dxf = response.read().decode('ascii').splitlines()
         assert '2/2' in dxf and 'LINE' in dxf and 'AC1009' in dxf
+        part = ok(agent.call('get_state'))['parts'][-1]
+        item = ok(agent.call('export', format='glb', part=part['id'], download=True))
+        assert item['filename'].endswith('.glb')
+        with urllib.request.urlopen(urllib.request.Request(fresh, headers={'X-CoreCAD-File': item['fileId']})) as response:
+            model, = read_glb(response.read())
+        assert model['name'] == part['name'] and abs(volume(model) - 800) < .01
+        step('away, GLB downloads just the selected solid')
         step('away, SVG defaults to sheet one and DXF downloads the requested sheet')
         # Commands and tool schemas must also work in the tab's stand-in.
         lead = ok(agent.call('add_part'))['part']['id']

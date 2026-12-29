@@ -55,7 +55,7 @@ export function createKernel() {
       pending.delete(m.seq);
       if (m.type === 'failure') p.reject(new Error(m.message));
       else if (m.type === 'exported')
-        p.resolve(new Blob([m.buffer], { type: 'application/octet-stream' }));
+        p.resolve(new Blob([m.buffer], { type: m.format === 'glb' ? 'model/gltf-binary' : 'application/octet-stream' }));
       else p.resolve(m);
     };
   }

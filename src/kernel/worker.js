@@ -29,7 +29,7 @@ async function drain() {
           postMessage({ type: 'result', ...result }, transfers(result));
         } else if (job.type === 'export') {
           const buffer = await engine.export(job);
-          postMessage({ type: 'exported', seq: job.seq, buffer }, [buffer]);
+          postMessage({ type: 'exported', seq: job.seq, format: job.format, buffer }, [buffer]);
         } else if (job.type === 'views') {
           const views = await engine.views(job);
           postMessage({ type: 'viewed', seq: job.seq, views }, transfers(views));

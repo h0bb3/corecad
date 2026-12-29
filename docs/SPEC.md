@@ -237,8 +237,9 @@ a group's colour reaches what is in it.
 Export writes one object for every part that shows something, where it
 stands, under the part's name: 3MF (the meshes welded so that each is one
 closed surface, colours as `basematerials` with `pid`/`pindex` on an object
-and `pid`/`p1` on a painted triangle), STL (one mesh, or a zip of one file for
-each part: the format has no objects), STEP (exact, named, coloured).
+and `pid`/`p1` on a painted triangle), GLB (binary glTF 2.0 with a named
+node per part and a material per colour, in metres with Y up), STL (one mesh,
+or a zip of one file for each part), STEP (exact, named, coloured).
 
 Looking back in history is per part: `roll: {part, count}` builds the first
 `count` features of that part and every other part in full.

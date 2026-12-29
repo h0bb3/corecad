@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `ed56a2cb3e`
+`main` is what is published. The page is build `ad3169db91`
 (`src/version.js` names the build).
 
 What it does:
@@ -69,7 +69,7 @@ What it does:
   They follow their part and face when the model changes, say when what they
   marked is gone, and are kept in the project and in shared files.
 - **Colours** for parts and for single faces. **Export** as 3MF (an object
-  for each part), STL and STEP, of everything or of one part. Project files,
+  for each part), GLB for 3D viewers, STL and STEP, of everything or of one part. Project files,
   and an autosave in the browser.
 - **Drawings** for the workshop: views of a part on a sheet at a scale,
   hidden edges and centre lines, sizes measured from the model that follow
@@ -2793,3 +2793,16 @@ The history tests check branches and ID counters. The bridge test changes
 a plate over MCP, checks the button at phone and desktop sizes and counts
 one autosave and one rebuild for the jump. The secondary browser test
 covers manual changes and pauses between commands.
+
+## GLB for 3D viewers (2026-12-29)
+
+**Export → GLB** and `export { format: "glb" }` write one binary glTF 2.0
+file. Each visible part has a named node in the assembled pose. The same
+selection as 3MF applies, including linked copies, groups and painted faces.
+The mesh uses metres and Y up. Each colour has a material, and separate
+face normals keep sharp edges. This is a static model without joint animation
+or modelling history.
+
+The export tests read the bytes back in JavaScript and Python, including
+the signed volume, bounds, normals, materials and large indices. The MCP
+test also reads a private file made by a local cloud tab.

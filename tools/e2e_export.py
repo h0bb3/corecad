@@ -1,4 +1,4 @@
-"""Colours, and what a slicer gets: 3MF with an object for each part, STL for each part, STEP.
+"""Coloured GLB for viewers, 3MF with an object for each part, STL for each part, STEP.
 
 Run with: python tools/e2e_export.py. Colours are given with the mouse and through commands; the
 exported files are read back with Python's own zip and XML readers, not with the page's.
@@ -66,6 +66,59 @@ def volume(o):
 
 def box(points):
     return [[round(min(p[i] for p in points), 2) for i in range(3)], [round(max(p[i] for p in points), 2) for i in range(3)]]
+
+
+def read_glb(data):
+    """Read GLB 2.0 independently. Keep Y up, scale metres to mm for box and volume."""
+    magic, version, size, n, kind = struct.unpack_from('<4sIII4s', data)
+    assert (magic, version, size, kind) == (b'glTF', 2, len(data), b'JSON') and n % 4 == 0
+    doc = json.loads(data[20:20+n])
+    length, kind = struct.unpack_from('<I4s', data, 20+n)
+    binary = memoryview(data)[28+n:]
+    assert kind == b'BIN\0' and length == len(binary) and length % 4 == 0
+    assert doc['asset']['version'] == '2.0' and doc['buffers'] == [{'byteLength': length}]
+
+    def read(index, vector):
+        acc = doc['accessors'][index]
+        view = doc['bufferViews'][acc['bufferView']]
+        assert view['buffer'] == 0 and view['byteOffset'] % 4 == 0
+        assert acc['type'] == ('VEC3' if vector else 'SCALAR')
+        fmt = ({5126: '<3f'} if vector else {5123: '<H', 5125: '<I'})[acc['componentType']]
+        start = view['byteOffset'] + acc.get('byteOffset', 0)
+        end = start + acc['count'] * struct.calcsize(fmt)
+        assert end <= view['byteOffset'] + view['byteLength'] <= length
+        return list(struct.iter_unpack(fmt, binary[start:end]))
+
+    def srgb(v):
+        assert 0 <= v <= 1
+        return round(255 * (12.92 * v if v <= .0031308 else 1.055 * v**(1/2.4) - .055))
+
+    result = []
+    for node_id in doc['scenes'][doc['scene']]['nodes']:
+        node = doc['nodes'][node_id]
+        vertices, triangles, painted = {}, [], []
+        for prim in doc['meshes'][node['mesh']]['primitives']:
+            assert prim.get('mode', 4) == 4
+            attr = prim['attributes']
+            points = read(attr['POSITION'], True)
+            pos = doc['accessors'][attr['POSITION']]
+            assert pos['min'] == list(map(min, zip(*points))) and pos['max'] == list(map(max, zip(*points)))
+            normals = read(attr['NORMAL'], True)
+            assert len(normals) == len(points) and all(abs(math.hypot(*v) - 1) < 1e-6 for v in normals)
+            pbr = doc['materials'][prim['material']]['pbrMetallicRoughness']
+            r, g, b, a = pbr['baseColorFactor']
+            assert a == 1 and pbr['metallicFactor'] == 0 and 0 <= pbr['roughnessFactor'] <= 1
+            color = '#%02X%02X%02X' % (srgb(r), srgb(g), srgb(b))
+            # Merge the two sides of each sharp edge by position to test closure.
+            indices = [vertices.setdefault(tuple(round(x * 1000, 5) for x in points[i]), len(vertices))
+                       for i, in read(prim['indices'], False)]
+            assert indices and len(indices) % 3 == 0
+            triangles.extend(zip(indices[::3], indices[1::3], indices[2::3]))
+            painted.extend([color] * (len(indices) // 3))
+        assert triangles and closed(triangles), node['name']
+        result.append(dict(name=node['name'], vertices=list(vertices), triangles=triangles, painted=painted))
+    assert result
+    return result
 
 
 def read_stl(data):
@@ -221,6 +274,19 @@ def run(p, url='index.html?test=1'):
     assert paint(post) == {'#F2F2EE': 2} and paint(post2) == {'#F2F2EE': 2}, 'the painted top of the post, on the original and on its linked copy: %s %s' % (paint(post), paint(post2))
     step('3MF: %d objects, named and coloured, closed, where they stand; %d painted triangles' % (len(objects), sum(sum(paint(o).values()) for o in objects)))
 
+    # Compare every material count and signed volume with the independent 3MF reader.
+    glb = call('export', format='glb')
+    raw_glb = base64.b64decode(glb['base64'])
+    assert glb['filename'] == 'Fixture.glb' and glb['bytes'] == len(raw_glb)
+    models = read_glb(raw_glb)
+    assert [o['name'] for o in models] == ['Plate', 'Post', 'Post 2']
+    for model, original in zip(models, objects):
+        assert sorted(model['painted']) == sorted(c or original['color'] for c in original['painted'])
+        assert abs(volume(model) - volume(original)) < 0.1
+    assert box(models[2]['vertices']) == [[50, 0, -50], [70, 30, -30]]
+    fails('export', 'shows no solid', format='glb', part='Ball')
+    step('GLB matches 3MF names, colours and volumes, with Y up')
+
     # ---- STL: one file for each part; STEP
     z = call('export', format='stl', per_part=True)
     assert z['zip'] and z['filename'] == 'Fixture STL.zip'
@@ -316,11 +382,21 @@ def run(p, url='index.html?test=1'):
         p.js('document.querySelector(\'[data-action="export-menu"]\').scrollIntoView({ inline: "center", block: "nearest" })')
         p.click('[data-action="export-menu"]')
         assert all(p.js('[...document.querySelectorAll("#modal-root button")].map(e => !!e.title)'))
-        assert p.js('[...document.querySelectorAll("#modal-root .panel-actions button")].map(e => e.textContent.trim())') == ['Cancel', 'PNG', 'STL', 'STEP', '3MF']
+        assert p.js('[...document.querySelectorAll("#modal-root .panel-actions button")].map(e => e.textContent.trim())') == ['Cancel', 'PNG', 'GLB', 'STL', 'STEP', '3MF']
         p.click(f'[data-modal="{kind}"]')
         p.wait(f'window.__lastExport?.format === {json.dumps(kind)}', timeout=60)
         return p.js('window.__lastExport')
 
+    assert export('glb')['name'] == 'Fixture.glb'
+    assert wait_file('Fixture.glb') == raw_glb
+    p.click('[data-part="o3"]')
+    p.click('[data-action="export-part"]')
+    p.click('[data-modal="glb"]')
+    chosen, = read_glb(wait_file('Fixture - Post.glb'))
+    assert chosen['name'] == 'Post' and box(chosen['vertices']) == [[50, 0, -10], [70, 30, 10]]
+    saved = call('export', format='glb', part='Plate', download=True)
+    assert saved['downloaded'] and saved['filename'] == 'Fixture - Plate.glb'
+    assert read_glb(wait_file(saved['filename'])) == [models[0]]
     assert export('3mf')['name'] == 'Fixture.3mf'
     assert export('stl')['name'] == 'Fixture STL.zip'
     assert export('step')['name'] == 'Fixture.step'
@@ -340,7 +416,7 @@ def run(p, url='index.html?test=1'):
     p.js('window.__lastExport = null')
     p.click('[data-action="export-part"]')
     assert p.js('document.getElementById("export-only").checked') is True
-    assert '(3MF, STL, STEP)' in p.js('document.querySelector("#modal-root .panel-body").textContent')
+    assert '(3MF, GLB, STL, STEP)' in p.js('document.querySelector("#modal-root .panel-body").textContent')
     p.click('[data-modal="png"]')
     p.wait('window.__lastExport?.format === "png"', timeout=30)
     assert p.js('window.__lastExport.name') == 'Fixture.png', p.js('window.__lastExport')
@@ -388,7 +464,7 @@ def run(p, url='index.html?test=1'):
         assert p.js('document.querySelector(".export-drawing").getBoundingClientRect().bottom <= document.querySelector("#export-only").getBoundingClientRect().top')
         for row in ['.export-drawing', '#modal-root .panel-actions']:
             boxes = p.js(f'[...document.querySelectorAll("{row} button")].map(b => b.getBoundingClientRect().toJSON())')
-            assert len(boxes) == (3 if row == '.export-drawing' else 5)
+            assert len(boxes) == (3 if row == '.export-drawing' else 6)
             assert all(0 <= b['left'] < b['right'] <= w and 0 <= b['top'] < b['bottom'] <= h and abs(b['top'] - boxes[0]['top']) < 2 for b in boxes), boxes
         p.screenshot(ROOT / '.scratch' / f'e2e-drawing-export-{w}x{h}.png')
         p.click(f'[data-modal="sheet-{kind}"]')
@@ -447,7 +523,7 @@ def run(p, url='index.html?test=1'):
         call('edit_part', part='o3', hidden=True)
         call('edit_part', part=twin, hidden=True)
     assert export('stl')['name'] == 'Fixture.stl', 'a single part is a plain STL file'
-    step('Export: 3MF, STL for each part in a zip, a plain STL for one part, STEP, PNG (3D view & drawing), responsive dialog')
+    step('Export: GLB, 3MF, STL for each part in a zip, a plain STL for one part, STEP, PNG (3D view & drawing), responsive dialog')
 
     # ---- colours are part of the project
     p.goto(url)

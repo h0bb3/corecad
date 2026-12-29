@@ -1298,6 +1298,11 @@ await corecad.run('export', { format: 'dxf', drawing: 'd1', sheet: 1, download: 
   be seen is an object of its own, with the part's name and colour, where it
   stands; painted faces are painted triangles. Tools that were used up and
   hidden parts are left out.
+- `export { format: "glb" }` returns binary glTF 2.0 as base64 for Blender
+  and 3D viewers. Each visible part is a named mesh node in its assembled
+  position, in metres with Y up. Part colours and painted faces become
+  materials. Use `download: true` for a browser download or, while away,
+  a private `fileId`. MCP requires this above 64 KiB.
 - `export { format: "stl" }` is one mesh of everything, because an STL file
   cannot tell objects apart; `per_part: true` gives a zip with one STL for
   each part instead.
@@ -1373,7 +1378,7 @@ Arguments in brackets are optional.
 | `delete_part` | [part], [with_dependents] | Deletes a part with its history and what is under it. |
 | `undo`, `redo` | - | As the buttons. |
 | `cancel_edit` | - | Closes a sketch or dialog that is open in the page, discarding. |
-| `export` | [format], [drawing], [sheet], [part], [per_part], [face], [sketch], [section], [download] | 3MF, STL or STEP, a drawing as PDF or one sheet as DXF/SVG, a flat face, sketch or section as 1:1 mm DXF (R12, `OUTER`/`HOLES` layers) or SVG. |
+| `export` | [format], [drawing], [sheet], [part], [per_part], [face], [sketch], [section], [download] | 3MF, GLB, STL or STEP, a drawing as PDF or one sheet as DXF/SVG, a flat face, sketch or section as 1:1 mm DXF (R12, `OUTER`/`HOLES` layers) or SVG. |
 | `screenshot` | [max], [dimensions], [drawing], [sheet] | The 3D view as it stands, as a PNG data URL, with the driving numbers on it if asked; or a sheet of a drawing. |
 | `set_view` | [view], [fit] | Turns the camera to a standard view and fits the model. |
 | `inspect_section` | [plane], [at], [flip] | Measures the [cross section](#looking-inside) of visible solids, including holes, without changing the view. |

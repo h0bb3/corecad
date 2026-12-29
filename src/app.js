@@ -3342,7 +3342,7 @@ function renderColourPanel() {
       ([hex, name]) => `<button class="swatch-button${current === hex ? ' on' : ''}" data-colour="${hex}" style="--c:${hex}" title="${name}"></button>`
     ).join('')}</div><label class="field"><span>Another colour</span><input type="color" id="colour-custom" value="${
       current || '#bac8ca'
-    }" title="Any colour: choose it here"></label><button data-colour="" title="Take the colour away again">No colour</button><p>Click a face to give it a colour of its own (Shift-click for several); with no face selected the whole part is coloured. Colours go into 3MF and STEP files.</p></div><div class="panel-actions"><button class="primary" data-action="close-panel" title="Close this panel · Esc">Done</button></div>`;
+    }" title="Any colour: choose it here"></label><button data-colour="" title="Take the colour away again">No colour</button><p>Click a face to give it a colour of its own (Shift-click for several); with no face selected the whole part is coloured. 3MF and GLB keep part and face colours. STEP keeps part colours.</p></div><div class="panel-actions"><button class="primary" data-action="close-panel" title="Close this panel · Esc">Done</button></div>`;
   id('panel').hidden = false;
   id('colour-custom').addEventListener('change', (e) => applyColour(e.target.value));
 }
@@ -3736,7 +3736,7 @@ function renderFeatureActions() {
         : ''
     }<button data-action="rename-part" title="Its name, and what it is, what it is for and why it is made so: what an agent reads before it changes it">Describe</button>${
       p.link ? '' : '<button data-action="new-drawing" title="A drawing of this part for the workshop: views, sizes and a title block, to print as PDF">Drawing</button>'
-    }<button data-action="export-part" title="Export this part alone, with what stands under it: 3MF, STL or STEP">Export</button>${
+    }<button data-action="export-part" title="Export this part alone, with what stands under it: 3MF, GLB, STL or STEP">Export</button>${
       t2d.kind === 'face' ? export2dButtons(t2d.label) : ''
     }${
       p.group ? '<button data-action="ungroup" title="Take the group away and leave what is in it where it is">Ungroup</button>' : ''
@@ -6766,11 +6766,11 @@ const actions = {
         `</div></div>`;
     showModal(
       'Export',
-      drawingFiles + '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p><b>PNG</b> saves ' +
+      drawingFiles + '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>GLB</b> keeps part names, colours and painted faces for Blender and 3D viewers (glTF 2.0).</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p><b>PNG</b> saves ' +
         (sheetLabel
           ? `the whole sheet of the open drawing (${esc(sheetLabel)}) as an image.`
           : `the current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''} as an image, just as it stands on screen.`) +
-        '</p><p>Hidden parts are left out of 3MF, STL and STEP.' +
+        '</p><p>Hidden parts are left out of 3MF, GLB, STL and STEP.' +
         (aloneName ? ` That only ${esc(aloneName)} is shown now leaves nothing out of them.` : '') +
         '</p>' +
         (editor || draft || mover ? '' : `<div class="export-bom">
@@ -6782,7 +6782,7 @@ const actions = {
           sheetLabel
             ? `Save ${esc(sheetLabel)} as a PNG image`
             : 'Save the current 3D view as a PNG image (camera, theme, Section, X-ray, Show alone and Dimensions)'
-        }">PNG</button><button data-modal="stl" title="A binary STL mesh; with several parts, one for each in a .zip">STL</button><button data-modal="step" title="Exact solids as STEP, named and coloured">STEP</button><button class="primary" data-modal="3mf" title="For slicers: every part an object of its own, with its name and colours">3MF</button>`,
+        }">PNG</button><button data-modal="glb" title="Binary glTF 2.0 with named parts and painted faces, in metres with Y up">GLB</button><button data-modal="stl" title="A binary STL mesh; with several parts, one for each in a .zip">STL</button><button data-modal="step" title="Exact solids as STEP, named and coloured">STEP</button><button class="primary" data-modal="3mf" title="For slicers: every part an object of its own, with its name and colours">3MF</button>`,
       (a) => {
         if (a === 'bom') return openBom();
         const only = id('export-only')?.checked ? id('export-only').value : null;
@@ -6798,9 +6798,9 @@ const actions = {
         'beforebegin',
         check(
           'export-only',
-          `Only the selected part: ${p.name} (3MF, STL, STEP)`,
+          `Only the selected part: ${p.name} (3MF, GLB, STL, STEP)`,
           onlySelected,
-          'Export this part and what stands under it as 3MF, STL or STEP. PNG always saves the current view.'
+          'Export this part and what stands under it as 3MF, GLB, STL or STEP. PNG always saves the current view.'
         )
       );
       id('export-only').value = p.id;

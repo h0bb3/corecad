@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
+from e2e_export import read_glb, volume as mesh_volume, box as mesh_box  # noqa: E402
 
 COMMANDS = ('get_state get_selection measure check_interference check_clearance check_thickness check_draft recommend_orientation inspect_holes center_of_mass get_bom get_document load_document new_document edit_document set_number get_sketch list_faces list_edges '
             'add_sketch add_to_sketch set_dimension add_dimension add_constraint remove_from_sketch '
@@ -144,6 +145,14 @@ def run(p, url='index.html?test=1'):
     body = r['bodies'][0]['id']
     assert r['bodies'][0]['box'] == [[0, 0, 0], [60, 40, 10]], r['bodies']
     step('a part, a sketch, a rectangle with its dimensions and a 10 mm extrusion: 24,000 mm3')
+
+    glb = call('export', format='glb', part='o1')
+    assert glb['filename'] == 'Command test - Part 1.glb' and glb['bytes'] < 65536
+    model, = read_glb(base64.b64decode(glb['base64']))
+    assert model['name'] == 'Part 1' and set(model['painted']) == {'#BAC8CA'}
+    assert mesh_box(model['vertices']) == [[0, 0, -40], [60, 10, 0]]
+    near(mesh_volume(model), 24000, 0.01, 'GLB in metres')
+    step('GLB by part id, neutral material, Y up, closed and at scale')
 
     # ---- faces and edges by description
     faces = call('list_faces')[0]['faces']
