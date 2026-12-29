@@ -46,6 +46,9 @@ def run(p, base, part):
     put_away = lambda key: p.js(f"document.getElementById({json.dumps(key)}).closest('.field').hidden")
     look = lambda: p.js(LOOK)
 
+    if base:    # the published page: not counted as a visit
+        p.call('Page.addScriptToEvaluateOnNewDocument', source='try { localStorage.setItem("skipgc", "t"); } catch {}')
+
     def device(w, h, touch):
         p.call('Emulation.setDeviceMetricsOverride', width=w, height=h, deviceScaleFactor=1, mobile=touch)
         p.call('Emulation.setTouchEmulationEnabled', enabled=touch, **({'maxTouchPoints': 5} if touch else {}))
