@@ -239,7 +239,7 @@ def run(p, base, part):
         ready()
         got = [float(val('hole-x')), float(val('hole-y'))]
         assert abs(got[0] - 9) <= 1 and abs(got[1]) <= 1, ('a hole beside the hole, where the tap was', got)
-        assert 'touch' not in p.js("document.getElementById('preview-state').textContent"), p.js("document.getElementById('preview-state').textContent")
+        assert p.js("document.getElementById('preview-error').hidden"), p.js("document.getElementById('preview-error').textContent")
 
         # Fit, asked for while the sheet is open, keeps the model over it; the bar of Section too
         js_click('[data-action="fit"]')
@@ -338,8 +338,52 @@ def run(p, base, part):
         time.sleep(.3)
         assert float(val('move-z')) == 0, ('back where the finger began: the part too', val('move-z'))
         assert camera() == held, 'and the camera has not followed the part'
+        # a bar that comes while the part is placed takes room: the arrows stay clear of it
+        js_click('#section')
+        p.wait('!document.getElementById("sectionbar").hidden', timeout=10)
+        time.sleep(.5)
+        got = look()
+        assert got['top'] >= got['under'] - 1 and got['bottom'] <= got['panel']['top'] + 1, ('the part under the bar of Section, over the sheet', got)
+        tip = min(min(a['a'][1], a['b'][1]) for a in p.js('corecad.arrows'))
+        assert tip >= got['under'] + p.rect('#viewport')[1] - 1, ('the arrows are under the bar too', tip, got)
+        js_click('#section')
+        p.wait('document.getElementById("sectionbar").hidden', timeout=10)
         press('[data-action="cancel-move"]')
         closed()
+        time.sleep(.3)
+        assert camera() == fitted, 'the camera from before Move'
+
+        # a part made larger in its panel stays in sight: it was not looked at close when the sheet opened
+        js_click('#browser-content [data-feature]')
+        js_click('[data-action="edit-feature"]')
+        ready()
+        got = look()
+        assert got['bottom'] <= got['panel']['top'] + 1, got
+        press('#box-y')
+        p.type('200')
+        ready()
+        got = look()
+        assert got['bottom'] <= got['panel']['top'] + 1 and got['top'] >= got['under'] - 1 and got['left'] >= -1 and got['right'] <= got['w'] + 1, ('the larger plate over the sheet', got)
+        press('[data-action="cancel-feature"]')
+        closed()
+        time.sleep(.3)
+        assert camera() == fitted, 'the camera from before the edit'
+
+        # Show alone while a sheet is open: over the sheet, and Back to model gives the camera from before the sheet
+        press(*top(40, 30))
+        js_click('[data-action="colour"]')
+        p.wait('!document.getElementById("panel").hidden', timeout=10)
+        time.sleep(.4)
+        js_click('[data-action="alone"]')
+        p.wait('!!document.querySelector(\'[data-action="alone-off"]\')', timeout=10)
+        time.sleep(.5)
+        got = look()
+        assert got['bottom'] <= got['panel']['top'] + 1, ('alone, and over the sheet', got)
+        js_click('#panel .panel-actions button')
+        p.wait('document.getElementById("panel").hidden', timeout=10)
+        js_click('[data-action="alone-off"]')
+        time.sleep(.5)
+        assert camera() == fitted, 'Back to model: from where the model was seen before the sheet'
         print('PASS phone, the sheet and the others: a hole beside a hole, Fit, Section, Print bed, a check, a close camera, Move')
 
     if part in (None, 'low'):
@@ -384,6 +428,20 @@ def run(p, base, part):
         time.sleep(.3)
         got = chosen()
         assert got[0] == 'box-y' and got[1] < got[2] and got[2] - got[1] < got[3], ('a part of the value, as it was dragged over', got)
+        # a double click in a field that is entered selects the word under it
+        p.key('Tab')
+        press('#box-y')
+        assert chosen() == ['box-y', 0, 8, 8], chosen()
+        p.type('12+34+56')
+        p.key('Tab')
+        x, y, w, h = p.rect('#box-y')
+        at = p.js('''(() => { const e = document.getElementById('box-y'), c = document.createElement('canvas').getContext('2d'), st = getComputedStyle(e);
+          c.font = st.font; return parseFloat(st.paddingLeft) + parseFloat(st.borderLeftWidth) + c.measureText('12+3').width; })()''')
+        for count in (1, 2):
+            p.call('Input.dispatchMouseEvent', type='mousePressed', x=x + at, y=y + h / 2, button='left', buttons=1, clickCount=count)
+            p.call('Input.dispatchMouseEvent', type='mouseReleased', x=x + at, y=y + h / 2, button='left', buttons=0, clickCount=count)
+        time.sleep(.3)
+        assert chosen() == ['box-y', 3, 5, 8], ('the word under the pointer, not the whole value', chosen())
         press('[data-action="cancel-feature"]')
         closed()
         print('PASS desktop: the fields, the hole in the middle, the note; the panel and the camera as before')

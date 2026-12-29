@@ -414,9 +414,12 @@ function toast(message) {
 const smallView = matchMedia('(max-width: 760px), (max-height: 520px)');
 /** What a check says when it is turned on: `short` where the model needs the room. */
 const hint = (long, short) => toast(smallView.matches ? short : long);
+let handCamera = null; // the camera as a hand last left it
 const view = createViewport(id('viewport'), {
   // the view cube stands beside and over these, never under them (view/viewcube.js)
   over: () => [...id('viewport').querySelectorAll(':scope > :is(.viewbar, .sectionbar, .context-note, .panel, .example-note, .agent-line, .view-help, .sketch-numbers, .toast), :scope > .welcome > *')],
+  // turned, moved or zoomed by hand, the view cube included: the camera a phone's sheet leaves alone (keepClearOfPanel)
+  camera: () => (handCamera = view.view),
   // a finger is the mouse in a sketch, while moving a part, and on a handle; elsewhere it turns the model
   touchDraws: (p) => !!(editor || mover || overJoint(p) || overSectionArrow(p)),
   down: (p, e) => {
@@ -1094,50 +1097,78 @@ function frameUnderBars() {
 }
 /** Where a tool's panel is a sheet along the lower edge: a phone held upright (the same limits in style.css). */
 const sheetView = matchMedia('(max-width: 760px) and (min-height: 521px)');
-let panelCamera = null; // { before, after }: the camera as it would be without the sheet, and as it is over it (the same when nothing had to move)
+let panelCamera = null; // { before, after, close, room }: the camera without the sheet and the one over it (keepClearOfPanel)
+/** The room over the sheet, under the bars. */
+function roomOverPanel(panel) {
+  return { left: 6, right: view.vp.w - 6, top: freeOfBars().top, bottom: panel.offsetTop - 6 };
+}
+/** Where the model can reach down to in the picture: to a phone's open sheet, or the lower edge. */
+const overSheet = () => (!id('panel').hidden && sheetView.matches && !editor && !openSheet ? id('panel').offsetTop : view.vp.h);
+const inRoom = ([[x0, x1], [y0, y1]], r) => x0 >= r.left && x1 <= r.right && y0 >= r.top && y1 <= r.bottom;
+/** Whether the camera is close on a detail: the model reaches out of the picture. */
+function closeOn(camera) {
+  const all = cornersOf(shownBoxes());
+  return all.length > 0 && !inRoom(outlineOf(all, camera), { left: 0, right: view.vp.w, top: 0, bottom: view.vp.h });
+}
 /** The camera `before`, with what the panel works on in the room over its sheet; null when it can stay as it is. */
-function overPanel(before, panel) {
-  const { w, h } = view.vp,
-    room = { left: 6, right: w - 6, top: freeOfBars().top, bottom: panel.offsetTop - 6 },
-    all = cornersOf(shownBoxes()),
+function overPanel(before, room, close) {
+  const all = cornersOf(shownBoxes()),
     part = draft?.feature.part ?? mover?.id ?? null,
     own = part ? cornersOf(view.pickBodies.filter((b) => b.part === part).map((b) => (b.matrix ? Mat.box(b.matrix, b.bbox) : b.bbox))) : [],
-    made = !!draft?.newPart && own.length > 0; // a part that this panel makes: nobody has chosen how it is looked at
-  if (!all.length || room.bottom - room.top < 70) return null;
-  const inside = ([[x0, x1], [y0, y1]], r) => x0 >= r.left && x1 <= r.right && y0 >= r.top && y1 <= r.bottom,
-    close = !inside(outlineOf(all, before), { left: 0, right: w, top: 0, bottom: h }), // on a detail: the model reaches out of the picture
+    made = !!draft?.newPart && own.length > 0, // a part that this panel makes: nobody has chosen how it is looked at
     corners = close ? (made ? own : []) : all;
-  return !corners.length || inside(outlineOf(corners, before), room) ? null : frameWithin(corners, room, before);
+  if (!corners.length || room.bottom - room.top < 70) return null;
+  return inRoom(outlineOf(corners, before), room) ? null : frameWithin(corners, room, before);
 }
 /**
  * On a phone a tool's panel lies along the lower edge, and what it works on is framed in the room over it: a form
  * that covered the model hid what was typed and what was to be pointed at. Called when the panel comes, goes or
- * changes height, when a tool's preview is drawn again, and after the bars have placed the camera (underSheet).
- * The camera over the sheet is always made from the one without it (`before`), so nothing adds up, and it moves only
- * while it is where the page put it: turned or zoomed by hand it stays, also when nothing had to move at first. A
- * camera that is close on a detail is not taken further away for a part that was there already. Move frames once:
- * the part is then moved in the picture, not the picture after the part. `before` comes back when the panel closes,
- * unless somebody has moved the camera since.
+ * changes height, when a tool's preview is drawn again, after the bars have placed the camera (underSheet), and
+ * after each click and key, for what the page itself did to the camera then.
+ *
+ * `panelCamera` has the camera without the sheet (`before`) and the one over it (`after`). The one over it is always
+ * made from `before`, so a preview that grows adds nothing up. Whether `before` is close on a detail is seen once,
+ * when the sheet opens: such a camera is not taken further away for a part that was there already, and a part made
+ * larger in the panel must not look like one. When the camera is no longer `after`:
+ * - a hand has turned, moved or zoomed it (`handCamera`): it stays as it is, also when the sheet closes;
+ * - the page has turned it (a named view, Ortho): `before` is turned likewise;
+ * - the page has placed it (Show alone, a look at one thing): that is `before` now.
+ * Move frames once for the room it has: the part is then moved in the picture, not the picture after the part, and
+ * never while something on the model is held. `before` comes back when the panel closes.
  */
 function keepClearOfPanel() {
   const panel = id('panel'),
-    open = !panel.hidden && sheetView.matches && !editor && !openSheet;
+    open = !panel.hidden && sheetView.matches && !editor && !openSheet,
+    now = view.view,
+    mine = !!panelCamera && now === panelCamera.after,
+    alike = (k) => JSON.stringify(now[k]) === JSON.stringify(panelCamera.after[k]),
+    turned = panelCamera && !mine && now !== handCamera && ['target', 'dist', 'fov'].every(alike) ? { ...panelCamera.before, quat: now.quat, ortho: now.ortho } : null;
   id('viewport').style.setProperty('--panel', open ? `${panel.offsetHeight + 8}px` : '0px');
   if (!open) {
-    if (panelCamera && view.view === panelCamera.after) view.view = panelCamera.before;
+    if (mine) view.view = panelCamera.before;
+    else if (turned) view.view = turned;
     panelCamera = null;
     return;
   }
-  if (panelCamera && (view.view !== panelCamera.after || mover)) return;
+  if (panelCamera && !mine) {
+    if (now === handCamera) return;
+    panelCamera = turned ? { ...panelCamera, before: turned, after: now, room: '' } : null;
+  }
   // a hand on the model (an arrow of Move, a joint): what it holds must not move under it
   if (mover?.drag || jointDrag) return;
-  const before = panelCamera?.before ?? view.view,
-    framed = overPanel(before, panel) ?? before,
+  const room = roomOverPanel(panel),
+    key = JSON.stringify(room);
+  if (mover && panelCamera?.room === key) return;
+  const before = panelCamera?.before ?? now,
+    close = panelCamera?.close ?? closeOn(before),
+    framed = overPanel(before, room, close) ?? before,
     same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
   // the same picture is the same camera: the bars know theirs by which one it is
   view.view = panelCamera && same(framed, panelCamera.after) ? panelCamera.after : framed;
-  panelCamera = { before, after: view.view };
+  panelCamera = { before, after: view.view, close, room: key };
 }
+/** The camera as it would be with no sheet, for whoever keeps it to give it back later (Show alone). */
+const cameraWithoutSheet = () => (panelCamera && view.view === panelCamera.after ? panelCamera.before : view.view);
 /**
  * The bars of the checks, Print bed and Fit place the camera, and know by comparing whether it is still where they put
  * it. They do so with the sheet's framing taken off, and it is put on again over what they made of it: else each
@@ -1158,6 +1189,8 @@ function underSheet(place) {
 }
 new ResizeObserver(() => requestAnimationFrame(keepClearOfPanel)).observe(id('panel'));
 sheetView.addEventListener('change', keepClearOfPanel);
+// what a button or a key made of the camera (a named view, Show alone, a look at one hole) is seen when it has been done
+for (const type of ['click', 'keyup']) document.addEventListener(type, () => requestAnimationFrame(keepClearOfPanel), true);
 /** A deliberate Fit, also when the example opens. With Section alone the starter note
  * stays visible. Fit between the two and let subsequent checks return to this camera. */
 function fitModel() {
@@ -2139,31 +2172,38 @@ function frameHoles() {
       return b ? [{ a: in3d(h.local.a), b: in3d(h.local.b), r: h.local.r }] : [];
     });
   if (!at.length) return;
-  // on a small screen Done gives the camera from before back, also when opening the card did not move it
-  const before = barCamera ? (view.view === barCamera.after ? barCamera.before : null) : smallView.matches ? view.view : null;
-  if (section) {
-    const left = at.filter(({ a, b }) => keptOf(a, b, halfSpace(section))).length;
-    if (!left) {
-      setSection(null);
-      hint('Section is off: it had cut away what you chose.', 'Section is off');
-    } else if (left < at.length) hint(`Section hides ${at.length - left} of these ${at.length} holes. Whole shows them all.`, `Section hides ${at.length - left} of ${at.length}: Whole shows all`);
-  }
-  if (at.length === 1) view.view = { ...view.view, quat: lookAcross(view.view.quat, { pointA: at[0].a, pointB: at[0].b, distance: 1 }) };
-  const boxes = at.map(({ a, b, r }) => holeFocusBox(a, b, r)),
-    corners = at.flatMap(({ a, b }) => [a, b]);
-  view.fit(boxes);
-  besideCard('holesbar');
-  // the holes of a size may lie far apart: none of them stays behind the card
-  const bar = id('holesbar'),
-    { w, h } = view.vp,
-    right = bar.offsetLeft + bar.offsetWidth,
-    under = bar.offsetTop + bar.offsetHeight,
-    [[x0], [y0]] = outlineOf(corners, view.view);
-  if (x0 < right + 16 && y0 < under + 16) {
-    if (w - right > 200) view.view = frameWithin(corners, { left: right + 40, right: w - 40, top: bar.offsetTop + 30, bottom: h - 40 }, view.view);
-    else if (h - under > 100) view.view = frameWithin(corners, { left: 40, right: w - 40, top: under + 30, bottom: h - 30 }, view.view);
-  }
-  if (before) barCamera = { before, after: view.view, detail: true };
+  // it compares the camera with the one it left: with the sheet's framing taken off (underSheet)
+  underSheet(() => {
+    // on a small screen Done gives the camera from before back, also when opening the card did not move it
+    const before = barCamera ? (view.view === barCamera.after ? barCamera.before : null) : smallView.matches ? view.view : null;
+    if (section) {
+      const left = at.filter(({ a, b }) => keptOf(a, b, halfSpace(section))).length;
+      if (!left) {
+        setSection(null);
+        hint('Section is off: it had cut away what you chose.', 'Section is off');
+      } else if (left < at.length) hint(`Section hides ${at.length - left} of these ${at.length} holes. Whole shows them all.`, `Section hides ${at.length - left} of ${at.length}: Whole shows all`);
+    }
+    if (at.length === 1) view.view = { ...view.view, quat: lookAcross(view.view.quat, { pointA: at[0].a, pointB: at[0].b, distance: 1 }) };
+    const boxes = at.map(({ a, b, r }) => holeFocusBox(a, b, r)),
+      corners = at.flatMap(({ a, b }) => [a, b]);
+    view.fit(boxes);
+    besideCard('holesbar');
+    // the holes of a size may lie far apart: none of them stays behind the card
+    const bar = id('holesbar'),
+      w = view.vp.w,
+      h = overSheet(), // a phone's open sheet is the lower edge
+      right = bar.offsetLeft + bar.offsetWidth,
+      under = bar.offsetTop + bar.offsetHeight,
+      [[x0], [y0]] = outlineOf(corners, view.view);
+    if (x0 < right + 16 && y0 < under + 16) {
+      if (w - right > 200) view.view = frameWithin(corners, { left: right + 40, right: w - 40, top: bar.offsetTop + 30, bottom: h - 40 }, view.view);
+      else if (h - under > 100) view.view = frameWithin(corners, { left: 40, right: w - 40, top: under + 30, bottom: h - 30 }, view.view);
+    }
+    // nor behind a phone's open sheet
+    if (h < view.vp.h && h - under > 100 && outlineOf(corners, view.view)[1][1] > h - 20)
+      view.view = frameWithin(corners, { left: 40, right: w - 40, top: under + 30, bottom: h - 30 }, view.view);
+    if (before) barCamera = { before, after: view.view, detail: true };
+  });
 }
 /** The card of Holes: each size once, and under the one that is chosen its holes. */
 function renderHolesBar() {
@@ -2394,7 +2434,7 @@ function setAlone(pid) {
     refreshScene();
     return;
   }
-  alone = { part: pid, opened: store.state.opened, known: new Set(d.parts.map((p) => p.id)), camera: was?.camera ?? view.view, section: was?.section ?? null };
+  alone = { part: pid, opened: store.state.opened, known: new Set(d.parts.map((p) => p.id)), camera: was?.camera ?? cameraWithoutSheet(), section: was?.section ?? null };
   if (!shownScene(store.state.build?.bodies ?? [], d).length) {
     alone = was;
     toast(store.state.busy ? 'The model is still being built.' : `${partById(d, pid)?.name ?? 'This part'} has no solid to show.`);
@@ -3596,8 +3636,9 @@ function modelClick(p, e) {
     }
   }
   const hit = view.pick(...p, pickFilter(), e.altKey, seatCam);
-  // the camera of the click, for what is later made where it was (holeAt); a headset's seat has none of the page's
-  if (hit) hit.cam = seatCam ? null : view.view;
+  // the picture of the click, for what is later made where it was (holeAt): the camera may be turned, the phone too,
+  // and Hole pressed with a mouse after a finger chose the face; a headset's seat has none of the page's
+  if (hit) hit.cam = seatCam ? null : { view: view.view, vp: { ...view.vp }, finger: byFinger };
   if (draft && ['fillet', 'chamfer'].includes(draft.feature.type) && hit?.type === 'edge') {
     toggleEdge(hit);
     return;
@@ -5055,16 +5096,29 @@ document.addEventListener('focusin', (e) => {
 // It is selected when the press ends (the click), and only if the press itself selected nothing: selecting at the
 // focus would make a drag over a part of the value a drag of the whole text. A press in a field that has the focus
 // already puts the caret as usual.
-let freshField = null;
+let freshField = null,
+  wholeField = null; // the field whose value the last click selected
 const sizeField = (el) => (el instanceof HTMLInputElement && el.matches('.input-unit > input') && !el.readOnly ? el : null);
 document.addEventListener('pointerdown', (e) => (freshField = document.activeElement === e.target ? null : sizeField(e.target)), true);
+// the second press of a double click selects a word, which a press on selected text does not do: it would drag the text
+document.addEventListener(
+  'mousedown',
+  (e) => {
+    if (e.detail > 1 && wholeField && wholeField === e.target) wholeField.setSelectionRange(0, 0);
+    wholeField = null;
+  },
+  true,
+);
 document.addEventListener('keydown', () => (freshField = null), true);
 document.addEventListener(
   'click',
   (e) => {
     const field = freshField;
     freshField = null;
-    if (field && field === e.target && document.activeElement === field && field.selectionStart === field.selectionEnd) field.select();
+    if (field && field === e.target && document.activeElement === field && field.selectionStart === field.selectionEnd) {
+      field.select();
+      wholeField = field;
+    }
   },
   true,
 );
@@ -5855,8 +5909,8 @@ function onDrawnFace(mesh, face, p) {
  * Where a hole goes for a click on a flat face, in the face's frame: [u, v]. A hand is no more exact than a few pixels,
  * so the place is a round number of what those pixels are in mm (0.1175 said nothing), and a click close to the middle
  * of the face is the middle, where the middle is on the face (not in a hole through it, or beside an L). The pixels
- * are those of the camera the click was made with (`hit.cam`, modelClick), which may have been turned before Hole was
- * pressed. A click from a headset's seat has no such camera and stays where it was, and a hole without a click (a
+ * are those of the picture the click was made in (`hit.cam`, modelClick: its camera, its size, and whether it was a
+ * finger), which may all be other when Hole is pressed. A click from a headset's seat has no such camera and stays where it was, and a hole without a click (a
  * face chosen by an agent) is in the middle. Typing in the fields is still exact.
  */
 function holeAt(b, hit, frame) {
@@ -5865,10 +5919,10 @@ function holeAt(b, hit, frame) {
     local = (p, step = 0.0001) => toLocal(frame, p).slice(0, 2).map((v) => +(Math.round(v / step) * step).toFixed(4) || 0);
   if (!hit.point) return local(middle);
   if (!cam) return local(hit.point);
-  const px = (p) => VM.project(cam, view.vp, b.matrix ? Mat.point(b.matrix, p) : p),
+  const px = (p) => VM.project(cam.view, cam.vp, b.matrix ? Mat.point(b.matrix, p) : p),
     apart = (p, q) => Math.hypot(px(p)[0] - px(q)[0], px(p)[1] - px(q)[1]),
     along = (axis) => hit.point.map((c, i) => c + axis[i]);
-  if (apart(hit.point, middle) <= (byFinger ? 22 : 12) && onDrawnFace(b.mesh, hit.face, middle)) return local(middle);
+  if (apart(hit.point, middle) <= (cam.finger ? 22 : 12) && onDrawnFace(b.mesh, hit.face, middle)) return local(middle);
   // how many pixels a millimetre is along the face, where it is seen at its largest
   const perMm = Math.max(apart(hit.point, along(frame.x)), apart(hit.point, along(frame.y)));
   return local(hit.point, HOLE_STEPS.find((s) => s * perMm <= 4));

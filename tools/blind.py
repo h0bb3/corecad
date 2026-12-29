@@ -26,17 +26,19 @@ this file: say so in the brief, and start it in a folder outside the repository 
     python blind.py stop NAME
 
 X and Y are pixels in the screenshot last shown (a phone's are twice its CSS pixels). The address defaults to the
-published page. Each start has a fresh profile, so the page opens as on a first visit. The pictures of a new project
+published page. Each start has a fresh profile, so the page opens as on a first visit, and stop removes it. The pictures of a new project
 show that tab's private MCP address: keep them out of reports. Without a GPU for headless Chrome the default flags
 draw WebGL in software; CHROME_FLAGS replaces them.
 """
-import json, os, shutil, signal, socket, subprocess, sys, time, urllib.request
+import json, os, shutil, tempfile, signal, socket, subprocess, sys, time, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-# What it writes (profiles, screenshots, logs): in the project's .scratch, or beside the file where it was copied to.
-WORK = HERE.parent / '.scratch' / 'blind' if (HERE.parent / 'index.html').exists() else HERE
+# What it writes (profiles, screenshots, logs): beside the file where it was copied to for a reviewer, and never in
+# the project. A browser's profile holds links out of its folder and the tab's private MCP address, and the relay's
+# cloud refuses a checkout with such things in it (bridge: guardRoot). BLIND_DIR names another place.
+WORK = Path(os.environ.get('BLIND_DIR') or (Path(tempfile.gettempdir()) / f'corecad-blind-{os.getuid() if hasattr(os, "getuid") else 0}' if (HERE.parent / 'index.html').exists() else HERE))
 from browser import Page, Socket, chrome_path  # noqa: E402
 
 DEVICES = {'phone': dict(size=(390, 844), scale=2, touch=True), 'desktop': dict(size=(1280, 800), scale=1, touch=False)}
@@ -277,7 +279,11 @@ def ours(pid, name):
             words = subprocess.run(['ps', '-p', str(pid), '-o', 'command='], capture_output=True, text=True, timeout=5).stdout.split()
         except (OSError, subprocess.SubprocessError):
             return False
-    return '_serve' in words and name in words and any(w.endswith('blind.py') for w in words)
+    try:
+        this = any(w.endswith('.py') and Path(w).resolve() == Path(__file__).resolve() for w in words)
+    except OSError:
+        this = False
+    return this and '_serve' in words and name in words
 
 
 def stop(name):
@@ -291,6 +297,8 @@ def stop(name):
         pass
     for f in (pid, WORK / 'run' / name / 'port'):
         f.unlink(missing_ok=True)
+    # the profile goes with the device: what was saved from the page (run/NAME/downloads) stays for the reviewer
+    shutil.rmtree(WORK / 'run' / name / 'profile', ignore_errors=True)
 
 
 if __name__ == '__main__':
