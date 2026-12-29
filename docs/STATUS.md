@@ -2893,6 +2893,15 @@ Show alone and the look at a hole; all but one are mended and held by the suite.
 a projection or a named view chosen while both Move and one hole of Holes are open
 leaves the camera on the hole when both are closed.
 
+Two more fresh reviewers then did the same three things on the published page. The
+phone needed 24 actions instead of 34 (the box with its hole 12 instead of 21) and met
+nothing worse than a moment's doubt; the desktop 21 instead of 25. Both got the hole
+at 0, 0 from one press, changed the 5 to a 10 with a press and the number, saw no depth
+beside "Through all", and found Dimensions from the note. New from them, and left: a
+number typed into the model is dropped by a tap beside it; the note on a chosen face
+keeps the old size after the part is changed; Hole says "1 feature needs attention"
+before a face is chosen.
+
 `tools/e2e_byhand.py` makes the box and the hole as they did, with fingers at
 390 × 844 and with the mouse, sees that a window of 844 × 390 keeps the panel at the
 side, and holds what a review of the sheet found. `tools/blind.py` is the device of the
