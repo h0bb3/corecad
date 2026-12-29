@@ -2844,3 +2844,45 @@ test also reads a private file made by a local cloud tab.
 `tools/e2e_viewcube.py` clicks, drags, pinches and double-clicks the cube with a mouse
 and with fingers at the three window sizes, interrupts it, and reads the tones of a pale
 plate in both themes.
+
+## A first visit by hand, tried blind (2026-12-29)
+
+Two fresh reviewers who had seen neither the code nor the documentation (t1499), one
+on a phone of 390 px with fingers only and one on a desktop, were given the published
+page, screenshots and a hand, and three things to do: a box of 60 × 40 × 20 mm with a
+10 mm hole through the middle of its top, that model as an STL file, and the box made
+80 mm long. Both did all three, the phone in 34 actions and the desktop in 26. Nothing
+stopped them; three things on the phone cost several wrong tries. The five worst are
+mended:
+
+- **The numbers on a chosen face looked like fields.** A tap on one only chose the
+  edge under it, and nothing said that sizes are changed under Dimensions. The note
+  on a chosen face or edge now ends with "Dimensions changes sizes." until Dimensions
+  is on.
+- **On a phone the form of Box and of Hole covered the model**, so neither the
+  preview nor the face that was to be tapped was seen. A tool's panel is now a sheet
+  along the lower edge of an upright phone, its fields two abreast, and the model is
+  framed in the room over it. The camera from before comes back when the sheet
+  closes, unless it was moved by hand. A low window keeps the panel at the side.
+- **Replacing a 5 by a 10 took five actions with a finger.** A size field now has its
+  value selected by the tap or click that enters it, as after Tab. A second press puts
+  the caret.
+- **A hole placed by a click stood at 0.1175, −0.1922.** A click close to the middle
+  of a face is the middle, and any other click is a round number of what a few pixels
+  are at that zoom. What is typed is exact, as before.
+- **"Through all" left a depth of 10 mm on show**, on a box of 20. The depth, and the
+  distance of an extrusion through all, is put away with its label while it is not used.
+
+Found and left as it is, in the order the reviewers ranked it: the hole is away from
+the preview while the box under it is edited, with nothing saying that it comes back;
+the start screen of a new project says more of the agent than of Box and Sketch; the
+part "Box 1" and its step "Box1" read alike; Export is off the screen on a phone until
+the bar is pushed sideways; in Dimensions a measured 60 stands beside the 60 that can
+be typed over; a number typed into the model has no visible button for Enter; the
+STL button stands apart from what is said of STL; the file is "Untitled.stl" without
+being asked for a name; a warning comes while a value is still being typed.
+
+`tools/e2e_byhand.py` makes the box and the hole as they did, with fingers at
+390 × 844 and 844 × 390 and with the mouse. `tools/blind.py` is the device of the
+round: a browser with a fresh profile that answers each tap or click with a
+screenshot and the words under the point, for a reviewer who is to see nothing else.

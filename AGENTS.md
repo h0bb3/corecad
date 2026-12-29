@@ -23,6 +23,15 @@ This describes the existing routine. It grants no permission of its own, and an 
 
   Ask the ringmaster once, with the context needed to decide.
 
+## Tools by hand, and on a phone (t1499)
+
+- On a phone held upright (`sheetView` in `src/app.js`, `(max-width: 760px) and (min-height: 521px)`, the same in `style.css`) `#panel` is a sheet along the lower edge, and `keepClearOfPanel()` frames what is shown in the room over it. It runs when the panel comes, goes or changes height (its ResizeObserver) and at the end of `refreshScene()`. It moves the camera only while the camera is the one it set (`panelCamera`, compared by identity, as `barCamera`), never closer, and leaves a camera that is close on a detail unless the panel makes the part (`draft.newPart`). The camera from before comes back when the panel closes, unless somebody moved it. `--panel` on `#viewport` is the sheet's height, and `.toast` stands over it. A low window keeps the panel at the side. The sheet's rules are written `.panel > …` to win over the rules for dialogs later in the file.
+- A size field (`.input-unit > input`) has its value selected when it takes the focus. The press that gave the focus also puts the caret, so the click selects again unless that press selected something itself. A press in a field that has the focus already puts the caret. Do not give such a field the focus again after a redraw without putting its caret back: the focus alone selects everything, and the next key would replace the value.
+- `holeAt()` places a hole for a click: the middle of the face within 12 px of it (22 px for a finger), else the click rounded to the largest of `HOLE_STEPS` that is at most 4 px in the picture. Typed values stay exact. A click from a headset's seat has another camera and is not rounded. This is help with pointing, not a command.
+- `unused()` puts away a size that "Through all" replaces, with its label, and disables it as before.
+- The note on one chosen face or edge ends with `SIZES_IN` while Dimensions is off and the body is not a linked copy. The Dimensions button writes the note again. `tools/e2e_example.py` reads these words too.
+- Test with `python tools/e2e_byhand.py` (its `--part`s can run at the same time). `tools/blind.py` is the device for a blind round: its reviewer gets the published page, screenshots and taps, and must not read the source. Its pictures of a new project show that tab's private MCP address: keep them out of reports, and use a fresh profile each time (it does).
+
 ## Keyboard and contrast (t1490)
 
 - Run `tools/e2e_a11y.py` locally or with the site URL without `?test`. It needs the example engine. Each combination of width and theme starts with its own profile. The suite reads Chromium's accessibility tree, follows Tab with real key events, and measures computed HTML colours in both themes. Do not capture the Connect dialog in screenshots, logs or error messages since it shows a private address.

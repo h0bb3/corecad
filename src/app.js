@@ -859,18 +859,23 @@ function drawMeasured(ctx, labels) {
   }
 }
 /** What the line under the view bar says about the selection: its size, or what lies between two. */
+/** Said of one face or edge that is chosen: where its sizes are changed (the Dimensions button of the view bar). */
+const SIZES_IN = 'Dimensions changes sizes.';
 function selectionNote() {
   const sel = selection.filter(stillThere).map(asTruePick);
   if (!sel.length) return '';
   if (sel.length === 1) {
     const p = sel[0],
       size = sizeOf(p.body, p.kind, p.index).text;
+    // The sizes drawn on what is chosen look like fields, and a tap on one only chose the edge under it: the note says
+    // where a size is changed, until Dimensions is on. A linked copy has no numbers of its own to change.
+    const sizes = !dimsOn && !p.body.instance;
     // A finger has no Shift: the button in the note (showSelectionNote) is its way to the second thing.
-    if (measureNote) return `${p.kind === 'edge' ? 'Edge · ' : p.body.mesh.faces[p.index].plane ? 'Flat face · ' : ''}${size}` + (measureNote.on ? ' · Tap another face or edge.' : '');
+    if (measureNote) return `${p.kind === 'edge' ? 'Edge · ' : p.body.mesh.faces[p.index].plane ? 'Flat face · ' : ''}${size}` + (measureNote.on ? ' · Tap another face or edge.' : sizes ? ` · ${SIZES_IN}` : '');
     return p.kind === 'edge'
-      ? `Edge · ${size} · Shift-click more edges, then Fillet or Chamfer; a second one gives the distance between them.`
+      ? `Edge · ${size} · Shift-click more edges, then Fillet or Chamfer; a second one gives the distance between them.${sizes ? ' ' + SIZES_IN : ''}`
       : p.body.mesh.faces[p.index].plane
-      ? `Flat face · ${size} · Sketch or Hole to continue; Shift-click another face or edge to measure between them.`
+      ? `Flat face · ${size} · Sketch or Hole to continue; Shift-click another face or edge to measure between them.${sizes ? ' ' + SIZES_IN : ''}`
       : `${size} · Shift-click another face or edge to measure between them.`;
   }
   if (sel.length === 2) {
@@ -1084,6 +1089,43 @@ function frameUnderBars() {
   view.view = frameWithin(corners, { left, right, top, bottom }, before);
   barCamera = { before, after: view.view };
 }
+/** Where a tool's panel is a sheet along the lower edge: a phone held upright (the same limits in style.css). */
+const sheetView = matchMedia('(max-width: 760px) and (min-height: 521px)');
+let panelCamera = null; // { before, after }: the camera from before the model was framed over the panel's sheet
+/**
+ * On a phone a tool's panel lies along the lower edge, and what it works on is framed in the room over it: a form
+ * that covered the model hid what was typed and what was to be pointed at. Called when the panel comes, goes or
+ * changes height and when the scene is drawn again. The camera moves only while it is where the page put it: turned
+ * or zoomed by hand it stays, and a camera that is close on a detail is not taken further away for a part that was
+ * there already. The camera from before comes back when the panel closes, unless somebody has moved it since.
+ */
+function keepClearOfPanel() {
+  const panel = id('panel'),
+    open = !panel.hidden && sheetView.matches && !editor && !openSheet;
+  id('viewport').style.setProperty('--panel', open ? `${panel.offsetHeight + 8}px` : '0px');
+  if (!open) {
+    if (panelCamera && view.view === panelCamera.after) view.view = panelCamera.before;
+    panelCamera = null;
+    return;
+  }
+  if (panelCamera && view.view !== panelCamera.after) return;
+  const { w, h } = view.vp,
+    room = { left: 6, right: w - 6, top: freeOfBars().top, bottom: panel.offsetTop - 6 },
+    all = cornersOf(shownBoxes()),
+    part = draft?.feature.part ?? mover?.id ?? null,
+    own = part ? cornersOf(view.pickBodies.filter((b) => b.part === part).map((b) => (b.matrix ? Mat.box(b.matrix, b.bbox) : b.bbox))) : [],
+    made = !!draft?.newPart && own.length > 0; // a part that this panel makes: nobody has chosen how it is looked at
+  if (!all.length || room.bottom - room.top < 70) return;
+  const now = view.view,
+    inside = ([[x0, x1], [y0, y1]], r) => x0 >= r.left && x1 <= r.right && y0 >= r.top && y1 <= r.bottom,
+    close = !inside(outlineOf(all, now), { left: 0, right: w, top: 0, bottom: h }), // on a detail: the model reaches out of the picture
+    corners = close ? (made ? own : []) : all;
+  if (!corners.length || inside(outlineOf(corners, now), room)) return;
+  view.view = frameWithin(corners, room, now);
+  panelCamera = { before: panelCamera?.before ?? now, after: view.view };
+}
+new ResizeObserver(() => requestAnimationFrame(keepClearOfPanel)).observe(id('panel'));
+sheetView.addEventListener('change', keepClearOfPanel);
 /** A deliberate Fit, also when the example opens. With Section alone the starter note
  * stays visible. Fit between the two and let subsequent checks return to this camera. */
 function fitModel() {
@@ -3309,6 +3351,7 @@ function refreshScene({ animating = false } = {}) {
   }
   if (printbed) updatePrintbed();
   renderMetrics();
+  keepClearOfPanel();
   if (changed) {
     dropUnseen();
     if (clearance) recheckFit(); // other solids are in the picture
@@ -4966,6 +5009,25 @@ document.addEventListener('focusin', (e) => {
   if (modal && !id('modal-root').contains(e.target)) { modalTab(false); return; }
   keepBarFocusInSight(e.target);
 });
+// A size field that takes the focus has its value selected, so that typing replaces it, as it does after Tab. A finger had
+// no quick way to make a 5 a 10: a tap puts the caret, and a double tap selects nothing of a single digit. The press
+// that gives the focus also puts the caret and so lets go of the selection: it is selected again when that press ends,
+// unless the press itself selected something. A press in a field that has the focus already puts the caret as usual.
+let freshField = null;
+const sizeField = (el) => (el instanceof HTMLInputElement && el.matches('.input-unit > input') && !el.readOnly ? el : null);
+document.addEventListener('pointerdown', (e) => {
+  if (document.activeElement === e.target) freshField = null;
+}, true);
+document.addEventListener('focusin', (e) => {
+  freshField = sizeField(e.target);
+  freshField?.select();
+});
+document.addEventListener('keydown', () => (freshField = null), true);
+document.addEventListener('click', (e) => {
+  const field = freshField;
+  freshField = null;
+  if (field && field === e.target && document.activeElement === field && field.selectionStart === field.selectionEnd) field.select();
+}, true);
 // A phone can pan the visual viewport as well as shrink it when the keyboard opens.
 function fitNoteDialog() {
   const field = id('note-text'), viewport = window.visualViewport;
@@ -5254,8 +5316,7 @@ function beginFeature(type, existing = null) {
         const b = bodyOf(h);
         feature.face = faceRefFrom(b, h.face);
         feature.part = b.part;
-        const frame = canonicalFrame(feature.face.hint.n, feature.face.hint.d);
-        feature.at = toLocal(frame, h.point ?? b.mesh.faces[h.face].center).slice(0, 2);
+        feature.at = holeAt(b, h, canonicalFrame(feature.face.hint.n, feature.face.hint.d));
       } catch (e) {
         toast(e.message);
         return;
@@ -5379,11 +5440,7 @@ function renderFeaturePanel() {
       '<div id="targets"></div>';
   }
   if (f.type === 'hole')
-    body = `<p id="face-prompt">${
-      f.face
-        ? 'Flat face selected. Click another face or position to move the hole.'
-        : 'Click a flat face where the hole should start.'
-    }</p><div class="fields">${field(
+    body = `<p id="face-prompt">${f.face ? HOLE_MOVES : 'Click a flat face where the hole should start.'}</p><div class="fields">${field(
       'hole-x',
       'Centre X',
       fmt(f.at[0], 4),
@@ -5568,11 +5625,16 @@ function updateFields() {
     const allAllowed = ['cut', 'intersect'].includes(f.operation);
     id('feature-all').disabled = !allAllowed;
     id('feature-all2').disabled = !allAllowed;
-    id('feature-distance').disabled = f.extent.distance === 'all';
-    id('feature-distance2').disabled = f.extent.distance2 === 'all';
+    unused('feature-distance', f.extent.distance === 'all');
+    unused('feature-distance2', f.extent.distance2 === 'all');
     id('second-distance').hidden = f.extent.type !== 'twoSides';
   }
-  if (f.type === 'hole') id('hole-depth').disabled = f.depth === 'all';
+  if (f.type === 'hole') unused('hole-depth', f.depth === 'all');
+}
+/** A size that "Through all" replaces is put away with its label: a depth left on show read as the depth of the cut. */
+function unused(key, off) {
+  id(key).disabled = off;
+  id(key).closest('.field').hidden = off;
 }
 function readFeatureForm(e) {
   if (!draft) return;
@@ -5722,6 +5784,28 @@ function toggleEdge(hit) {
   refreshFeatureLists();
   schedulePreview();
 }
+const HOLE_MOVES = 'Flat face selected. Click another position to move the hole: close to the middle of a face it goes to the middle.';
+/** The steps (mm) a hole's place is rounded to: the largest that is no more than a few pixels of the picture. */
+const HOLE_STEPS = [10, 5, 1, 0.5, 0.1, 0.05, 0.01, 0.005, 0.001];
+/**
+ * Where a hole goes for a click on a flat face, in the face's frame: [u, v]. A hand is no more exact than a few pixels,
+ * so the place is a round number of what those pixels are in mm (0.1175 said nothing), and a click close to the middle
+ * of the face is the middle. Typing in the fields is still exact. A click from a headset's seat has another camera,
+ * and a hole without a click (a face chosen by an agent) is in the middle.
+ */
+function holeAt(b, hit, frame) {
+  const middle = b.mesh.faces[hit.face].center,
+    local = (p, step = 0.0001) => toLocal(frame, p).slice(0, 2).map((v) => +(Math.round(v / step) * step).toFixed(4) || 0);
+  if (!hit.point) return local(middle);
+  if (seatCam) return local(hit.point);
+  const px = (p) => VM.project(view.view, view.vp, b.matrix ? Mat.point(b.matrix, p) : p),
+    apart = (p, q) => Math.hypot(px(p)[0] - px(q)[0], px(p)[1] - px(q)[1]),
+    along = (axis) => hit.point.map((c, i) => c + axis[i]);
+  if (apart(hit.point, middle) <= (byFinger ? 22 : 12)) return local(middle);
+  // how many pixels a millimetre is along the face, where it is seen at its largest
+  const perMm = Math.max(apart(hit.point, along(frame.x)), apart(hit.point, along(frame.y)));
+  return local(hit.point, HOLE_STEPS.find((s) => s * perMm <= 4));
+}
 function setHoleFace(hit) {
   try {
     const f = draft.feature,
@@ -5730,11 +5814,11 @@ function setHoleFace(hit) {
     if (!draft.isNew && b.part !== f.part) throw Error('This hole belongs to another part. Make a new hole there.');
     f.face = faceRefFrom(b, hit.face);
     f.part = b.part;
-    f.at = toLocal(canonicalFrame(f.face.hint.n, f.face.hint.d), hit.point).slice(0, 2);
+    f.at = holeAt(b, hit, canonicalFrame(f.face.hint.n, f.face.hint.d));
     draft.paramError = '';
     id('hole-x').value = fmt(f.at[0], 4);
     id('hole-y').value = fmt(f.at[1], 4);
-    id('face-prompt').textContent = 'Flat face selected. Click another position to move the hole.';
+    id('face-prompt').textContent = HOLE_MOVES;
     schedulePreview();
   } catch (e) {
     toast(e.message);
@@ -6292,9 +6376,13 @@ const actions = {
     renderColourPanel();
   },
   dimensions: () => {
+    // the note on what is chosen says where sizes are changed only while Dimensions is off
+    const said = !measureNote && !!selection.length && id('context-note').textContent === selectionNote();
     dimsOn = !dimsOn;
     renderToggles();
     view.dirty();
+    if (measureNote) showSelectionNote(measureNote.on, true);
+    else if (said) id('context-note').textContent = selectionNote();
     if (dimsOn)
       toast(
         partById(store.state.doc, selectedPart)

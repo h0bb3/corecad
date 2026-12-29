@@ -237,7 +237,7 @@ def run(p):
     top, bottom = corners()
     tap(top)
     p.wait(f'!!document.querySelector({json.dumps(button)})', timeout=5)
-    assert note() == 'Edge · 70 mm' + 'Measure to another', note()
+    assert note() == 'Edge · 70 mm · Dimensions changes sizes.' + 'Measure to another', note()
     x, y, w, h = p.rect(button)
     assert h >= 40 and x >= 0 and x + w <= 390, (x, y, w, h)
     assert p.js(f'document.elementFromPoint({x + w / 2}, {y + h / 2}).dataset.action') == 'measure-to', 'nothing lies over it'
@@ -262,12 +262,12 @@ def run(p):
     p.screenshot(ROOT / '.scratch' / 'e2e_example_measure_3.png')
     p.key('Escape')
     assert not note() and not chosen(), 'the distance goes with what it was between'
-    # on a phone an open panel leaves the button room; and a mouse can press what a finger brought up
+    # on a phone an open panel leaves the button room: it is a sheet under it (t1499); and a mouse can press what a finger brought up
     tap(top)
     p.tap('[data-action="sketch"]')
     p.wait('!document.querySelector("#panel").hidden', timeout=5)
     x, y, w, h = p.rect(button)
-    assert x + w <= p.rect('#panel')[0], 'the panel lies over the button'
+    assert y + h <= p.rect('#panel')[1], 'the panel lies over the button'
     p.screenshot(ROOT / '.scratch' / 'e2e_example_measure_4.png')
     p.key('Escape')
     tap(top)
