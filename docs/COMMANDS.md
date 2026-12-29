@@ -77,7 +77,7 @@ The command set is a toolbox of primitives. It has no shortcuts:
 | taking a group away | `move_part` with `parent` for each part in it, then `delete_part` |
 | moving by an offset | `get_state` for where it is, `move_part` with the new `position` |
 | the project as a file | `get_document` |
-| a drawing for the workshop | `add_drawing`, `add_view` for each view, `add_drawing_dimension` for each size, `export` with `format: "pdf"` |
+| a drawing for the workshop | `add_drawing`, `add_view` for each view, `add_drawing_dimension` for each size, `export` with `drawing` and `format: "pdf"`, `"svg"` or `"dxf"` |
 
 The page has buttons for a person that do several of these in one go (Box,
 Cylinder, Sphere, Hole, Ungroup). What they make is in the model like
@@ -1061,6 +1061,8 @@ await corecad.run('add_drawing_dimension', { view: 'v3', from: { edge: 13 } }); 
 await corecad.run('add_drawing_dimension', { view: 'v3', from: 'left', to: { face: 6 } });  // 40, to the hole's centre
 await corecad.run('screenshot', { drawing: 'd1' });                   // a picture of the sheet, to check it
 await corecad.run('export', { format: 'pdf', download: true });       // to print at 100 %
+await corecad.run('export', { format: 'svg', drawing: 'd1', download: true });
+await corecad.run('export', { format: 'dxf', drawing: 'd1', sheet: 1, download: true });
 ```
 
 - **The paper.** `add_drawing` makes an empty A4 sheet (landscape) with a
@@ -1201,6 +1203,23 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   scale says. In the page the list has **Drawings** under the parts; a click shows
   the sheet over the model with **PDF** and **Close** (Esc), and a command
   that changes a drawing shows it.
+- **One sheet as vectors.** With the drawing open, choose **Export → Workshop
+  drawing → SVG** or **DXF**. In `export`, supply `drawing` by name or id.
+  The optional `sheet` counts from 1. It defaults to the sheet shown for that
+  drawing, or the first sheet if the drawing is closed or the tab is away.
+  PDF always includes all sheets. Each millimetre in a vector file is one
+  millimetre **on the paper**. At 2:1, a 60 mm part spans 120 mm and its
+  dimension still reads 60.
+  - SVG uses the white sheet, line widths, dash patterns and text shown in
+    the page. DXF is ASCII R12 with the origin at the lower left. Layers
+    are `VISIBLE`, `HIDDEN`, `CENTER`, `HATCH`, `DIMENSIONS` and `FRAME`.
+    Dimensions are lines, filled arrows and editable text. Text appearance
+    depends on the viewer's font and support for DXF character escapes.
+  - Both return `text`, the drawing id, sheet number, paper width and height
+    in mm, filename and byte count. Check `not_drawn` for problems such as a
+    dimension whose face is gone. With `download: true`, the browser saves
+    the file or the cloud returns a private file id in place of the text.
+    MCP requires this for files over 64 KiB.
 - **By hand.** A person makes a drawing in the page through the same
   commands: **Drawing** under a selected part makes one; the bar of the
   sheet has its paper, its scale (a smaller one makes every view smaller)
@@ -1250,8 +1269,10 @@ await corecad.run('export', { format: 'pdf', download: true });       // to prin
   cannot tell objects apart; `per_part: true` gives a zip with one STL for
   each part instead.
 - `export { format: "step" }` has exact solids, named and coloured.
-- `export { format: "pdf", drawing }` is a drawing ([Drawings](#drawings-for-the-workshop)).
-- `export` with `format: "dxf"` or `"svg"` takes one of `face`, `sketch` or
+- For a [workshop drawing](#drawings-for-the-workshop), use `export` with
+  `drawing` and `format: "pdf"` for all sheets or `"dxf"` or `"svg"` for one
+  sheet. Never combine `drawing` with `face`, `sketch` or `section`.
+- Without `drawing`, `export` with `format: "dxf"` or `"svg"` takes one of `face`, `sketch` or
   [`section`](#looking-inside) for 1:1 mm outlines, holes first. Omit all
   three to use the selected flat face or sketch. DXF uses ASCII R12
   (`LINE`, `ARC`, `CIRCLE`, `POLYLINE`) on layers `OUTER` and `HOLES`.
@@ -1319,7 +1340,7 @@ Arguments in brackets are optional.
 | `delete_part` | [part], [with_dependents] | Deletes a part with its history and what is under it. |
 | `undo`, `redo` | - | As the buttons. |
 | `cancel_edit` | - | Closes a sketch or dialog that is open in the page, discarding. |
-| `export` | [format], [drawing], [part], [per_part], [face], [sketch], [section], [download] | 3MF, STL or STEP, a drawing as PDF, a flat face, sketch or section as 1:1 mm DXF (R12, `OUTER`/`HOLES` layers) or SVG. |
+| `export` | [format], [drawing], [sheet], [part], [per_part], [face], [sketch], [section], [download] | 3MF, STL or STEP, a drawing as PDF or one sheet as DXF/SVG, a flat face, sketch or section as 1:1 mm DXF (R12, `OUTER`/`HOLES` layers) or SVG. |
 | `screenshot` | [max], [dimensions], [drawing], [sheet] | The 3D view as it stands, as a PNG data URL, with the driving numbers on it if asked; or a sheet of a drawing. |
 | `set_view` | [view], [fit] | Turns the camera to a standard view and fits the model. |
 | `inspect_section` | [plane], [at], [flip] | Measures the [cross section](#looking-inside) of visible solids, including holes, without changing the view. |
@@ -1399,7 +1420,7 @@ page stays half to each side until it is given a `distance2`.
   are on the model, for the page's Dimensions view (pure).
 - `src/drawing/`: drawings. `model.js` what a drawing is in the project and
   its changes, `layout.js` the sheet (views at the scale, dimensions, centre
-  lines, frame, title block), `pdf.js` and `svg.js` the sheet written out,
+  lines, frame, title block), `pdf.js`, `svg.js` and `dxf.js` the sheet written out,
   `font.js` the widths of Helvetica, `pick.js` what a click on a view
   means, all pure; `make.js` the lines of the
   views from the kernel (`views` in `src/kernel/engine.js`: HLRBRep_Algo).

@@ -1,7 +1,10 @@
-// A sheet (drawing/layout.js) as SVG: what the page shows, and what a picture of the drawing is made from.
+// One sheet as SVG for the page, screenshots and export.
 // The same lines and text as the PDF, in mm. Pure.
 const n = (v) => String(+v.toFixed(3));
-const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// Project text may contain controls or unpaired surrogates that XML 1.0 cannot represent.
+const esc = (t) => String(t)
+  .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu, '\ufffd')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
  * @param {{ size: number[], items: object[] }} sheet

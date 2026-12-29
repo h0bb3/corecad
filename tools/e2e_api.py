@@ -1568,6 +1568,20 @@ def run(p, url='index.html?test=1'):
     assert call('edit_drawing', revision='')['fields']['revision'] == ''
     tol = call('edit_drawing_dimension', dimension='m5', tolerance='+-0.1')['dimension']
     assert tol['shows'] == '60 ±0.1' and tol['tolerance'] == '±0.1', tol
+    svg = call('export', format='svg', drawing='Bracket, workshop')
+    assert (svg['drawing'], svg['sheet'], svg['width'], svg['height']) == ('d1', 1, 420, 297)
+    assert '60 ±0.1' in svg['text'] and 'Ø8' in svg['text'] and 'B-102' in svg['text']
+    assert len(svg['text'].encode()) == svg['bytes'] and 'outer' not in svg
+    dxf = call('export', format='dxf', drawing='d1')
+    assert dxf['text'].isascii() and all(t in dxf['text'].splitlines() for t in ('60 %%p0.1', '%%c8', 'ISO 2768-m', 'SOLID', 'B-102'))
+    assert dxf['sheet'] == 1 and 'not_drawn' not in dxf
+    for target in [dict(face='top'), dict(sketch='f1'), dict(section={})]:
+        fails('export', 'without "face"', format='svg', drawing='d1', **target)
+    fails('export', 'drawing id or name', format='svg', drawing=None)
+    fails('export', 'drawing id or name', format='dxf', drawing='')
+    fails('export', 'only with "drawing"', format='dxf', sheet=1)
+    fails('export', 'there is no sheet 0', format='svg', drawing='d1', sheet=0)
+    fails('export', 'there is no sheet 1.5', format='dxf', drawing='d1', sheet=1.5)
     assert call('edit_drawing_dimension', dimension='m5', tolerance=None)['dimension']['shows'] == '60'
     fails('edit_drawing_dimension', 'There is no dimension', dimension='m99', tolerance='H7')
     fails('get_drawing', 'There is no drawing "d7"', drawing='d7')
@@ -1853,6 +1867,16 @@ def run(p, url='index.html?test=1'):
     p.js(choose % ('sheet-page', '2'))
     p.wait('[...document.querySelectorAll("#sheet svg text")].some(t => t.textContent === "2/2")', timeout=30)
     texts = p.js('[...document.querySelectorAll("#sheet svg text")].map(t => t.textContent)')
+    for fmt in ('svg', 'dxf'):
+        active = call('export', drawing='d1', format=fmt)
+        assert active['sheet'] == 2 and 'SECTION A-A, CUT ON SHEET 1' in active['text']
+        assert active['filename'] == f'Sheets - Drawing 1 - Sheet 2.{fmt}'
+        assert active == call('export', drawing='d1', sheet=2, format=fmt)
+        first = call('export', drawing='d1', sheet=1, format=fmt)
+        assert first['sheet'] == 1 and 'SECTION A-A' not in first['text'] and '1/2' in first['text']
+        fails('export', 'there is no sheet 3', drawing='d1', sheet=3, format=fmt)
+    assert 'HATCH' in active['text'] and '2/2' in active['text']
+    step('SVG and DXF follow the open sheet or the requested sheet, with dimensions, tolerances and section labels')
     assert 'SECTION A-A, CUT ON SHEET 1' in texts, texts
     p.js(choose % ('sheet-view', 'right'))
     p.click(*paper(230, 160))
@@ -2025,7 +2049,7 @@ def run(p, url='index.html?test=1'):
     assert names == COMMANDS, sorted(set(names) ^ set(COMMANDS))
     takes = p.js('Object.fromEntries(corecad.tools.map(t => [t.name, Object.keys(t.input.properties)]))')
     assert takes['add_part'] == [] and takes['add_group'] == [] and takes['copy_part'] == ['part', 'linked'] and takes['add_sketch'] == ['plane', 'part', 'offset'], takes
-    assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing', 'sheet'] and takes['export'] == ['format', 'drawing', 'part', 'per_part', 'face', 'sketch', 'section', 'download'], takes
+    assert takes['move_part'] == ['part', 'position', 'rotation', 'parent'] and takes['screenshot'] == ['max', 'dimensions', 'drawing', 'sheet'] and takes['export'] == ['format', 'drawing', 'sheet', 'part', 'per_part', 'face', 'sketch', 'section', 'download'], takes
     assert takes['inspect_section'] == ['plane', 'at', 'flip']
     assert [t for t in names if 'name' in takes[t] and t not in SHARED] == ['new_document', 'edit_document', 'set_number', 'edit_feature', 'edit_part', 'edit_drawing'], 'a name is given in one place (a named number is known by it)'
     assert [t for t in SHARED if 'name' in takes[t]] == ['add_shared_folder', 'save_shared', 'edit_shared'], 'a shared folder or file is named where it is made, and renamed'

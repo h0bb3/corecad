@@ -1,8 +1,8 @@
 // A drawing laid out on its sheet: the frame and the title block, each view where it stands at the scale
 // of the drawing, centre lines, and the dimensions with their lines, arrows and numbers. Pure: it is given
 // the lines of each view (from the kernel's hidden-line removal) and the built bodies of the part, and
-// gives back what to draw, in mm on the paper with y up from the lower left corner (drawing/svg.js and
-// drawing/pdf.js draw it).
+// gives back what to draw, in mm on the paper with y up from the lower left corner (drawing/svg.js,
+// drawing/dxf.js and drawing/pdf.js draw it).
 //
 // What is drawn:
 //   { t: 'path', pts: [x0, y0, x1, y1, ...], w: width, dash?: [on, off, ...], fill?: true, closed?: true }
@@ -18,7 +18,7 @@ import { formatNumber } from '../core/num.js';
 /** The frame: a wider margin on the left, for filing. */
 export const MARGIN = Object.freeze({ left: 20, right: 10, top: 10, bottom: 10 });
 const WIDTH = { outline: 0.5, hidden: 0.35, thin: 0.25, smooth: 0.18 };
-const DASH = { hidden: [2.5, 1.2], centre: [8, 1.5, 1, 1.5] };
+export const DASH = { hidden: [2.5, 1.2], centre: [8, 1.5, 1, 1.5] };
 const TEXT = 3.5, // the numbers of dimensions
   GAP = 1, // between the part and an extension line
   OVER = 2, // how far an extension line goes past its dimension line
@@ -177,9 +177,15 @@ export function composeSheet({ drawing, names, lines, bodies, picks, page = 1 })
     s = drawing.scale,
     pages = sheetsOf(drawing),
     items = [],
-    path = (pts, w, more = {}) => items.push({ t: 'path', pts, w, ...more }),
-    text = (x, y, t, size = TEXT, anchor = 'middle', angle = 0) => items.push({ t: 'text', x, y, text: t, size, anchor, angle });
-  const block = frame(size, drawing, names, path, text, page, pages);
+    // Keep the purpose of each mark for CAD layers. A thin line could be a frame, a thread or a dimension.
+    pathOn = (layer) => (pts, w, more = {}) => items.push({ t: 'path', layer, pts, w, ...more }),
+    textOn = (layer) => (x, y, t, size = TEXT, anchor = 'middle', angle = 0) => items.push({ t: 'text', layer, x, y, text: t, size, anchor, angle }),
+    path = pathOn('DIMENSIONS'),
+    text = textOn('DIMENSIONS'),
+    visible = pathOn('VISIBLE'),
+    hidden = pathOn('HIDDEN'),
+    hatch = pathOn('HATCH');
+  const block = frame(size, drawing, names, pathOn('FRAME'), textOn('FRAME'), page, pages);
   const views = [],
     dims = [],
     symbols = [],
@@ -240,15 +246,15 @@ export function composeSheet({ drawing, names, lines, bodies, picks, page = 1 })
       },
       // a detail shows only what lies in its circle
       pieces = (pl) => (detail ? clipped(pl, c, detail.radius) : [pl]);
-    for (const pl of own.hidden ?? []) for (const q of pieces(pl)) path(place(q), WIDTH.hidden, { dash: DASH.hidden });
-    for (const pl of own.smooth ?? []) for (const q of pieces(pl)) path(place(q), WIDTH.smooth);
-    for (const pl of own.visible ?? []) for (const q of pieces(pl)) path(place(q), WIDTH.outline);
+    for (const pl of own.hidden ?? []) for (const q of pieces(pl)) hidden(place(q), WIDTH.hidden, { dash: DASH.hidden });
+    for (const pl of own.smooth ?? []) for (const q of pieces(pl)) visible(place(q), WIDTH.smooth);
+    for (const pl of own.visible ?? []) for (const q of pieces(pl)) visible(place(q), WIDTH.outline);
     const source = sourceOf(drawing, v);
     if (source.look === 'section') {
       // what the plane cuts, hatched at 45°
       let segs = hatched((own.cut ?? []).map(place), 2.5);
       if (detail) segs = segs.flatMap((g) => clipped(g, v.at, R));
-      for (const g of segs) path(g, WIDTH.smooth);
+      for (const g of segs) hatch(g, WIDTH.smooth);
     }
     // a section or a detail made from a view on another sheet says where that view is
     const from = (v.section ?? v.detail)?.of,
@@ -258,9 +264,9 @@ export function composeSheet({ drawing, names, lines, bodies, picks, page = 1 })
       path(circlePts(v.at, R), WIDTH.thin, { closed: true });
       text(v.at[0], box[1] - 9, `DETAIL ${detail.letter} (${scaleText(sv)})${away ? `, FROM SHEET ${away}` : ''}`, 5);
     } else {
-      centreLines(bodies, ax, S, sv, path, source.look === 'section' ? planeOf(drawing, source) : null);
+      centreLines(bodies, ax, S, sv, pathOn('CENTER'), source.look === 'section' ? planeOf(drawing, source) : null);
       for (const t of own.threads ?? []) {
-        const at = threadLines(t, ax, S, sv, path);
+        const at = threadLines(t, ax, S, sv, visible);
         if (at && t.feature) threads.push({ view: v.id, feature: t.feature, ...at });
       }
     }

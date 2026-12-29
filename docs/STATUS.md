@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `a42304fe04`
+`main` is what is published. The page is build `d3de26190d`
 (`src/version.js` names the build).
 
 What it does:
@@ -77,7 +77,7 @@ What it does:
   draws and ISO 965 names them (M30×3.5), surface symbols, datums and
   geometric tolerances, a revision table, a title block by ISO 7200 and
   notes, on one sheet or several, at a scale that fits; as PDF to print at
-  true size.
+  true size. **Export** also saves one sheet as SVG or DXF in paper mm.
   Made by an agent or by hand on the sheet.
 - **Center of mass** shows the balance of visible solids, the plumb line
   and the support polygon. **Properties & mass** gives the coordinates.

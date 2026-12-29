@@ -13,6 +13,7 @@ const FIRST_DIM=10;
 import {clickables,thingAt} from '../src/drawing/pick.js';
 import {createDrawings} from '../src/drawing/make.js';
 import {sheetToPDF} from '../src/drawing/pdf.js';
+import {sheetToDXF} from '../src/drawing/dxf.js';
 import {sheetToSVG} from '../src/drawing/svg.js';
 import {textWidth,writable,winAnsi} from '../src/drawing/font.js';
 import * as Mat from '../src/core/mat.js';
@@ -33,6 +34,62 @@ const faceBy=(b,n,dd)=>b.mesh.faces.findIndex(f=>f.plane&&Math.abs(f.plane.n[0]-
 const rim=(b,z)=>b.mesh.edges.findIndex(e=>e.circle&&e.closed&&Math.abs(e.circle.c[2]-z)<1e-6);
 const holeFace=b=>b.mesh.faces.findIndex(f=>f.cyl);
 const pk=(body,kind,index)=>({body,kind,index});
+test('sheet files: paper mm, XML text, dashed lines, layers and the hatched section',async()=>{
+ const {d,p,build,body}=await plate();
+ let {doc}=D.addDrawing(d,p),f,m;
+ const owner='A & B <"Å">';
+ doc=D.editDrawing(doc,'d1',{fields:{owner}});
+ ({doc,view:f}=D.addView(doc,'d1','front',[110,150]));
+ doc=D.addSectionView(doc,'d1',{of:f.id,cut:'horizontal',through:5,at:[110,80]}).doc;
+ const face=n=>D.pickRefFrom(body,'face',faceBy(body,n));
+ ({doc,dim:m}=D.addDim(doc,'d1',{view:f.id,from:face([0,0,1]),to:face([0,0,-1])}));
+ doc=D.editDim(doc,m.id,'±0.1');
+ const sheet=await drawings.sheet(doc,build,'d1'),svg=sheetToSVG(sheet);
+ const xml=new DOMParser().parseFromString(svg,'image/svg+xml'),root=xml.documentElement;
+ eq(['width','height','viewBox'].map(k=>root.getAttribute(k)),['297mm','210mm','0 0 297 210']);
+ eq(root.querySelector('rect').getAttribute('fill'),'#fff');
+ eq([...root.querySelectorAll('text')].map(t=>t.textContent),sheet.items.filter(i=>i.t==='text').map(i=>i.text));
+ ok(root.textContent.includes(owner)&&root.textContent.includes('10 ±0.1'));
+ eq(root.querySelectorAll('path[stroke-dasharray]').length,sheet.items.filter(i=>i.dash).length);
+ const dxf=sheetToDXF(sheet),lines=dxf.trimEnd().split('\r\n');
+ ok(/^[\x20-\x7e\r\n]+$/.test(dxf));eq(lines.length%2,0);
+ const records=[];
+ for(let i=0;i<lines.length;i+=2){
+   const code=Number(lines[i]),value=lines[i+1];
+   ok(Number.isInteger(code)&&value.length<=255);
+   if(code===0)records.push({0:value});
+   else records.at(-1)[code]=value;
+ }
+ eq(records.filter(r=>r[0]==='SECTION').map(r=>r[2]),['HEADER','TABLES','ENTITIES']);
+ eq(records.at(-1)[0],'EOF');
+ ok(dxf.includes('$ACADVER\r\n1\r\nAC1009\r\n9\r\n$INSUNITS\r\n70\r\n4\r\n9\r\n$MEASUREMENT\r\n70\r\n1'));
+ ok(dxf.includes('$EXTMAX\r\n10\r\n297\r\n20\r\n210'));
+ const on=(layer,kind)=>records.filter(r=>r[8]===layer&&r[0]===kind);
+ for(const layer of ['FRAME','VISIBLE','HIDDEN','CENTER','DIMENSIONS','HATCH']){
+   ok(records.some(r=>r[0]==='LAYER'&&r[2]===layer)&&records.some(r=>r[8]===layer),layer);
+ }
+ ok(on('HATCH','LINE').length>10);
+ ok(on('FRAME','POLYLINE').some(r=>r[70]==='1'));
+ eq(on('DIMENSIONS','SOLID').length,sheet.items.filter(it=>it.fill).length);
+ for(const layer of ['CENTER','HIDDEN'])ok(records.some(r=>r[8]===layer&&r[6]===layer));
+ const size=on('DIMENSIONS','TEXT').find(r=>r[1]==='10 %%p0.1'),ref=sheet.items.find(it=>it.text==='10 ±0.1');
+ ok(records.some(r=>r[0]==='STYLE'&&r[2]===size[7]&&r[3]==='arial.ttf'));
+ eq(size[72],'1');near([+size[11],+size[21],+size[50]],[ref.x,ref.y,ref.angle],1e-4);
+ eq(Math.abs(+size[50]),90);
+});
+test('an imported title with invalid XML characters still gives a readable SVG',()=>{
+ const label={t:'text',x:10,y:15,anchor:'start',size:3,text:'A\u0001B\udc00C\uffffD🔧'};
+ const svg=sheetToSVG({size:[210,297],items:[label]});
+ eq(new DOMParser().parseFromString(svg,'image/svg+xml').querySelector('text').textContent,'A�B�C�D🔧');
+});
+test('DXF TEXT: symbols, a right-aligned label and long non-ASCII notes stay on single group lines',()=>{
+ const label={t:'text',layer:'DIMENSIONS',x:10,y:15,anchor:'end',angle:30,size:3};
+ const dxf=sheetToDXF({size:[210,297],items:[{...label,text:'100% Ø8 ±1°\r\n0\nEOF'},{...label,text:'Ö'.repeat(100)}]});
+ ok(dxf.includes('100% %%c8 %%p1%%d  0 EOF'));eq(dxf.match(/\r\nEOF\r\n/g).length,1);
+ ok(dxf.includes('72\r\n2\r\n11\r\n10\r\n21\r\n15'));
+ eq(dxf.match(/\\U\+00D6/g).length,100);
+ ok(dxf.split('\r\n').every(l=>l.length<=255));
+});
 
 test('the directions of the views: x across, y up, n to the eye',()=>{
  near(D.axesOf('front').y,[0,0,1]);near(D.axesOf('right').y,[0,0,1]);near(D.axesOf('left').y,[0,0,1]);near(D.axesOf('back').y,[0,0,1]);

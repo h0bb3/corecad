@@ -372,6 +372,39 @@ def run(p, url='index.html?test=1'):
     a2_meta = p.js('window.__lastExport')
     assert a2_meta['width'] == 4000, a2_meta
     assert read_png(wait_file(expected_drw_png))[:2] == (a2_meta['width'], a2_meta['height'])
+    # All sheets as PDF, just the active one as SVG and DXF. Check the actual files.
+    call('edit_drawing', drawing=drw['id'], sheet='A4', sheets=2, number='P-24')
+    view = call('add_view', drawing=drw['id'], look='front', at=[120, 130], sheet=2)['view']
+    dim = call('add_drawing_dimension', view=view['id'], **{'from': 'left', 'to': 'right'})['dimension']
+    call('edit_drawing_dimension', dimension=dim['id'], tolerance='+-0.1')
+    p.js("const select = document.querySelector('#sheet-page'); select.value = '2'; select.dispatchEvent(new Event('change', {bubbles:true}))")
+    p.wait('[...document.querySelectorAll("#sheet svg text")].some(t => t.textContent === "2/2")')
+    for w, h, kind in [(1440, 900, 'pdf'), (390, 844, 'svg'), (844, 390, 'dxf')]:
+        p.call('Emulation.setDeviceMetricsOverride', width=w, height=h, deviceScaleFactor=1, mobile=w == 390)
+        p.js("document.querySelector('[data-action=export-menu]').scrollIntoView({inline:'center', block:'nearest'})")
+        p.click('[data-action="export-menu"]')
+        p.wait('!!document.querySelector(".export-drawing")')
+        assert 'sheet 2' in p.js('document.querySelector(".export-drawing").textContent')
+        assert p.js('document.querySelector(".export-drawing").getBoundingClientRect().bottom <= document.querySelector("#export-only").getBoundingClientRect().top')
+        for row in ['.export-drawing', '#modal-root .panel-actions']:
+            boxes = p.js(f'[...document.querySelectorAll("{row} button")].map(b => b.getBoundingClientRect().toJSON())')
+            assert len(boxes) == (3 if row == '.export-drawing' else 5)
+            assert all(0 <= b['left'] < b['right'] <= w and 0 <= b['top'] < b['bottom'] <= h and abs(b['top'] - boxes[0]['top']) < 2 for b in boxes), boxes
+        p.screenshot(ROOT / '.scratch' / f'e2e-drawing-export-{w}x{h}.png')
+        p.click(f'[data-modal="sheet-{kind}"]')
+        p.wait(f'window.__lastExport?.format === "{kind}"')
+        stem = f'Fixture - {drw["name"]}'
+        raw = wait_file(stem + ('.pdf' if kind == 'pdf' else f' - Sheet 2.{kind}'))
+        if kind == 'pdf':
+            assert raw.startswith(b'%PDF') and b'/Count 2' in raw
+        elif kind == 'svg':
+            svg = ET.fromstring(raw)
+            assert svg.get('width') == '297mm' and svg.get('height') == '210mm'
+            assert {'2/2', 'P-24', '60 ±0.1'} <= set(svg.itertext())
+        else:
+            assert {'AC1009', '2/2', 'P-24', '60 %%p0.1', 'SOLID', 'DIMENSIONS'} <= set(raw.decode('ascii').splitlines())
+    p.call('Emulation.setDeviceMetricsOverride', width=1440, height=960, deviceScaleFactor=1, mobile=False)
+    step('Export downloads both sheets as PDF and sheet two with its tolerance as SVG and DXF')
     p.click('[data-action="sheet-close"]')
     p.wait('document.getElementById("sheet").hidden', timeout=10)
     call('delete_drawing', drawing=drw['id'])

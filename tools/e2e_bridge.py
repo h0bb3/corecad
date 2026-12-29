@@ -186,6 +186,14 @@ def run(p, relay_port=None):
     profile = ok(mcp.call('export', format='svg', section={'plane': 'XY', 'at': 5}))
     assert 'width="60mm" height="40mm"' in profile['text']
     step('inspect_section and SVG export measure the same plate over MCP')
+    assert 'sheet' in next(t for t in tools if t['name'] == 'export')['inputSchema']['properties']
+    drawing = ok(mcp.call('add_drawing'))['id']
+    ok(mcp.call('add_view', look='front', at=[120, 140]))
+    for fmt, mark in [('svg', 'width="297mm" height="210mm"'), ('dxf', 'AC1009')]:
+        sheet = ok(mcp.call('export', format=fmt, drawing=drawing, sheet=1))
+        assert mark in sheet['text'] and 'SHEET' in sheet['text'] and sheet['drawing'] == drawing
+    ok(mcp.call('delete_drawing', drawing=drawing))
+    step('a workshop drawing as SVG and DXF over MCP')
     com = ok(mcp.call('center_of_mass', show=True))
     assert com == dict(x=30, y=20, z=5, total_mass_g=29.76, balanced=True, margin_mm=20, support_z=0, shown=True), com
     assert p.js('!document.getElementById("combar").hidden')
@@ -390,6 +398,15 @@ def run(p, relay_port=None):
         imported = ok(agent.call('import', format='stl', content=ascii_stl))
         assert imported['status'] == 'ok' and imported['bodies'][-1]['volume'] == 800
         step('binary STL from the cloud returned to the page, ASCII STL also builds while away')
+        drawing = ok(agent.call('add_drawing'))['id']
+        ok(agent.call('edit_drawing', sheets=2))
+        ok(agent.call('add_view', look='front', at=[120, 140], sheet=2))
+        assert '1/2' in ok(agent.call('export', format='svg', drawing=drawing))['text']
+        item = ok(agent.call('export', format='dxf', drawing=drawing, sheet=2, download=True))
+        with urllib.request.urlopen(urllib.request.Request(fresh, headers={'X-CoreCAD-File': item['fileId']})) as response:
+            dxf = response.read().decode('ascii').splitlines()
+        assert '2/2' in dxf and 'LINE' in dxf and 'AC1009' in dxf
+        step('away, SVG defaults to sheet one and DXF downloads the requested sheet')
         ok(agent.call('load_document', document=engine))
         com = ok(agent.call('center_of_mass', show=True))
         assert com['balanced'] and com['margin_mm'] > 40 and com['support_z'] == -55 and not com['shown'], com

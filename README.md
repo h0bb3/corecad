@@ -143,7 +143,8 @@ and its own place.
   scale and the sheet in its bar, **Add view**, **Size**, **Surface**,
   **Datum**, **Tolerance**, **Sheet…**; see [docs/COMMANDS.md](docs/COMMANDS.md),
   "Drawings for the workshop"). They are listed under the parts; a click shows the sheet over
-  the model, **PDF** gives it to print at 100 %, and it follows the model.
+  the model. **PDF** saves all sheets to print at 100 %. **Export → Workshop
+  drawing** also saves the current sheet as SVG or DXF at paper size.
 - **Group** makes a container for parts: a name and a place, and no shape
   of its own. Drag parts onto it in the list, or make them while it is
   selected. Moving, turning, hiding, copying or exporting a group does that

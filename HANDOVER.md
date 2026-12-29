@@ -34,7 +34,7 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
   `python tools/pair_colours.py` after adding one, then look at the dark page
   (`tools/shot.py ... --dark`). What a script draws asks `shade()`
   (`src/theme.js`). STATUS.md "Light or dark".
-- Tests: `python tools/run_tests.py` (387 tests in 51 pages), then
+- Tests: `python tools/run_tests.py` (390 tests in 51 pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`, `e2e_stl_import.py`,
   `e2e_api.py`, `e2e_bom.py`, `e2e_com.py`, `e2e_printbed.py`, `e2e_interference.py`, `e2e_clearance.py`, `e2e_draft.py`, `e2e_holes.py`, `e2e_section.py`, `e2e_smallview.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
   `e2e_bridge.py`, `e2e_view.py`, `e2e_share.py` and `e2e_move.py` (also openssl); `e2e_joints.py`, `e2e_numbers.py`, `e2e_example.py`, `e2e_alone.py`, `e2e_headset.py`, `e2e_notes.py` (Node for its shared-folder part). Set `PYTHONIOENCODING=utf-8`; where headless Chrome gets no WebGL (a Linux machine without a GPU for it), also `CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader'`.
@@ -140,7 +140,7 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
   sheet, ISO 7200 title block, notes, tolerances, sections, details, angles,
   revisions, surface symbols, threads by ISO 6410 and 965 (M30×3.5), datums
   and geometric tolerances, several sheets, a scale that fits, views lined
-  up, sizes moved by hand, zoom and pan, PDF. Not yet:
+  up, sizes moved by hand, zoom and pan, PDF and single-sheet SVG/DXF. Not yet:
   a printed PDF measured with a ruler; frames on slanted faces.
 - **Open for the owner** (STATUS.md, "Open, for the owner"): seven
   questions, none answered yet.

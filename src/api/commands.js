@@ -51,6 +51,7 @@ import * as Drawing from '../drawing/model.js';
 import { measureOf, fittingScale, MARGIN, TITLE_BLOCK } from '../drawing/layout.js';
 import { createDrawings, today } from '../drawing/make.js';
 import { sheetToPDF } from '../drawing/pdf.js';
+import { sheetToDXF } from '../drawing/dxf.js';
 import { sheetToSVG } from '../drawing/svg.js';
 import { notesOf, noteById, addNote, updateNote, removeNote, replyTo, setStatus, targetOf, whereNow, modelVersion, UNITS as NOTE_UNITS, MAX_NOTE } from '../doc/notes.js';
 
@@ -439,10 +440,11 @@ export const TOOLS = [
   tool('cancel_edit', 'Closes a sketch or a feature dialog that is open in the page without keeping its changes. The commands that change the model need this to be closed.'),
   tool(
     'export',
-    'The model or a 2D profile as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. "dxf" and "svg": 1:1 mm 2D contours (outer outline and inner holes) of a flat face, sketch or section for laser cutting, vinyl cutting, waterjet or 2.5D CNC (ASCII DXF R12 on OUTER and HOLES layers; SVG with true mm width/height/viewBox, hairline strokes, no background). Hidden parts are left out of 3D formats. Returned as text (step, dxf, svg) or base64 (3mf, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
+    'The model, a drawing or a 2D profile as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. "dxf" and "svg" with "drawing": one sheet at paper size in mm with views at their stated scales, dimensions and title block. Without "drawing": 1:1 mm 2D contours (outer outline and inner holes) of a flat face, sketch or section for laser cutting, vinyl cutting, waterjet or 2.5D CNC (ASCII DXF R12 on OUTER and HOLES layers; SVG with true mm width/height/viewBox, hairline strokes, no background). Hidden parts are left out of 3D formats. Returned as text (step, dxf, svg) or base64 (3mf, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
     {
       format: str('Default "step".', { enum: ['3mf', 'step', 'stl', 'pdf', 'dxf', 'svg'] }),
-      drawing: str('For "pdf": the drawing, by id such as "d1" or by name. Left out: the newest drawing.'),
+      drawing: str('Drawing id such as "d1" or name. For "pdf" the default is the newest drawing. For "svg" or "dxf" supply this instead of face, sketch or section to export a drawing sheet.'),
+      sheet: numb('With "drawing" for "svg" or "dxf": sheet number from 1. Defaults to the active sheet of that drawing, otherwise 1.'),
       part: str('Only this part and what stands under it (for 3mf, stl, step): an id, a name, or "this" (the part the person has selected). Left out: everything that is to be seen.'),
       per_part: bool('For "stl" with several parts: a .zip with one STL file for each part, named after it.'),
       face: { description: `For "dxf" or "svg": a flat face of a solid to export at 1:1 mm scale. ${FACE_ARG.description}` },
@@ -683,6 +685,7 @@ export const TOOLS = [
  * @param {(blob: Blob, name: string) => void} app.download
  * @param {(doc: object) => string} app.filename
  * @param {ReturnType<typeof createDrawings>} [app.drawings]  the page's drawings (drawing/make.js), with what it has made of them
+ * @param {(id: string) => number} [app.activeSheet]  current page of this drawing, or 1
  * @param {(id: string) => void} [app.drawingShown]  a command made or changed this drawing
  */
 export function createCommands(app) {
@@ -1608,6 +1611,22 @@ export function createCommands(app) {
 
 
   // ---- drawings
+  function undrawn(pages) {
+    const missing = pages.flatMap((p) => [...p.dims, ...p.symbols, ...p.datums, ...p.frames])
+      .filter((x) => x.problem).map(({ id, problem }) => ({ id, problem }));
+    return missing.length ? { not_drawn: missing } : {};
+  }
+  function exportText({ format, download }, filename, text, details) {
+    const bytes = new TextEncoder().encode(text).length,
+      meta = { format, filename, bytes, ...details };
+    if (download) {
+      const type = format === 'svg' ? 'image/svg+xml' : 'application/dxf';
+      app.download(new Blob([text], { type }), filename);
+      return { ...meta, downloaded: true };
+    }
+    if (bytes > 30e6) throw Error(`The file is ${Math.round(bytes / 1e6)} MB: too large to return; ask for download: true.`);
+    return { ...meta, text };
+  }
   /** A drawing by id or by name; nothing given: the newest. */
   function drawingOf(ref) {
     const list = Drawing.drawingsOf(doc());
@@ -2948,12 +2967,24 @@ export function createCommands(app) {
       const format = a.format ?? 'step';
       if (!['3mf', 'step', 'stl', 'pdf', 'dxf', 'svg'].includes(format))
         throw Error('"format" is "3mf", "step", "stl", "pdf", "dxf" or "svg". (The project itself is get_document.)');
-      if (a.drawing !== undefined && format !== 'pdf') throw Error('"drawing" is for format "pdf".');
-      if ((a.face !== undefined || a.sketch !== undefined || a.section !== undefined) && format !== 'dxf' && format !== 'svg')
-        throw Error('"face", "sketch" and "section" are for 2D formats "dxf" and "svg".');
-      if (format === 'dxf' || format === 'svg') {
+      const vector = format === 'dxf' || format === 'svg',
+        contour = a.face !== undefined || a.sketch !== undefined || a.section !== undefined;
+      if (a.drawing !== undefined && contour) throw Error('Give "drawing" on its own, without "face", "sketch" or "section".');
+      if (a.drawing !== undefined && !vector && format !== 'pdf') throw Error('"drawing" is for format "pdf", "svg" or "dxf".');
+      if (a.sheet !== undefined && (!vector || a.drawing === undefined)) throw Error('Give "sheet" only with "drawing" for "svg" or "dxf". PDF includes all sheets.');
+      if (contour && !vector) throw Error('"face", "sketch" and "section" are for 2D formats "dxf" and "svg".');
+      if (vector) {
         if (a.part !== undefined || a.per_part !== undefined)
-          throw Error('For 2D DXF/SVG export, give "face", "sketch" or "section". Omit "part" and "per_part".');
+          throw Error('For 2D DXF/SVG export, give "drawing", "face", "sketch" or "section". Omit "part" and "per_part".');
+        if (a.drawing !== undefined) {
+          if (typeof a.drawing !== 'string' || !a.drawing.trim()) throw Error('Give the drawing id or name.');
+          const d = drawingOf(a.drawing),
+            page = sheetArg(d, a.sheet, app.activeSheet?.(d.id) ?? 1),
+            name = app.filename({ meta: { name: `${doc().meta.name} - ${d.name}${Drawing.sheetsOf(d) > 1 ? ` - Sheet ${page}` : ''}` } }) + '.' + format,
+            sheet = await sheetOf(d, page),
+            text = format === 'svg' ? sheetToSVG(sheet) : sheetToDXF(sheet);
+          return exportText(a, name, text, { drawing: d.id, sheet: page, width: sheet.size[0], height: sheet.size[1], ...undrawn([sheet]) });
+        }
         if (a.face !== undefined && a.sketch !== undefined)
           throw Error('Give either "face" or "sketch" for 2D export, not both.');
         if (a.section !== undefined && (a.face !== undefined || a.sketch !== undefined))
@@ -3022,25 +3053,10 @@ export function createCommands(app) {
             throw Error('For 2D DXF/SVG export, select a flat face or a sketch, or pass "face" (e.g. "top", "this", { "face": 0 }) or "sketch".');
           }
         }
-        const out = format === 'dxf' ? contoursToDXF(loops) : contoursToSVG(loops, { title }),
-          bytes = new TextEncoder().encode(out.text).length,
-          mime = format === 'svg' ? 'image/svg+xml' : 'application/dxf',
-          meta = {
-            format,
-            filename: name,
-            bytes,
-            width: round(out.width, 4),
-            height: round(out.height, 4),
-            outer: out.outer,
-            holes: out.holes,
-            ...sectionMeta,
-          };
-        if (a.download) {
-          app.download(new Blob([out.text], { type: mime }), name);
-          return { ...meta, downloaded: true };
-        }
-        if (bytes > 30e6) throw Error(`The file is ${Math.round(bytes / 1e6)} MB: too large to return; ask for download: true.`);
-        return { ...meta, text: out.text };
+        const out = format === 'dxf' ? contoursToDXF(loops) : contoursToSVG(loops, { title });
+        return exportText(a, name, out.text, {
+          width: round(out.width, 4), height: round(out.height, 4), outer: out.outer, holes: out.holes, ...sectionMeta,
+        });
       }
       if (format === 'pdf') {
         if (a.part !== undefined || a.per_part !== undefined) throw Error('A PDF is of a drawing: give "drawing", not "part" or "per_part".');
@@ -3048,12 +3064,12 @@ export function createCommands(app) {
           pages = await drawings.sheets(doc(), store.state.build, d.id),
           bytes = sheetToPDF(pages, { title: `${partById(doc(), d.part)?.name ?? ''} - ${d.name}` }),
           name = app.filename({ meta: { name: `${doc().meta.name} - ${d.name}` } }) + '.pdf',
-          missing = pages.flatMap((p) => [...p.dims, ...p.symbols, ...p.datums, ...p.frames]).filter((x) => x.problem).map((x) => ({ id: x.id, problem: x.problem }));
+          meta = { format, filename: name, bytes: bytes.length, ...undrawn(pages) };
         if (a.download) {
           app.download(new Blob([bytes], { type: 'application/pdf' }), name);
-          return { format, filename: name, bytes: bytes.length, downloaded: true, ...(missing.length ? { not_drawn: missing } : {}) };
+          return { ...meta, downloaded: true };
         }
-        return { format, filename: name, bytes: bytes.length, base64: toBase64(bytes), ...(missing.length ? { not_drawn: missing } : {}) };
+        return { ...meta, base64: toBase64(bytes) };
       }
       if (!bodies().length) throw Error('There is no body to export yet.');
       const only = a.part !== undefined ? partOf(a.part) : null,

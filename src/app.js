@@ -125,7 +125,6 @@ import { drawingsOf, drawingById, scaleText, SHEETS, SCALES, FIELDS, FIELD_NAMES
 import { MARGIN } from './drawing/layout.js';
 import { clickables, thingAt } from './drawing/pick.js';
 import { sheetToSVG } from './drawing/svg.js';
-import { sheetToPDF } from './drawing/pdf.js';
 import { createSharePage } from './share/page.js';
 import { createExplorer } from './share/explorer.js';
 import { importOf, copyBeside } from './doc/library.js';
@@ -6680,6 +6679,14 @@ const actions = {
       aloneName = alone ? partById(d, alone.part)?.name ?? 'one part' : null,
       page = drawing ? Math.min(Math.max(1, sheetPage), sheetsOf(drawing)) : null,
       sheetLabel = drawing ? `${drawing.name}${sheetsOf(drawing) > 1 ? `, sheet ${page}` : ''}` : null,
+      drawingFiles = drawing ? `<div class="export-2d export-drawing">
+        <div class="export-2d-head">Workshop drawing · ${esc(sheetLabel)}</div>
+        <p class="export-2d-status">PDF saves all sheets. SVG and DXF save this sheet at paper size.</p>
+        <div class="export-2d-actions">
+          <button data-modal="sheet-pdf" title="All sheets as PDF for printing at 100%">PDF</button>
+          <button data-modal="sheet-svg" title="This sheet as SVG with a white background">SVG</button>
+          <button data-modal="sheet-dxf" title="This sheet as ASCII DXF R12 with separate layers for lines, dimensions and frame">DXF</button>
+        </div></div>` : '',
       t2d = export2dTarget(),
       can2d = t2d.kind !== 'none',
       dxfTip = can2d
@@ -6702,7 +6709,7 @@ const actions = {
         `</div></div>`;
     showModal(
       'Export',
-      '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p><b>PNG</b> saves ' +
+      drawingFiles + '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p><b>PNG</b> saves ' +
         (sheetLabel
           ? `the whole sheet of the open drawing (${esc(sheetLabel)}) as an image.`
           : `the current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''} as an image, just as it stands on screen.`) +
@@ -6723,13 +6730,14 @@ const actions = {
         if (a === 'bom') return openBom();
         const only = id('export-only')?.checked ? id('export-only').value : null;
         closeModal();
+        if (drawing && a.startsWith('sheet-')) return exportDrawing(a.slice(6), drawing.id, page);
         if (a !== 'cancel') exportFile(a, only);
       },
       true
     );
     // One part only, when one is selected: asked for here, or beforehand with the part's own Export button.
     if (p && !editor) {
-      $('#modal-root .export-bom, #modal-root .export-2d').insertAdjacentHTML(
+      $('#modal-root .export-bom, #modal-root .export-2d:not(.export-drawing)').insertAdjacentHTML(
         'beforebegin',
         check(
           'export-only',
@@ -8389,17 +8397,15 @@ actions['sheet-setup'] = () => {
     true
   );
 };
-actions['sheet-pdf'] = async () => {
-  const d = drawingById(store.state.doc, openSheet);
-  if (!d) return;
-  try {
-    const sheets = await drawingsMaker.sheets(store.state.doc, store.state.build, d.id);
-    download(new Blob([sheetToPDF(sheets, { title: `${partById(store.state.doc, d.part)?.name ?? ''} - ${d.name}` })], { type: 'application/pdf' }), filename({ meta: { name: `${store.state.doc.meta.name} - ${d.name}` } }) + '.pdf');
-    toast('The drawing is downloaded as a PDF: print it at 100 % (actual size) for its scale to hold.');
-  } catch (e) {
-    toast(String(e?.message ?? e));
-  }
-};
+async function exportDrawing(format, drawing, page) {
+  const r = await api.run('export', { format, drawing, download: true, ...(format === 'pdf' ? {} : { sheet: page }) });
+  if (!r.ok) return toast(r.error);
+  const { filename, bytes, not_drawn } = r.result;
+  window.__lastExport = { format, size: bytes, name: filename };
+  if (not_drawn) return toast(`${filename} saved. ${not_drawn.length} not drawn. Check the drawing before use.`);
+  toast(format === 'pdf' ? 'PDF saved. Print at 100 % (actual size) for the scale to hold.' : `${filename} saved at paper size.`);
+}
+actions['sheet-pdf'] = () => exportDrawing('pdf', openSheet);
 renderTools();
 renderBrowser();
 renderToggles();
@@ -8487,6 +8493,7 @@ const api = createCommands({
   download,
   filename,
   drawings: drawingsMaker,
+  activeSheet: (id) => id === openSheet ? sheetPage : 1,
   drawingShown: (drawingId) => showSheet(drawingId),
 });
 // The bridge to an MCP client (src/api/bridge.js). It connects only when the person chooses to.
