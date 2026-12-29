@@ -10,8 +10,25 @@ import { bedLines } from './printbed.js';
 import { drawBalance } from './com.js';
 import { PAIR_COLORS, drawClearance } from './clearance-line.js';
 import { drawHoleAxes, holeColor } from './hole-line.js';
+import { REGIONS, quatFor, facing, placeCube, cubeShape, hitCube, pointOn, drawCube } from './viewcube.js';
 
 const GRID = () => shade('#dce4e5', '#2a3738'); // the squares under a sketch
+/** How long the camera takes to a view chosen on the view cube, in ms, and how far a pixel turns the model when the cube is dragged. */
+const TURN_MS = 280,
+  CUBE_DRAG = Math.PI / 180;
+/**
+ * The lights of the screen. The key light, the fill and the rim go with the camera (`at`: to its right, up, and towards
+ * the eye), so that a chamfer or a hole reads the same from every side; the sky stays over the model, whose up is Z.
+ * Together they stay just under what would wash a light colour out. A headset has the light of the room instead.
+ */
+const LIGHTS = () => ({
+  sky: { color: 0xffffff, ground: shade(0xa4b0b5, 0x94a1aa), intensity: 1.75 },
+  key: { at: [0.7, 0.8, 0.75], color: 0xfffaf2, intensity: 2.2 },
+  fill: { at: [-0.9, 0.05, 0.65], color: 0xe6f0ff, intensity: 0.8 },
+  rim: { at: [-0.35, 0.6, -0.9], color: 0xffffff, intensity: shade(0.6, 1.1) },
+});
+/** How much the coloured faces of a check (overhangs, thin walls, draft) shine by themselves: they are told apart also on a side in shadow. */
+const MARK_GLOW = 1.05;
 
 /** Demand-rendered WebGL solids and a CSS-pixel canvas for sketch annotations. */
 export function createViewport(host, callbacks = {}) {
@@ -56,8 +73,14 @@ export function createViewport(host, callbacks = {}) {
     geometries = [], // of the bodies as they are drawn, for their cut surfaces
     marked = [], // numbers and lines in space (labels()), for a headset and for a page that only shows
     markedText = '[]',
-    sun = [], // the lights of the screen, which stand where the model stands
-    lamp = null, // the light of a room, for a headset: from above, and it stays when the model is turned
+    sun = null, // the lights of the screen: { sky, key, fill, rim }
+    room = [], // those of a headset's room: from above, and they stay when the model is turned
+    cube = null, // the view cube as it was last drawn (viewcube.js), or null
+    cubeHot = null, // what of it the mouse is on
+    cubePress = null, // a mouse button or finger that went down on it: { id, touch, hit, from, last, moved }
+    cubeChosen = null, // the last click on it: { at, t }
+    cubeAway = false, // the page has put it away: a drawing lies over the model
+    turning = null, // the camera on its way to a view chosen on the cube: { from, to, quat, t0 }
     queued = false;
   // world: everything of the model, in mm. On the screen it stands where it is; in a headset it is stood in the room.
   let T, renderer, scene, camera, solids, overhangGroup, highlights, toolGroup, interferenceGroup, holeGroup, bedGroup, cuts, clipPlane, modelClip, world, marks, xr;
@@ -133,7 +156,7 @@ export function createViewport(host, callbacks = {}) {
   const dirty = () => {
     if (!queued) {
       queued = true;
-      requestAnimationFrame(render);
+      requestAnimationFrame(() => render());
     }
   };
   function geometry(mesh) {
@@ -360,7 +383,7 @@ export function createViewport(host, callbacks = {}) {
           new T.MeshStandardMaterial({
             color,
             emissive: shade(0x6e1808, 0x85210e),
-            emissiveIntensity: 0.45,
+            emissiveIntensity: MARK_GLOW,
             metalness: 0.08,
             roughness: 0.48,
             side: xr ? T.DoubleSide : T.FrontSide,
@@ -468,7 +491,7 @@ export function createViewport(host, callbacks = {}) {
             new T.MeshStandardMaterial({
               color: tier.color,
               emissive: tier.emissive,
-              emissiveIntensity: 0.42,
+              emissiveIntensity: MARK_GLOW,
               metalness: 0.08,
               roughness: 0.48,
               side: xr ? T.DoubleSide : T.FrontSide,
@@ -828,6 +851,21 @@ export function createViewport(host, callbacks = {}) {
     ctx.stroke();
     ctx.setLineDash([]);
   }
+  /** Which lights are lit: the screen's, or the room's of a headset. */
+  function lit(screen) {
+    for (const light of Object.values(sun)) light.visible = screen;
+    for (const light of room) light.visible = !screen;
+  }
+  function tuneLights() {
+    if (!sun) return;
+    for (const [name, { at, color, ground, intensity }] of Object.entries(LIGHTS())) {
+      const light = sun[name];
+      light.color.set(color);
+      light.groundColor?.set(ground);
+      light.intensity = intensity;
+      if (at) light.userData.at = at;
+    }
+  }
   /** The numbers and lines in space, as objects of the scene: what a headset shows of them. */
   function buildMarks() {
     if (!T) return;
@@ -872,11 +910,15 @@ export function createViewport(host, callbacks = {}) {
         pill(ctx, m.text, s[0], s[1] - (m.lift ?? 0), INK[m.kind] ?? INK.reference);
       }
   }
-  function render() {
+  /** picture: for a picture of the view (snapshot), which has no button in it. */
+  function render(picture = false) {
     queued = false;
     if (xr?.active) return; // the headset draws, frame by frame
+    turnOn();
+    layCube(); // before what is drawn over the model, which keeps out from under it
     ctx.clearRect(0, 0, vp.w, vp.h);
     if (renderer) {
+      for (const name of ['key', 'fill', 'rim']) sun[name].position.fromArray(M.qrot(view.quat, sun[name].userData.at));
       const h = view.dist * M.tanHalf(view),
         aspect = vp.w / vp.h,
         near = Math.max(0.001, view.dist / 1000),
@@ -944,26 +986,130 @@ export function createViewport(host, callbacks = {}) {
       );
     drawOverlay?.(ctx, api);
     if (callbacks.marks) drawMarks();
-    const start = [vp.w - 52, vp.h - 49],
-      axes = [
-        [1, 0, 0],
-        [0, 1, 0],
-        [0, 0, 1],
-      ],
-      colors = ['#c56462', '#469477', '#4c8ec1'];
-    const { right, up } = M.basis(view);
-    axes.forEach((a, i) => {
-      ctx.beginPath();
-      ctx.moveTo(...start);
-      const end = [start[0] + M.dot(a, right) * 27, start[1] - M.dot(a, up) * 27];
-      ctx.lineTo(...end);
-      ctx.strokeStyle = colors[i];
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = colors[i];
-      ctx.font = 'bold 10px system-ui';
-      ctx.fillText('XYZ'[i], end[0] - 3, end[1] - 5);
-    });
+    if (cube) drawCube(ctx, cube, picture ? null : cubeHot, !picture);
+  }
+  // ---- the view cube
+  // A list for the keyboard and for a screen reader: it has every view the cube has, and is seen while it has the focus.
+  const cubeList = document.createElement('select');
+  cubeList.className = 'cube-list';
+  cubeList.hidden = true;
+  cubeList.title = 'Turn the camera to a view of the cube';
+  cubeList.setAttribute('aria-label', 'View cube');
+  cubeList.append(
+    new Option('Turn to…', ''),
+    ...[
+      ['Faces', 'face'],
+      ['Corners', 'corner'],
+      ['Edges', 'edge'],
+    ].map(([label, kind]) => {
+      const group = document.createElement('optgroup');
+      group.label = label;
+      group.append(...REGIONS.filter((r) => r.kind === kind).map((r) => new Option(r.name, r.id)));
+      return group;
+    })
+  );
+  cubeList.addEventListener('change', () => cubeList.value && turnTo(cubeList.value));
+  canvas.after(cubeList);
+  /** What lies over the view, where the cube cannot stand. */
+  function overView() {
+    const own = canvas.getBoundingClientRect();
+    return (callbacks.over?.() ?? [])
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width && r.height)
+      .map((r) => ({ left: r.left - own.left, top: r.top - own.top, right: r.right - own.left, bottom: r.bottom - own.top }));
+  }
+  /** A sketch, a drawing or a headset has the view. Asked of the mode itself: the cube is not gone until the next picture. */
+  const cubeGone = () => !!frame || cubeAway || !!xr?.active;
+  function layCube() {
+    const at = cubeGone() ? null : placeCube(vp, overView()),
+      was = cube;
+    cube = at && { ...cubeShape(view, at), above: at.above };
+    // it made room for something: no longer a click
+    if (cubePress && (!cube || !was || was.x !== cube.x || was.y !== cube.y || was.size !== cube.size)) cubePress.hit = null;
+    if (!cube) pointCube(null);
+    if (cubeList.hidden === !!cube) cubeList.hidden = !cube;
+    if (!cube) return;
+    if (cubeHot && !cubePress && !turning) pointCube(cubeAt(last)); // it has turned under a mouse that rests
+    const top = cube.above ? cube.y - 28 : cube.y + cube.size - 26;
+    cubeList.style.left = cube.x + 'px';
+    cubeList.style.top = top + 'px';
+    cubeList.style.width = cube.size + 'px';
+    const now = turning ? turning.name : facing(view.quat) ?? '';
+    if (cubeList.value !== now) cubeList.value = now;
+  }
+  const calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  /** Turns the camera to a view of the cube ('top', 'top-front-right', 'home'), on the way there unless the person wants less motion. */
+  function turnTo(name) {
+    const to = quatFor(name);
+    if (!to || frame) return;
+    turning = null;
+    if (calm?.matches) view = { ...view, quat: to };
+    else turning = { from: view.quat, to, quat: view.quat, name: name === 'home' ? facing(to) : name, t0: null };
+    moved();
+  }
+  /** The next step of that. It has only the camera's turn: Fit, a pan or a zoom on the way goes with it, and another turn ends it. */
+  function turnOn() {
+    if (!turning) return;
+    if (frame || view.quat !== turning.quat) return void (turning = null);
+    const now = performance.now(),
+      t = Math.min(1, (now - (turning.t0 ??= now)) / TURN_MS);
+    turning.quat = t < 1 ? M.slerp(turning.from, turning.to, t * t * (3 - 2 * t)) : turning.to;
+    view = { ...view, quat: turning.quat };
+    if (t < 1) dirty();
+    else turning = null;
+    callbacks.camera?.();
+  }
+  /** What of the cube is under a pixel, or null. */
+  const cubeAt = (p, e) => (cube && !cubeGone() ? hitCube(cube, ...p, e?.pointerType === 'touch') : null);
+  function pointCube(hit) {
+    if (hit === cubeHot) return;
+    if (hit && !cubeHot) callbacks.leave?.(); // what lies behind the cube is not pointed at
+    cubeHot = hit;
+    canvas.style.cursor = hit ? 'pointer' : '';
+    canvas.title = hit ? `${hit === 'home' ? 'Isometric' : REGIONS.find((r) => r.id === hit).name} view · drag the cube to turn the model` : '';
+    dirty();
+  }
+  /** Whether a pixel is where the cube was just clicked. It has turned since, and the second click of a double-click, or a
+   *  hand that shakes, means neither another side of it nor the model behind. */
+  const cubeAgain = (p, e) => !!cubeChosen && !cubeGone() && performance.now() - cubeChosen.t < 500 && Math.hypot(p[0] - cubeChosen.at[0], p[1] - cubeChosen.at[1]) <= (e.pointerType === 'touch' ? 14 : 8);
+  function cubeDown(e, p) {
+    if (e.button !== 0 || e.altKey) return false;
+    const again = cubeAgain(p, e),
+      hit = cubeAt(p, e);
+    if (!hit && !again) return false;
+    pointCube(hit);
+    if (again) cubeChosen = { at: p, t: performance.now() };
+    cubePress = { id: e.pointerId, touch: e.pointerType === 'touch', hit: again ? null : hit, from: p, last: p, moved: false };
+    return true;
+  }
+  function cubeMove(e, p) {
+    if (cubeGone()) return;
+    last = p;
+    if (!cubePress.moved && Math.hypot(p[0] - cubePress.from[0], p[1] - cubePress.from[1]) <= (cubePress.touch ? 8 : 4)) return;
+    if (!cubePress.moved) {
+      cubePress.moved = true;
+      canvas.style.cursor = 'grabbing';
+    }
+    view = M.orbit(view, p[0] - cubePress.last[0], p[1] - cubePress.last[1], view.target, CUBE_DRAG);
+    cubePress.last = p;
+    moved();
+  }
+  /** p null: the press was called off. */
+  function cubeUp(e, p) {
+    const { hit, moved: dragged, touch } = cubePress;
+    cubePress = null;
+    if (p) last = p;
+    if (dragged) layCube(); // as it stands now, not as it was drawn last
+    const now = p && cubeAt(p, e);
+    if (hit && !dragged && now === hit) {
+      cubeChosen = { at: p, t: performance.now() };
+      turnTo(hit);
+    }
+    canvas.style.cursor = '';
+    cubeHot = null;
+    canvas.title = '';
+    if (now && !touch) pointCube(now);
+    dirty();
   }
   function resize() {
     const rect = host.getBoundingClientRect();
@@ -1065,6 +1211,18 @@ export function createViewport(host, callbacks = {}) {
   // Where the page draws or holds a handle under the finger (callbacks.touchDraws), one finger is the mouse;
   // on a page that only shows, so is the mouse on such a handle (it does not turn the model).
   const fingers = new Map(); // pointerId -> where it is
+  // One thing at a time: whoever is down first has the view (several fingers together, but not a mouse and a finger). Another
+  // pointer is deaf: it means nothing until it is let go, also when that is after the first one. So is every pointer that is
+  // down when the view is taken over by something else.
+  const roles = new Map(); // pointerId -> 'cube', 'finger', 'mouse' or 'deaf', from its press to its release
+  let quiet = false; // the finger just let go meant nothing to the page, and the browser may still make a click of it
+  function takeOver() {
+    const held = drawing !== null || (!navigation && [...roles.values()].includes('mouse'));
+    for (const id of roles.keys()) roles.set(id, 'deaf');
+    fingers.clear();
+    navigation = pressed = tap = pinch = drawing = cubePress = null;
+    if (held) callbacks.taken?.(); // now, before anything is built on what was being dragged
+  }
   let tap = null, // the one finger down that has not moved yet: { id, p, e }
     pinch = null, // two fingers: { d, mid } as they were
     drawing = null; // the finger that is the mouse
@@ -1077,7 +1235,6 @@ export function createViewport(host, callbacks = {}) {
     callbacks.camera?.();
   };
   function fingerDown(e, p) {
-    canvas.setPointerCapture(e.pointerId);
     if (drawing !== null) return; // a second finger while drawing is not a gesture
     if (!fingers.size && callbacks.touchDraws?.(p)) {
       drawing = e.pointerId;
@@ -1130,25 +1287,48 @@ export function createViewport(host, callbacks = {}) {
     pinch = fingers.size >= 2 ? two() : null;
   }
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // A drag out of the view selected the words of the page, and the next one was the browser's own drag of that selection.
+  canvas.addEventListener('mousedown', (e) => e.preventDefault());
   canvas.addEventListener('pointerdown', (e) => {
     canvas.focus();
-    const p = local(e);
+    const p = local(e),
+      touch = e.pointerType === 'touch';
+    quiet = false;
+    if (roles.has(e.pointerId)) release(e, null); // it was let go without a word of it
+    const others = [...roles.values()].filter((r) => r !== 'deaf'),
+      pinches = touch && (cubePress ? cubePress.touch && !cubeGone() : others.every((r) => r === 'finger'));
+    canvas.setPointerCapture(e.pointerId);
+    if (others.length && !pinches) return void roles.set(e.pointerId, 'deaf');
     last = p;
-    if (e.pointerType === 'touch') return fingerDown(e, p);
-    if (e.button === 1 || e.button === 2 || e.altKey) {
-      navigation = { pan: e.button === 1 || e.shiftKey || !!frame };
-      canvas.setPointerCapture(e.pointerId);
-    } else {
+    if (cubePress) {
+      // two fingers, of which the first is on the cube: they pinch, as anywhere
+      fingers.set(cubePress.id, cubePress.last);
+      roles.set(cubePress.id, 'finger');
+      cubePress = null;
+      pointCube(null);
+    } else if (!others.length && cubeDown(e, p)) return void roles.set(e.pointerId, 'cube');
+    roles.set(e.pointerId, touch ? 'finger' : 'mouse');
+    if (touch) return fingerDown(e, p);
+    if (e.button === 1 || e.button === 2 || e.altKey) navigation = { pan: e.button === 1 || e.shiftKey || !!frame };
+    else {
       callbacks.down?.(p, e);
-      if (e.button === 0) {
-        canvas.setPointerCapture(e.pointerId);
-        if (callbacks.viewer && !callbacks.touchDraws?.(p)) pressed = p;
-      }
+      if (e.button === 0 && callbacks.viewer && !callbacks.touchDraws?.(p)) pressed = p;
     }
   });
   canvas.addEventListener('pointermove', (e) => {
     const p = local(e);
-    if (e.pointerType === 'touch') return fingerMove(e, p);
+    // a mouse with no button down that still has a role: its release went by unseen
+    if (roles.has(e.pointerId) && e.pointerType !== 'touch' && !e.buttons) release(e, null);
+    const role = roles.get(e.pointerId);
+    if (role === 'deaf') return;
+    if (role === 'cube') return cubeMove(e, p);
+    if (e.pointerType === 'touch') return role && fingerMove(e, p);
+    if (!role) {
+      // a mouse that is pushed while a finger works, or whose button went down elsewhere or for something that was called off
+      if (e.buttons || [...roles.values()].some((r) => r !== 'deaf')) return;
+      pointCube(cubeAt(p, e));
+      if (cubeHot || cubeAgain(p, e)) return void (last = p);
+    }
     if (!navigation && pressed && Math.hypot(p[0] - pressed[0], p[1] - pressed[1]) > 5) navigation = { pan: e.shiftKey };
     if (navigation) {
       view = navigation.pan
@@ -1159,25 +1339,36 @@ export function createViewport(host, callbacks = {}) {
     } else callbacks.move?.(p, e);
     last = p;
   });
-  canvas.addEventListener('pointerup', (e) => {
-    if (e.pointerType === 'touch') {
-      fingerUp(e, local(e), false);
-      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-      return;
-    }
-    pressed = null;
-    if (navigation) navigation = null;
-    else callbacks.up?.(local(e), e);
+  /** A pointer is let go at p, or (p null) what it did is called off. One without a role did not begin here, and means nothing. */
+  function release(e, p) {
+    const role = roles.get(e.pointerId);
+    roles.delete(e.pointerId);
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    if (!role) return;
+    if (e.pointerType === 'touch' && (role === 'cube' || role === 'deaf')) quiet = true;
+    if (role === 'cube') return cubeUp(e, p);
+    if (role === 'finger') return fingerUp(e, p, !p);
+    if (role !== 'mouse') return;
+    const turned = navigation;
+    navigation = pressed = null;
+    if (turned) return;
+    if (p) callbacks.up?.(p, e);
+    else callbacks.cancel?.();
+  }
+  canvas.addEventListener('pointerup', (e) => release(e, local(e)));
+  canvas.addEventListener('pointercancel', (e) => release(e, null));
+  canvas.addEventListener('lostpointercapture', (e) => release(e, null)); // after a release it has no role any more
+  // what the page puts where the finger was (a card, a row) is not clicked by a finger that let go of the cube, or that meant nothing
+  canvas.addEventListener('touchend', (e) => {
+    if (quiet && e.cancelable) e.preventDefault();
+    quiet = false;
+  }, { passive: false });
+  canvas.addEventListener('pointerleave', (e) => {
+    if (e.pointerType === 'touch') return;
+    if (!cubePress) pointCube(null);
+    callbacks.leave?.();
   });
-  canvas.addEventListener('pointercancel', (e) => {
-    if (e.pointerType === 'touch') return fingerUp(e, local(e), true);
-    navigation = null;
-    pressed = null;
-    callbacks.cancel?.();
-  });
-  canvas.addEventListener('pointerleave', (e) => e.pointerType !== 'touch' && callbacks.leave?.());
-  canvas.addEventListener('dblclick', (e) => callbacks.double?.(local(e), e));
+  canvas.addEventListener('dblclick', (e) => cubeAt(local(e), e) || cubeAgain(local(e), e) || callbacks.double?.(local(e), e));
   canvas.addEventListener(
     'wheel',
     (e) => {
@@ -1369,11 +1560,13 @@ export function createViewport(host, callbacks = {}) {
       enter: async () => {
         if (!xr) throw new Error('The 3D view has not started yet.');
         const mode = await xr.enter();
-        for (const light of sun) light.visible = false;
-        lamp.visible = true;
+        takeOver();
+        lit(false);
         bedGroup.visible = false; // the plate with the switches stands there
         aim();
         buildMarks();
+        layCube(); // away, with its list
+        api.redraw();
         return mode;
       },
       exit: () => xr?.exit(),
@@ -1411,7 +1604,9 @@ export function createViewport(host, callbacks = {}) {
       dirty();
     },
     setFrame(f, box) {
+      const other = !f !== !frame;
       frame = f;
+      if (other) takeOver();
       if (f) {
         view = { ...M.lookAtFrame(view, f), ortho: true };
         if (box) view = M.fitInPlane(view, vp, f, box);
@@ -1457,9 +1652,32 @@ export function createViewport(host, callbacks = {}) {
         dirty();
       }
     },
+    /** The view cube: `away` puts it away while something else has the place of the view; for the tests, where it stands
+     *  and a pixel of a part of it (null when that is turned away). */
+    cube: {
+      get away() {
+        return cubeAway;
+      },
+      set away(on) {
+        const other = cubeAway !== !!on;
+        cubeAway = !!on;
+        if (other) takeOver();
+        dirty();
+      },
+      get box() {
+        return cube && { x: cube.x, y: cube.y, size: cube.size };
+      },
+      get hot() {
+        return cubeHot;
+      },
+      get turning() {
+        return !!turning;
+      },
+      at: (id) => cube && pointOn(cube, id),
+    },
     /** The view as one picture: the solids and what is drawn over them, on `background` (left out: the page's own, light or dark). */
     snapshot(background = shade('#edf2f2', '#212b2b')) {
-      render(); // now: a WebGL canvas can only be read in the same task that drew it
+      render(true); // now: a WebGL canvas can only be read in the same task that drew it
       const out = document.createElement('canvas');
       out.width = canvas.width;
       out.height = canvas.height;
@@ -1468,6 +1686,7 @@ export function createViewport(host, callbacks = {}) {
       g.fillRect(0, 0, out.width, out.height);
       if (renderer) g.drawImage(renderer.domElement, 0, 0, out.width, out.height);
       g.drawImage(canvas, 0, 0);
+      dirty();
       return out;
     },
     toggleProjection() {
@@ -1477,7 +1696,11 @@ export function createViewport(host, callbacks = {}) {
     },
   };
   new ResizeObserver(resize).observe(host);
+  // what lies over the view comes, goes and grows without the camera moving: the cube makes room for it
+  const overSizes = new ResizeObserver(dirty);
+  for (const el of callbacks.over?.() ?? []) overSizes.observe(el);
   onTheme(() => {
+    tuneLights();
     buildBed();
     buildSolids(); // the edges of a see-through body are drawn against the page
     highlightsNow();
@@ -1499,20 +1722,14 @@ export function createViewport(host, callbacks = {}) {
       renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
       surface.append(renderer.domElement);
       scene = new T.Scene();
-      scene.add(new T.HemisphereLight(0xffffff, 0x75838c, 2.8));
-      for (const [pos, intensity] of [
-        [[100, -120, 160], 3],
-        [[-80, 40, 90], 1.4],
-      ]) {
-        const light = new T.DirectionalLight(0xffffff, intensity);
-        light.position.fromArray(pos);
-        scene.add(light);
-        sun.push(light);
-      }
-      lamp = new T.DirectionalLight(0xffffff, 3);
+      const lamp = new T.DirectionalLight(0xffffff, 3);
       lamp.position.set(0.6, 2, 1); // a headset's space has Y up
-      lamp.visible = false;
-      scene.add(lamp);
+      room = [new T.HemisphereLight(0xffffff, 0x75838c, 2.8), lamp];
+      sun = { sky: new T.HemisphereLight(), key: new T.DirectionalLight(), fill: new T.DirectionalLight(), rim: new T.DirectionalLight() };
+      sun.sky.position.set(0, 0, 1); // the model's up, not three.js's
+      scene.add(...room, ...Object.values(sun));
+      tuneLights();
+      lit(true);
       solids = new T.Group();
       overhangGroup = new T.Group();
       for (const layer of tierLayers) layer.group = new T.Group();
@@ -1553,8 +1770,7 @@ export function createViewport(host, callbacks = {}) {
           button: (name) => callbacks.xrButton?.(name),
           joint: (part, value, done) => callbacks.xrJoint?.(part, value, done),
           ended() {
-            for (const light of sun) light.visible = true;
-            lamp.visible = false;
+            lit(true);
             bedGroup.visible = true;
             aim();
             buildMarks();

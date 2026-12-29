@@ -415,6 +415,8 @@ const smallView = matchMedia('(max-width: 760px), (max-height: 520px)');
 /** What a check says when it is turned on: `short` where the model needs the room. */
 const hint = (long, short) => toast(smallView.matches ? short : long);
 const view = createViewport(id('viewport'), {
+  // the view cube stands beside and over these, never under them (view/viewcube.js)
+  over: () => [...id('viewport').querySelectorAll(':scope > :is(.viewbar, .sectionbar, .context-note, .panel, .example-note, .agent-line, .view-help, .sketch-numbers, .toast), :scope > .welcome > *')],
   // a finger is the mouse in a sketch, while moving a part, and on a handle; elsewhere it turns the model
   touchDraws: (p) => !!(editor || mover || overJoint(p) || overSectionArrow(p)),
   down: (p, e) => {
@@ -503,6 +505,14 @@ const view = createViewport(id('viewport'), {
     dropSection();
     if (jointDrag) return cancelJoint();
     return editor ? editor.cancel() : mover && moveUp();
+  },
+  // a sketch, a drawing or a headset took the view from under the pointer: what it dragged is called off
+  taken: () => {
+    modelPress = null;
+    dropSection();
+    if (jointDrag?.kind === 'ring' || jointDrag?.kind === 'arrow') cancelJoint();
+    else if (mover) moveUp();
+    else if (editor && openSheet) editor.cancel();
   },
   error: toast,
   ready: () => {
@@ -2912,6 +2922,12 @@ function dragJoint(p, e) {
 function dropJoint() {
   const g = jointDrag;
   if (!g) return;
+  if (g.base !== store.state.doc) {
+    // an agent, or another project: the drag is of a model that is no longer there, and must not bring it back
+    cancelJoint();
+    toast('The model was changed meanwhile, so the joint was not moved.');
+    return;
+  }
   jointDrag = null;
   clearTimeout(previewTimer);
   clearTimeout(seatJointTimer);
@@ -3060,7 +3076,7 @@ function jointInput(e) {
         livePart = partById(liveDoc, p.id) ?? p;
       jointDrag = { id: p.id, kind: 'panel', base: store.state.doc, doc: liveDoc, value: livePart.joint.value, value0: livePart.joint.value, baseValue: p.joint.value, resumeAnim };
       renderJointBar();
-    } else if (jointDrag.id !== p.id) return;
+    } else if (jointDrag.id !== p.id || jointDrag.kind !== 'panel') return; // a handle or a watching page has it
     jointTo(Number(e.target.value));
     if (e.type === 'change') dropJoint();
   } else if (e.target.classList.contains('joint-value') && e.type === 'change') {
@@ -4080,7 +4096,9 @@ function drawNotes(ctx) {
   const bar = document.querySelector('.viewbar')?.getBoundingClientRect(),
     canvasTop = view.canvas.getBoundingClientRect().top,
     top = bar && bar.height ? bar.bottom - canvasTop + 26 : 0;
-  const drawn = layoutBubbles(items, { ...vp, top }).map((placed) => {
+  const cube = view.cube.box,
+    taken = cube ? [{ x: cube.x, y: cube.y, w: cube.size, h: cube.size }] : [];
+  const drawn = layoutBubbles(items, { ...vp, top, taken }).map((placed) => {
     const it = items.find((x) => x.id === placed.id),
       gone = it.now.status !== 'ok',
       done = it.note.status === 'resolved';
@@ -6958,6 +6976,7 @@ const actions = {
           ['Ctrl+S / Ctrl+O', 'Save / Open'],
           ['F6 / Home', 'Fit / Isometric view'],
           ['Right drag', 'Orbit (pan in sketch)'],
+          ['View cube', 'Click a side, an edge or a corner to look from there; drag it to orbit'],
           ['Middle / Shift-right drag', 'Pan'],
           ['Scroll', 'Zoom at cursor'],
           ['Esc', 'Cancel tool or dialog'],
@@ -7830,6 +7849,7 @@ async function renderSheet() {
     if (!openSheet && box.contains(document.activeElement)) view.canvas.focus();
   }
   box.hidden = !openSheet;
+  view.cube.away = !!openSheet;
   if (!openSheet) {
     box.innerHTML = '';
     sheetNow = null;
@@ -9297,6 +9317,18 @@ window.corecad = {
   },
   get viewport() {
     return view.view;
+  },
+  /** The view cube: { box: { x, y, size }, hot, turning } in page coordinates, or null while it is away; and
+   *  viewCubeAt(id), the point of the page on a side, edge or corner of it ('top', 'top-front', 'home'). */
+  get viewCube() {
+    const r = view.canvas.getBoundingClientRect(),
+      { box, hot, turning } = view.cube;
+    return box && { box: { ...box, x: box.x + r.left, y: box.y + r.top }, hot, turning };
+  },
+  viewCubeAt(name) {
+    const r = view.canvas.getBoundingClientRect(),
+      p = view.cube.at(name);
+    return p && [p[0] + r.left, p[1] + r.top];
   },
   /** How the model is looked at: { camera, section, xray }. */
   /** The headset on this page, for the tests: whether it is on, how big the model stands, and where in the room a

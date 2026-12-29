@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `3afde22166`
+`main` is what is published. The page is build `5a9b55637f`
 (`src/version.js` names the build).
 
 What it does:
@@ -2823,3 +2823,24 @@ or modelling history.
 The export tests read the bytes back in JavaScript and Python, including
 the signed volume, bounds, normals, materials and large indices. The MCP
 test also reads a private file made by a local cloud tab.
+
+## The view cube, and softer light (2026-12-29)
+
+- The small axes in the lower right corner are now a view cube (t1493). It turns
+  with the camera, in parallel view and in perspective. A click on a side, an edge
+  or a corner looks at the model from there, dragging it turns the model, and the
+  house beside it is the isometric view. The axes stand beside it, always all three.
+- It never chooses what lies behind it. It keeps clear of every bar, card and note,
+  gets smaller in a low window, and is away where there is no room, in a sketch,
+  over a drawing and in a headset. The watching page has it as well.
+- Tab after the model goes to a list with the same 26 views.
+- The light on the solids follows the camera, with the sky over the model instead of
+  behind it. Pale parts are no longer washed out, and rounded corners, holes and
+  cylinders show their shape from every side, in light and dark. The headset's light
+  is as it was.
+- One pointer has the view at a time: a finger on the cube can no longer let go of a
+  joint that the mouse holds. Notes on the model keep out of the cube's corner.
+
+`tools/e2e_viewcube.py` clicks, drags, pinches and double-clicks the cube with a mouse
+and with fingers at the three window sizes, interrupts it, and reads the tones of a pale
+plate in both themes.

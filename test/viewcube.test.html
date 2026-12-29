@@ -1,0 +1,168 @@
+<!doctype html><meta charset="utf-8"><title>The view cube</title><script type="module">
+import { test, eq, near, ok, run } from './harness.js';
+import * as M from '../src/view/camera-math.js';
+import { REGIONS, quatFor, facing, placeCube, cubeShape, hitCube, pointOn, TONES, SIZE, SMALL, LEAST, LETTER } from '../src/view/viewcube.js';
+
+const camera = (quat, ortho = true) => ({ target: [3, -4, 5], quat, dist: 200, fov: 35, ortho }),
+  box = { x: 500, y: 300, size: SIZE },
+  middle = [box.x + SIZE - SIZE * 0.36 - 2, box.y + SIZE * 0.36 + 2],
+  // the same turns at every run
+  turns = Array.from({ length: 60 }, (_, i) => M.qnorm([Math.sin(i * 1.7), Math.cos(i * 2.3), Math.sin(i * 0.9 + 1), Math.cos(i * 1.1 + 2)]));
+
+test('The cube has the six standard sides, twelve edges and eight corners, each with a name', () => {
+  eq(REGIONS.length, 26);
+  eq(REGIONS.filter((r) => r.kind === 'face').map((r) => r.id), ['top', 'bottom', 'front', 'back', 'left', 'right']);
+  eq([REGIONS.filter((r) => r.kind === 'edge').length, REGIONS.filter((r) => r.kind === 'corner').length], [12, 8]);
+  eq(REGIONS.find((r) => r.n.join() === '1,-1,1').name, 'Top front right');
+  eq(new Set(REGIONS.map((r) => r.name)).size, 26);
+  for (const r of REGIONS) eq(r.points.length, { face: 4, edge: 4, corner: 3 }[r.kind], r.id);
+});
+
+test('A side turns the camera to the same standard view as its button, and the rest have Z up', () => {
+  for (const name of Object.keys(M.STANDARD)) eq(quatFor(name), M.quatLooking(...M.STANDARD[name]), name);
+  near(quatFor('top-front-right'), quatFor('home'));
+  for (const { id, n, kind } of REGIONS) {
+    const { back, up, right } = M.basis(camera(quatFor(id)));
+    near(back, M.unit(n), 1e-9, id);
+    if (kind !== 'face') {
+      near(right[2], 0, 1e-9, id + ' is level');
+      ok(up[2] > 0, id + ' is the right way up');
+    }
+  }
+  eq(quatFor('sideways'), null);
+});
+
+test('In its own view each side, edge and corner is in the middle of the cube, and is what is pointed at there', () => {
+  for (const ortho of [true, false])
+    for (const { id } of REGIONS) {
+      const shape = cubeShape(camera(quatFor(id), ortho), box);
+      eq(hitCube(shape, ...middle), id, `${id} ${ortho ? 'ortho' : 'perspective'}`);
+      if (id.split('-').length === 1) near(pointOn(shape, id), middle, 1e-6, id);
+    }
+});
+
+test('From the isometric view three sides are seen, and the others are turned away', () => {
+  for (const ortho of [true, false]) {
+    const shape = cubeShape(camera(quatFor('home'), ortho), box);
+    for (const id of ['top', 'front', 'right', 'top-front', 'top-right', 'front-right', 'top-front-right']) eq(hitCube(shape, ...pointOn(shape, id)), id);
+    for (const id of ['bottom', 'back', 'left', 'bottom-back', 'bottom-back-left']) eq(pointOn(shape, id), null, id);
+    const [top, front, right] = ['top', 'front', 'right'].map((id) => pointOn(shape, id));
+    ok(top[1] < front[1] && top[1] < right[1] && front[0] < right[0], 'as the model stands: the top over the front, and the right to the right');
+  }
+});
+
+test('From any side: what is seen can be hit, nothing outside the cube is, and all of it is inside its square', () => {
+  for (const ortho of [true, false])
+    for (const quat of turns) {
+      const shape = cubeShape(camera(quat, ortho), box);
+      for (const { id } of REGIONS) {
+        const p = pointOn(shape, id);
+        if (p) eq(hitCube(shape, ...p), id, id);
+      }
+      for (const p of [...shape.faces.flatMap((f) => f.at), ...shape.axes.map((a) => a.label)]) ok(p[0] >= box.x && p[0] <= box.x + SIZE && p[1] >= box.y && p[1] <= box.y + SIZE, 'inside: ' + p);
+      for (let a = 0; a < 7; a += 0.5) eq(hitCube(shape, middle[0] + Math.cos(a) * SIZE * 0.41, middle[1] + Math.sin(a) * SIZE * 0.41), null, 'a click beside it goes to the model');
+      eq(shape.axes.length, 3, 'every axis is drawn');
+    }
+});
+
+test('The letters of the axes never lie on each other, on Home or outside the square, nor on the cube in its own views', () => {
+  const within = (pts, x, y) => pts.reduce((c, [a, b], i) => { const [d, e] = pts[(i + 1) % pts.length]; return b > y !== e > y && x < ((d - a) * (y - b)) / (e - b) + a ? !c : c; }, false);
+  for (const size of [LEAST, SMALL, SIZE])
+    for (const ortho of [true, false])
+      for (const [quat, own] of [...REGIONS.map((r) => [quatFor(r.id), r.id]), ...turns.map((q) => [q, null])]) {
+        const shape = cubeShape(camera(quat, ortho), { x: 0, y: 0, size }),
+          at = shape.axes.map((a) => a.label);
+        for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) ok(Math.hypot(at[i][0] - at[j][0], at[i][1] - at[j][1]) > 11, `${own}: ${shape.axes[i].name} and ${shape.axes[j].name}`);
+        for (const [x, y] of at) {
+          ok(x >= LETTER[0] - 0.01 && y <= size - LETTER[1] + 0.01 && x <= size && y >= 0, own + ': inside');
+          ok(Math.hypot(x - shape.home.x, y - shape.home.y) > shape.home.r + 5, own + ': not on Home');
+          if (own) for (const dx of [-4, 0, 4]) for (const dy of [-4, 0, 4]) ok(!shape.faces.some((f) => within(f.at, x + dx, y + dy)), `${own}, ${size} px: a letter on the cube`);
+        }
+      }
+});
+
+test('All of the word on a side is that side', () => {
+  for (const { id, n, kind } of REGIONS) {
+    if (kind !== 'face') continue;
+    const up = M.STANDARD[id][1],
+      along = M.cross(up, n);
+    for (const quat of [quatFor(id), M.quatLooking(M.add(n, M.add(M.mul(along, 0.5), M.mul(up, 0.4))), up)]) {
+      const shape = cubeShape(camera(quat), box);
+      for (const a of [-0.7, -0.5, 0, 0.5, 0.7]) for (const b of [-0.2, 0, 0.2]) eq(hitCube(shape, ...shape.at(M.add(n, M.add(M.mul(along, a), M.mul(up, b))))), id, `${id} at ${a}, ${b}`);
+    }
+  }
+});
+
+test('Home is a small button of its own, a little larger for a finger', () => {
+  const shape = cubeShape(camera(quatFor('front')), box),
+    { x, y, r } = shape.home;
+  eq([hitCube(shape, x, y), hitCube(shape, x - r - 1, y), hitCube(shape, x - r - 6, y), hitCube(shape, x - r - 6, y, true)], ['home', 'home', null, 'home']);
+  ok(2 * (r + 2) >= 24, 'wide enough to point at');
+  eq(pointOn(shape, 'home'), [x, y]);
+});
+
+test('The view the camera has is known by name, also when its turn is written with the other sign', () => {
+  for (const { id } of REGIONS) eq([facing(quatFor(id)), facing(quatFor(id).map((v) => -v))], [id, id]);
+  eq(facing(M.orbit(camera(quatFor('front')), 3, 0).quat), null);
+  eq(facing(M.quatLooking([0, -1, 0], [1, 0, 0])), null, 'lying on its side it is not the front view');
+});
+
+test('The cube stands in the lower right corner, and makes room for what lies there', () => {
+  const desk = { w: 1200, h: 740 };
+  eq(placeCube(desk), { x: 1200 - 14 - SIZE, y: 740 - 12 - SIZE, size: SIZE, above: true });
+  // a dialog at the right, down to 70 px from the lower edge
+  const panel = { left: 900, right: 1182, top: 16, bottom: 670 };
+  eq(placeCube(desk, [panel]), { x: 900 - 6 - SIZE, y: 740 - 12 - SIZE, size: SIZE, above: true });
+  eq(placeCube(desk, [{ ...panel, bottom: 300 }]).x, 1200 - 14 - SIZE, 'one that ends higher up is left alone');
+  // a phone with the note of the example along its lower edge
+  const phone = { w: 390, h: 690 };
+  eq(placeCube(phone), { x: 390 - 6 - SMALL, y: 690 - 50 - SMALL, size: SMALL, above: true });
+  eq(placeCube(phone, [{ left: 8, right: 382, top: 568, bottom: 682 }]).y, 568 - 6 - SMALL);
+  // a low window: 103 px between the bars and the note
+  const low = placeCube({ w: 644, h: 272 }, [{ left: 10, right: 634, top: 43, bottom: 93 }, { left: 8, right: 636, top: 196, bottom: 266 }]);
+  eq([low.size, low.y, low.above], [90, 100, false]);
+  eq(placeCube({ w: 644, h: 272 }, [{ left: 0, right: 644, top: 0, bottom: 150 }, { left: 0, right: 644, top: 220, bottom: 272 }]), null, 'no room, no cube');
+});
+
+test('Wherever the bars and cards are, the cube touches none of them and stays in the window', () => {
+  let n = 7,
+    shown = 0;
+  const r = (k) => (n = (n * 16807) % 2147483647) % k;
+  for (let i = 0; i < 2000; i++) {
+    const vp = { w: 320 + r(1200), h: 160 + r(800) },
+      rects = Array.from({ length: r(6) }, () => {
+        const left = r(vp.w - 20),
+          top = r(vp.h - 20);
+        return { left, top, right: Math.min(vp.w, left + 20 + r(600)), bottom: Math.min(vp.h, top + 20 + r(200)) };
+      }),
+      at = placeCube(vp, rects);
+    if (!at) continue;
+    shown++;
+    ok(at.size >= LEAST && at.size <= SIZE && at.x >= 0 && at.y >= 0 && at.x + at.size <= vp.w && at.y + at.size <= vp.h, 'in the window');
+    ok(rects.every((q) => q.right <= at.x || q.left >= at.x + at.size || q.bottom <= at.y || q.top >= at.y + at.size), 'on nothing');
+  }
+  ok(shown > 1000, shown + ' of 2000 have a cube');
+});
+
+test('Its words, lines and axes can be read in light and in dark', () => {
+  const luminance = (hex) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    },
+    contrast = (a, b) => {
+      const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+      return (x + 0.05) / (y + 0.05);
+    };
+  // the paper of the page: the middle and the edge of the view's background
+  for (const [t, papers] of [[0, ['#f5f8f8', '#e7eeee']], [1, ['#263131', '#1c2424']]]) {
+    const tone = (name) => TONES[name][t];
+    for (const side of ['lit', 'dim', 'hot']) ok(contrast(tone('ink'), tone(side)) >= 4.5, `ink on ${side}: ${contrast(tone('ink'), tone(side))}`);
+    for (const paper of [...papers, tone('halo')]) {
+      ok(contrast(tone('rim'), paper) >= 3, `the outline on ${paper}: ${contrast(tone('rim'), paper)}`);
+      for (const axis of 'XYZ') ok(contrast(tone(axis), paper) >= 4.5, `${axis} on ${paper}: ${contrast(tone(axis), paper)}`);
+    }
+  }
+});
+
+run();
+</script>

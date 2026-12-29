@@ -146,6 +146,7 @@ def run(p):
     h.start()
     room = p.js('corecad.headset')
     assert room['scale'] == '1 : 1', room['scale']
+    assert p.js('corecad.viewCube === null && document.querySelector(".cube-list").hidden'), 'the view cube is away in a headset'
     assert [s['id'] for s in room['switches']] == ['dimensions', 'measure', 'section', 'xray', 'joints', 'help', 'real'], room['switches']
     assert all(s['on'] is on(s['id']) for s in room['switches'] if s['id'] not in ('help', 'real')) and h.switch('section')['on'], 'as the bar: the example is cut open, and the plate says so'
     assert h.switch('real')['on'], 'the model stands at its real size, and 1 : 1 on the plate says so'

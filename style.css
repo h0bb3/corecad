@@ -923,6 +923,26 @@ main {
 .view-help span {
   margin: 0 7px;
 }
+/* The view cube is drawn on the canvas (src/view/viewcube.js). Its list has the same views for the keyboard and a
+   screen reader, and shows itself over the cube while it has the focus. */
+.cube-list {
+  position: absolute;
+  z-index: 4;
+  height: 26px;
+  padding: 2px 6px;
+  border: 1px solid light-dark(#b9cbc7, #3f524e);
+  border-radius: 6px;
+  background: light-dark(#ffffff, #192020);
+  color: light-dark(#1c423d, #e2f5f1);
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+}
+.cube-list:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  border-color: var(--accent);
+}
 .context-note {
   position: absolute;
   top: calc(63px + var(--alone, 0px) + var(--section, 0px) + var(--explode, 0px) + var(--joint, 0px) + var(--overhang, 0px) + var(--thickness, 0px) + var(--draft, 0px) + var(--com, 0px) + var(--interference, 0px) + var(--clearance, 0px) + var(--holes, 0px) + var(--printbed, 0px));
@@ -1916,7 +1936,7 @@ main {
   flex: none;
   font-weight: 600;
 }
-/* Leave the axes visible at the right and, on short screens, use the
+/* Leave the corner of the view cube free at the right and, on short screens, use the
    space of the mouse hints to keep both buttons clear of the solid. */
 @media (max-width: 760px), (max-height: 520px) {
   .agent-line:has(#undo-agent:not([hidden])) {

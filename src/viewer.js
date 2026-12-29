@@ -60,8 +60,17 @@ function sendJoint(done) {
   send({ kind: 'joint', part: hold.part, value: hold.value, done });
 }
 
+/** The joint that is held is put back where it was. */
+function letGo() {
+  if (!hold) return;
+  hold.value = hold.value0; // put back where it was
+  sendJoint(true);
+  hold = null;
+  view.dirty();
+}
 const view = createViewport(id('viewport'), {
   marks: true, // the numbers the tab sends are drawn here
+  over: () => [...document.querySelectorAll('.bar > *, .hands, .ask')], // the view cube keeps out from under these
   viewer: true, // dragging turns the model, but for a joint's handle: that moves its part, in the tab
   touchDraws: (p) => !!jointAt(p),
   down: (p, e) => {
@@ -101,13 +110,8 @@ const view = createViewport(id('viewport'), {
     view.canvas.style.cursor = '';
     view.dirty();
   },
-  cancel: () => {
-    if (!hold) return;
-    hold.value = hold.value0; // put back where it was
-    sendJoint(true);
-    hold = null;
-    view.dirty();
-  },
+  cancel: letGo,
+  taken: letGo, // a headset took the view
   leave: () => {
     view.hover(null);
     send({ kind: 'point', cam: null });

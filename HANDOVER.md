@@ -37,7 +37,7 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
 - Tests: `python tools/run_tests.py` (51 test pages), then
   `tools/e2e.py`, `e2e_more.py`, `e2e_parts.py`, `e2e_export.py`, `e2e_stl_import.py`,
   `e2e_api.py`, `e2e_bom.py`, `e2e_com.py`, `e2e_printbed.py`, `e2e_interference.py`, `e2e_clearance.py`, `e2e_draft.py`, `e2e_holes.py`, `e2e_section.py`, `e2e_smallview.py`, and with Node (`NODE=E:/projects/new_coding/tools/node/node.exe`)
-  `e2e_bridge.py`, `e2e_view.py`, `e2e_share.py` and `e2e_move.py` (also openssl); `e2e_joints.py`, `e2e_numbers.py`, `e2e_example.py`, `e2e_alone.py`, `e2e_headset.py`, `e2e_notes.py` (Node for its shared-folder part). Set `PYTHONIOENCODING=utf-8`; where headless Chrome gets no WebGL (a Linux machine without a GPU for it), also `CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader'`.
+  `e2e_bridge.py`, `e2e_view.py`, `e2e_share.py` and `e2e_move.py` (also openssl); `e2e_joints.py`, `e2e_numbers.py`, `e2e_example.py`, `e2e_alone.py`, `e2e_viewcube.py`, `e2e_headset.py`, `e2e_notes.py` (Node for its shared-folder part). Set `PYTHONIOENCODING=utf-8`; where headless Chrome gets no WebGL (a Linux machine without a GPU for it), also `CHROME_FLAGS='--use-angle=swiftshader --enable-unsafe-swiftshader'`.
 - The same pages run in parallel with `tools/run_tests.py --jobs 4 --summary`.
   Allow `--timeout 240` on a busy machine. During editing, `--fast` skips
   OpenCascade and spikes, and `--skip-spikes` skips just the experiments.

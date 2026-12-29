@@ -24,11 +24,12 @@ export function excerpt(text, max = 32) {
 /**
  * Where each bubble goes: up and to the right of its point, to the left near the right edge, and
  * moved up past the bubbles already placed so that none lies on another.
- * items: [{ id, at: [x, y] on the screen, w }]; vp: { w, h }. @returns [{ id, at, box: { x, y, w, h } }]
+ * items: [{ id, at: [x, y] on the screen, w }]; vp: { w, h, top, taken: [{ x, y, w, h }] where no bubble may lie }. @returns [{ id, at, box: { x, y, w, h } }]
  */
 export function layoutBubbles(items, vp) {
   const placed = [],
     top = Math.max(4, vp.top ?? 0),
+    taken = vp.taken ?? [],
     hits = (a, b) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
   for (const it of [...items].sort((a, b) => b.at[1] - a.at[1] || a.at[0] - b.at[0])) {
     const left = it.at[0] + 14 + it.w > vp.w - 8 && it.at[0] - 14 - it.w >= 8,
@@ -37,9 +38,16 @@ export function layoutBubbles(items, vp) {
       tries = [];
     for (let i = 0; i < 12; i++) tries.push(it.at[1] - 30 - H / 2 - i * (H + GAP));
     for (let i = 0; i < 12; i++) tries.push(it.at[1] + 16 + i * (H + GAP));
-    const fits = (y) => y >= top && y + H <= vp.h - 4 && !placed.some((p) => hits(p.box, { x, y, w: it.w, h: H }));
-    const y = tries.find(fits) ?? Math.min(Math.max(top, tries[0]), vp.h - 4 - H);
-    placed.push({ id: it.id, at: it.at, box: { x, y, w: it.w, h: H } });
+    tries.push(Math.min(Math.max(top, tries[0]), vp.h - 4 - H)); // its point is far outside: at the edge
+    // in its own place, or else beside what no bubble may lie on; and rather on another bubble than on that
+    const xs = [x, ...taken.flatMap((t) => [t.x - GAP - 1 - it.w, t.x + t.w + GAP + 1])].filter((a, i) => !i || (a >= 8 && a + it.w <= vp.w - 8)),
+      find = (boxes) => {
+        for (const x of xs)
+          for (const y of tries) if (y >= top && y + H <= vp.h - 4 && !boxes.some((b) => hits(b, { x, y, w: it.w, h: H }))) return { x, y };
+        return null;
+      },
+      at = find([...taken, ...placed.map((p) => p.box)]) ?? find(taken) ?? { x, y: tries.at(-1) };
+    placed.push({ id: it.id, at: it.at, box: { ...at, w: it.w, h: H } });
   }
   return placed;
 }

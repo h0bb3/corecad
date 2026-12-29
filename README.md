@@ -250,7 +250,8 @@ The **?** button lists shortcuts. Every control has hover help.
 | Finish sketch | Ctrl+Enter |
 | Undo / Redo | Ctrl+Z / Ctrl+Y |
 | Save / Open | Ctrl+S / Ctrl+O |
-| Orbit | Right drag, in model mode |
+| Orbit | Right drag, in model mode, or drag the view cube |
+| Look from a side, an edge or a corner | Click it on the view cube, lower right; the house is the isometric view |
 | Pan | Middle drag or Shift+right drag |
 | Zoom / Fit / Isometric | Scroll / F6 / Home |
 

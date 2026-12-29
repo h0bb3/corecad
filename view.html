@@ -161,6 +161,28 @@
       .scanning p.bad {
         color: light-dark(#ffc9a8, #60300c);
       }
+      /* The view cube is drawn on the canvas (src/view/viewcube.js). Its list has the same views for the keyboard and a
+         screen reader, and shows itself over the cube while it has the focus. */
+      .cube-list {
+        position: absolute;
+        z-index: 4;
+        height: 26px;
+        padding: 2px 6px;
+        border: 1px solid light-dark(#b9cbc7, #3f524e);
+        border-radius: 6px;
+        background: light-dark(#ffffff, #192020);
+        color: light-dark(#1c423d, #e2f5f1);
+        font-size: 12px;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .cube-list:focus-visible {
+        opacity: 1;
+        pointer-events: auto;
+        border-color: light-dark(#147d70, #64bfb1);
+        outline: 2px solid light-dark(#24a290, #3eb4a2);
+        outline-offset: 2px;
+      }
       [hidden] {
         display: none !important;
       }
