@@ -2886,6 +2886,13 @@ be typed over; a number typed into the model has no visible button for Enter; th
 STL button stands apart from what is said of STL; the file is "Untitled.stl" without
 being asked for a name; a warning comes while a value is still being typed.
 
+The fixes were reviewed three times by another agent, which found one thing that
+stopped the work (a part dragged in Move ran away, because the picture followed it)
+and some twenty smaller ones where the sheet met Fit, Section, the checks, Print bed,
+Show alone and the look at a hole; all but one are mended and held by the suite. Left:
+a projection or a named view chosen while both Move and one hole of Holes are open
+leaves the camera on the hole when both are closed.
+
 `tools/e2e_byhand.py` makes the box and the hole as they did, with fingers at
 390 × 844 and with the mouse, sees that a window of 844 × 390 keeps the panel at the
 side, and holds what a review of the sheet found. `tools/blind.py` is the device of the

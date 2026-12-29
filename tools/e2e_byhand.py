@@ -267,6 +267,10 @@ def run(p, base, part):
         press('[data-action="hole"]')
         ready()
         assert camera() != bed, 'the sheet frames the bed and the model over itself'
+        box = p.js('corecad.printbed')
+        ys = [p.js(f'corecad.screen([{x}, {y}, {z}])')[1] - p.rect('#viewport')[1] for x in (box['lo'][0], box['hi'][0]) for y in (box['lo'][1], box['hi'][1]) for z in (box['lo'][2], box['hi'][2])]
+        got = look()
+        assert min(ys) >= got['under'] - 1 and max(ys) <= got['panel']['top'] + 1, ('the bed too stands under the bars and over the sheet', min(ys), max(ys), got)
         js_click('[data-action="printbed-off"]')
         p.wait('document.getElementById("printbedbar").hidden', timeout=10)
         time.sleep(.4)
@@ -364,6 +368,15 @@ def run(p, base, part):
         ready()
         got = look()
         assert got['bottom'] <= got['panel']['top'] + 1 and got['top'] >= got['under'] - 1 and got['left'] >= -1 and got['right'] <= got['w'] + 1, ('the larger plate over the sheet', got)
+        # and when Print bed has come and gone meanwhile
+        js_click('#printbed')
+        p.wait('!document.getElementById("printbedbar").hidden', timeout=10)
+        time.sleep(.4)
+        js_click('[data-action="printbed-off"]')
+        p.wait('document.getElementById("printbedbar").hidden', timeout=10)
+        time.sleep(.4)
+        got = look()
+        assert got['bottom'] <= got['panel']['top'] + 1 and got['top'] >= got['under'] - 1, ('the larger plate over the sheet after Print bed', got)
         press('[data-action="cancel-feature"]')
         closed()
         time.sleep(.3)

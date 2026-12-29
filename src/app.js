@@ -1105,26 +1105,40 @@ function roomOverPanel(panel) {
 /** Where the model can reach down to in the picture: to a phone's open sheet, or the lower edge. */
 const overSheet = () => (!id('panel').hidden && sheetView.matches && !editor && !openSheet ? id('panel').offsetTop : view.vp.h);
 const inRoom = ([[x0, x1], [y0, y1]], r) => x0 >= r.left && x1 <= r.right && y0 >= r.top && y1 <= r.bottom;
+/** What the sheet keeps in sight: the model, and with it the print bed while that is shown. */
+const sheetBoxes = () => (printbed ? [[printbed.lo, printbed.hi], ...shownBoxes()] : shownBoxes());
 /** Whether the camera is close on a detail: the model reaches out of the picture. */
 function closeOn(camera) {
-  const all = cornersOf(shownBoxes());
+  const all = cornersOf(sheetBoxes());
   return all.length > 0 && !inRoom(outlineOf(all, camera), { left: 0, right: view.vp.w, top: 0, bottom: view.vp.h });
 }
 /** The camera `before`, with what the panel works on in the room over its sheet; null when it can stay as it is. */
 function overPanel(before, room, close) {
-  const all = cornersOf(shownBoxes()),
+  const all = cornersOf(sheetBoxes()),
     part = draft?.feature.part ?? mover?.id ?? null,
     own = part ? cornersOf(view.pickBodies.filter((b) => b.part === part).map((b) => (b.matrix ? Mat.box(b.matrix, b.bbox) : b.bbox))) : [],
     made = !!draft?.newPart && own.length > 0, // a part that this panel makes: nobody has chosen how it is looked at
     corners = close ? (made ? own : []) : all;
   if (!corners.length || room.bottom - room.top < 70) return null;
-  return inRoom(outlineOf(corners, before), room) ? null : frameWithin(corners, room, before);
+  let next = inRoom(outlineOf(corners, before), room) ? before : frameWithin(corners, room, before);
+  // the arrows of Move are as long in the picture however far away the part is: they get room of their own
+  for (let i = 0; mover && i < 2; i++) {
+    const f = moveFrame(),
+      tips = gizmoArrows(next, view.vp, f.anchor, f.axes).flatMap(({ a, b }) => [a, b]),
+      reach = [0, 1].map((k) => [Math.min(...tips.map((p) => p[k])), Math.max(...tips.map((p) => p[k]))]);
+    if (!tips.length || inRoom(reach, room)) break;
+    const [[l, r], [t, b]] = outlineOf(corners, next),
+      tight = { left: room.left + Math.max(0, l - reach[0][0]), right: room.right - Math.max(0, reach[0][1] - r), top: room.top + Math.max(0, t - reach[1][0]), bottom: room.bottom - Math.max(0, reach[1][1] - b) };
+    if (tight.bottom - tight.top < 50 || tight.right - tight.left < 50) break;
+    next = frameWithin(corners, tight, before);
+  }
+  return next === before ? null : next;
 }
 /**
  * On a phone a tool's panel lies along the lower edge, and what it works on is framed in the room over it: a form
  * that covered the model hid what was typed and what was to be pointed at. Called when the panel comes, goes or
  * changes height, when a tool's preview is drawn again, after the bars have placed the camera (underSheet), and
- * after each click and key, for what the page itself did to the camera then.
+ * after each click, key and choice in a list, for what the page itself did to the camera then.
  *
  * `panelCamera` has the camera without the sheet (`before`) and the one over it (`after`). The one over it is always
  * made from `before`, so a preview that grows adds nothing up. Whether `before` is close on a detail is seen once,
@@ -1182,7 +1196,10 @@ function underSheet(place) {
   try {
     return place();
   } finally {
-    if (view.view !== was) panelCamera = null; // placed anew: this is the camera without the sheet now
+    // placed anew: this is the camera without the sheet now. Whether it is close on a detail is as it was seen when
+    // the sheet opened (a part made larger since reaches out of the camera that Print bed gives back), or as a look
+    // at one hole has just made it
+    if (view.view !== was) panelCamera = record ? { before: view.view, after: view.view, close: record.close || (!!barCamera?.detail && barCamera.after === view.view), room: '' } : null;
     else if (mine) view.view = record.after; // nothing was placed: as it was
     keepClearOfPanel();
   }
@@ -1190,7 +1207,7 @@ function underSheet(place) {
 new ResizeObserver(() => requestAnimationFrame(keepClearOfPanel)).observe(id('panel'));
 sheetView.addEventListener('change', keepClearOfPanel);
 // what a button or a key made of the camera (a named view, Show alone, a look at one hole) is seen when it has been done
-for (const type of ['click', 'keyup']) document.addEventListener(type, () => requestAnimationFrame(keepClearOfPanel), true);
+for (const type of ['click', 'keyup', 'change']) document.addEventListener(type, () => requestAnimationFrame(keepClearOfPanel), true);
 /** A deliberate Fit, also when the example opens. With Section alone the starter note
  * stays visible. Fit between the two and let subsequent checks return to this camera. */
 function fitModel() {
