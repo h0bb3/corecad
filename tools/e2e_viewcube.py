@@ -1,6 +1,6 @@
 """The view cube in the corner of the 3D view (t1493), as a person uses it.
 
-Run with: python tools/e2e_viewcube.py ["https://corecad.vibedit.app/"] [--part 844|390|1440|mouse|hands|light] (all, without it; the
+Run with: python tools/e2e_viewcube.py ["https://corecad.vibedit.app/"] (without ?test=1) [--part 844|390|1440|mouse|hands|light] (all, without it; the
 parts can run at the same time).
 On the example engine, in 1440 x 900 with a mouse and in 844 x 390 and 390 x 844 with a finger: a click on a side, an edge or
 a corner turns the camera to its view and never chooses what lies behind; a drag turns the model; the cube lies over nothing
@@ -57,6 +57,10 @@ def run(p, base=None, part=None):
         assert not got['on'] and got['inside'], (what, got)
         return got
 
+    if base:    # the published page: without ?test=1, which has no example, as a first visit, and not counted as one
+        assert 'test' not in base, 'the example engine is not opened with ?test=1'
+        p.call('Storage.clearDataForOrigin', origin='/'.join(base.split('/')[:3]), storageTypes='local_storage,indexeddb')    # the test browser keeps its profile
+        p.call('Page.addScriptToEvaluateOnNewDocument', source='try { localStorage.setItem("skipgc", "t"); } catch {}')
     p.goto(base or 'index.html')
     p.wait(BUILT, timeout=120)
     for w, h, mobile in ((1440, 900, False), (844, 390, True), (390, 844, True)):
