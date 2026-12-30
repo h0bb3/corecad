@@ -848,6 +848,18 @@ def run(p, url='index.html?test=1'):
     assert holes['count'] == 2 and holes['groups'][0]['countersink']['diameter_mm'] == 9, holes
     step('front sketch local to a moved part and two 90 degree countersinks')
 
+    # An off-centre sketch gives each direction a different removed volume.
+    call('new_document', name='Cut directions')
+    block('Plate', [20, 20, 10])
+    call('add_sketch', plane='XY', offset=3)
+    call('add_to_sketch', shapes=[dict(type='circle', diameter=4)])
+    for args, depth in [({}, 10), ({'flip': False}, 7), ({'flip': True}, 3)]:
+        cut = call('extrude', operation='cut', through_all=True, **args)
+        assert feature(cut['id']).get('symmetric', False) == ('flip' not in args)
+        near(volume(cut), 4000 - math.pi * 4 * depth)
+        call('undo')
+    step('through_all cuts both ways only when flip is omitted')
+
     # ---- shell: a tray and a drawer hollowed out of blocks; the inside named and built on
     call('new_document', name='Trays')
     tray = block('Tray', [60, 40, 20])

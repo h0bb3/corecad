@@ -97,7 +97,7 @@ const SHAPES_ARG = {
     '{ "type": "polyline", "points": [[x, y], ...], "closed": true }; ' +
     '{ "type": "arc", "center", "from", "to" } (counter-clockwise from "from" to "to"); ' +
     '{ "type": "point", "at": [x, y] }. ' +
-    'Each rectangle adds width then height, each circle diameter or radius. Then come the nonzero X and Y distances of the corner or center from the origin, in that order. Distances are positive even on the negative side. A zero coordinate gets a constraint instead. Other shapes are pinned ("fix": false leaves one free). Any shape may have "construction": true. Ends that meet are joined.',
+    'Each rectangle adds width then height, each circle diameter or radius. A rectangle given by center stays centered as its sizes change. Then come the nonzero X and Y distances of the corner or center from the origin, in that order. Distances are positive. Changing one keeps the point on its original side of the axis. A zero coordinate gets a constraint instead. Other shapes are pinned ("fix": false leaves one free). Any shape may have "construction": true. Ends that meet are joined.',
   items: { type: 'object' },
 };
 const DESCRIPTION_ARG = (what) =>
@@ -236,10 +236,10 @@ export const TOOLS = [
       sketch: SKETCH_ARG,
       profiles: { description: 'Which regions: "outer" (default: every outline with its holes left open), "all" (holes filled too), or an array of region indices from get_sketch or of points [x, y] inside the regions meant.' },
       distance: amount('How far, in mm, along the sketch plane\'s normal (a cut on a face goes into the body).'),
-      through_all: bool('For cut and intersect, continue from the sketch through all bodies of this part in the extrusion direction. Use instead of distance.'),
+      through_all: bool('For cut and intersect instead of distance. Omit flip to go through the part on both sides of the sketch (symmetric). Set flip explicitly for one side only: false along the normal, true against it.'),
       operation: str('Default: "new" when the sketch\'s part has no body yet, otherwise "join". Only the bodies of that part are joined or cut: other parts are combined with combine.', { enum: ['new', 'join', 'cut', 'intersect'] }),
       distance2: amount('A second distance, against the direction (two-sided extrusion).'),
-      flip: bool('true goes against sketch.frame.normal. Defaults to true for a cut on a face and false otherwise, including on an offset origin plane.'),
+      flip: bool('true goes against sketch.frame.normal. For a finite distance, defaults to true for a cut on a face and false otherwise. With through_all, omitting flip cuts both ways.'),
     }
   ),
   tool(

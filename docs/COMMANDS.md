@@ -123,7 +123,9 @@ it is not a reason to add shortcuts.
   lies at `origin + u*x + v*y` in the part. On a front face that is local
   X and Z for an unturned block. An extrusion goes along `normal` unless
   flipped. A cut defaults to flipped on a face and unflipped on an origin
-  plane, even one given an offset. This also applies to `through_all`.
+  plane, even one given an offset. For a new `through_all` extrusion, omit
+  `flip` to go both ways (`symmetric` in `get_state`). Explicit `flip: false`
+  goes only along the normal and `flip: true` only against it.
 
 ## Parts
 

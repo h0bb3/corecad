@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `7f09c85c0a`
+`main` is what is published. The page is build `cbb4539559`
 (`src/version.js` names the build).
 
 What it does:
@@ -3066,3 +3066,50 @@ local files from GLB and took five more calls for the direct exports. A
 connected client's download reply cannot confirm a file reached disk. The
 64 KiB limit remains. There is still one call per dimension binding and
 no automatic arrangement of parts.
+
+### The blind repeats on build `7f09c85c0a`
+
+Four new agents finished. The first pair had permission to save in the
+test browser spelled out from the start. Their browser processes stopped
+during the test. We kept those runs and repeated with the original brief
+and fresh agents. The counts include retries and all recovery work.
+
+| Same brief | tools/call | Failed | Over 64 KiB | Disconnected | Bracket, case, lid at 100 mm (mm³) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Claude | 163 | 3 | 3 | 0 | 31202.871, 32680.510, 11927.366 |
+| Codex | 150 | 4 | 3 | 1 | 31202.871, 34551.955, 12695.366 |
+
+The original pair made 427 calls with 15 failures. The repeats with the
+same brief made 313 with 7 failures, all on `export`. Claude deliberately
+tried returning files inline. Codex again wrote local files from GLB
+before the browser download clarification. Two HTTP 403 responses during
+initialization are outside the counts. Different choices, such as a flat
+lid versus locating ribs, also affected the totals. These few trials
+cannot measure the effect of the wording alone.
+
+| Earlier interrupted repeats | tools/call | Failed | Commands that failed | Bracket, case, lid at 100 mm (mm³) |
+| --- | ---: | ---: | --- | --- |
+| Claude | 280 | 5 | 3 export, 1 set_number, 1 get_state | 32642.871, 34807.664, 11927.366 |
+| Codex | 171 | 3 | 1 edit_feature, 1 move_part, 1 get_state | 31154.756, 33416.708, 12597.730 |
+
+Those three exports were over the inline limit. The other five failures
+were during interruptions. One Claude tab came back without 88 accepted
+edits and one Codex tab came back empty. Even the last Codex run had an
+interruption and had to restore the length and print layout. An abrupt
+stop in the test setup is different from a normal disconnect. The cause
+of the lost edits remains open. Check `get_state` on return and keep
+`get_document` copies at milestones.
+
+In all four repeats we independently shortened the case and lid to 80 mm,
+restored 100 mm and checked all three volumes, hole groups and native
+downloads as before. All six sets of 3MF parts were separate on the bed
+and each volume was within 0.025% of its CAD value. Claude spotted a
+narrow gap by a boss, confirmed it with `inspect_section` and moved the
+bosses. Material thickness checks do not warn about narrow air gaps.
+Reused automatic feature names can also be confusing. Refer to steps by id.
+
+The repeats exposed a mistake in the new wording. A new `through_all`
+extrusion goes both ways if `flip` is absent. The follow-up corrects the
+text, explains centred rectangles and distances on the negative side of an
+axis, and tests the volumes of all three cut variants in `tools/e2e_api.py`.
+The counts above precede this wording correction.
