@@ -678,8 +678,8 @@ def run(p, base, part):
 
     def reviewed(press):
         """What the code review of t1515 found: a number typed on the model against what is pressed straight after it
-        (that press keeps the number and does nothing else), an agent at work meanwhile, Export's name, and what the
-        form refuses."""
+        (that press keeps the number, opens another number if it is on one, and does nothing else), an agent at work
+        meanwhile, Export's name, and what the form refuses."""
         cmd = lambda name, args: p.call('Runtime.evaluate', expression=f'corecad.run({json.dumps(name)}, {json.dumps(args)})', awaitPromise=True)
         sizes = lambda: p.js("corecad.doc.features.filter((f) => f.type === 'box').map((f) => f.size)")
         dim = lambda key: next(d for d in p.js('corecad.dimensions') if d['key'] == key and d['feature'] == 'f1')
@@ -718,6 +718,20 @@ def run(p, base, part):
         assert invalid('prim-px') == 'true' and invalid('box-y') is None and 'finite number' in error(), (invalid('prim-px'), invalid('box-y'), error())
         p.key('a', modifiers=2)
         p.type('30')
+        # a 0 is a number: the feature refuses it without saying of which field, so no field is marked on a guess
+        press('#prim-px')
+        p.key('a', modifiers=2)
+        p.type('0')
+        press('#box-x')
+        p.type('0')
+        press('#box-y')
+        p.type('33')
+        time.sleep(1.9)
+        assert error() and invalid('box-x') is None and invalid('box-y') is None and invalid('prim-px') is None, (error(), 'no field is marked')
+        p.key('a', modifiers=2)
+        p.type('30')
+        press('#box-x')
+        p.type('40')
         press('#prim-px')
         p.key('a', modifiers=2)
         p.type('65')
@@ -739,18 +753,37 @@ def run(p, base, part):
 
         # The press that leaves a changed number keeps it, and is not also a press on what lies under it: the number is
         # tried first, and what began meanwhile began from the project without it, and put that back.
-        # X and then Y: the press on Y keeps X; pressed again, Y opens with the box as it is now
+        # X and then Y: the press on Y keeps X and opens Y at once, to type in; its number is tried after X's
         open_dim('size.0')
         p.type('65')
         d = dim('size.1')
         p.click(d['x'], d['y'])
-        settle()
-        assert sizes()[0] == [65, 30, 20] and field() is None, ('the press on Y kept X', sizes(), field())
-        open_dim('size.1')
+        assert field() == '30', ('Y opens with the press that left X', field())
         p.type('35')
         press('#dim-ok')
         settle()
-        assert sizes()[0] == [65, 35, 20], ('X and then Y', sizes())
+        assert sizes()[0] == [65, 35, 20], ('X and then Y, with no wait between', sizes())
+        # a number that was emptied is let go by the press that leaves it, and that press does no more: nothing is undone
+        open_dim('size.0')
+        p.key('Backspace')
+        press('#undo')
+        settle()
+        assert sizes()[0] == [65, 35, 20] and field() is None, ('an emptied number, and Undo pressed', sizes())
+        # keys while a number is tried do nothing: Undo, Move, a tool. Commands asked before it make the trial long
+        open_dim('size.0')
+        p.type('66')
+        p.js("(() => { for (const y of [31, 32, 33, 34, 35]) corecad.run('edit_feature', { id: 'f1', size: [65, y, 20] }); return 1; })()")
+        p.key('Enter')
+        assert p.js('document.documentElement.classList.contains("dim-wait")'), 'the number is being tried'
+        p.key('z', modifiers=2)
+        p.key('m')
+        p.key('Delete')
+        press('[data-action="box"]')
+        settle()
+        assert sizes()[0] == [66, 35, 20] and p.js('document.getElementById("panel").hidden') and p.js('document.getElementById("redo").disabled'), ('keys and a press while the number was tried', sizes())
+        assert p.js('corecad.doc.features.length') == 2, 'nothing was deleted'
+        cmd('edit_feature', {'id': 'f1', 'size': [65, 35, 20]})
+        p.wait('corecad.settled', timeout=60)
         # a tool: the press keeps the number; pressed again, the tool begins from the project that has it
         open_dim('size.0')
         p.type('86')

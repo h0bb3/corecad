@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `4137c4ad72`
+`main` is what is published. The page is build `dd0ec612e4`
 (`src/version.js` names the build).
 
 What it does:
@@ -3017,10 +3017,12 @@ mended:
   without the number, and its Apply dropped it; Undo took back the step before.
   The press that leaves a changed number now does one thing: it keeps the number,
   and is not also a press on what lies under it. Until the number is in the
-  project the page takes no other press or key, except Stop. A first mending held
-  the press and did it afterwards; the second look found that such a press was
-  lost when what it was on had been drawn anew, and that a Move, a drag in the
-  list of parts and a joint went past it.
+  project the page takes no other press or key. Two things are let through: Stop,
+  and another number on the model, which opens at once, so that X and then Y are
+  typed with no wait between. A first mending held the press and did it
+  afterwards; the second look found that such a press was lost when what it was on
+  had been drawn anew, and that a Move, a drag in the list of parts and a joint
+  went past it. A third look found the keys that still came through.
 - **An agent changing the box while its X was typed lost the agent's Y and Z.** The
   number is now put into the box as it is when it is applied. When the number is
   gone by then, nothing is changed, and the page says so.

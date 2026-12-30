@@ -207,7 +207,6 @@ let editor = null,
   drawnNumbers = [], // every value drawn in the last frame: [{ text, kind }]
   dimEdit = null, // { d, input, text0 }: a number being typed over
   dimPending = null, // while a number typed on the model is tried and kept: the page takes nothing else meanwhile
-  dimLeaving = null, // the press that left that number: { id, until }, taken whole
   selectedDim = null, // { feature, key }: the number that was clicked
   numbersFor = null, // the feature that was clicked in the history: its numbers are shown on the model
   hotDim = null, // { feature, key }: the number the mouse is on
@@ -1024,29 +1023,69 @@ function closeDimEdit() {
  * over it: Y typed straight after X, a Box, a Move, Undo, a part dragged in the list, a joint pulled (t1515). And the
  * press that leaves a changed number does that one thing: it keeps the number, and is not also a press on what lies
  * under it. Held and done afterwards, such a press was lost whenever what it was on had been drawn anew by then, and
- * it could meet another project; so nothing is held, and it is pressed again. Stop stays: it stops that very build.
- * The commands of an agent are not the person's hands: they stand in the same queue as the number (lastCommand).
+ * it could meet another project; so nothing is held, and it is pressed again. A press that begins while the number is
+ * tried is taken to its end too (dimTaken), though the build is done before it is let go. Two things are left: Stop,
+ * which stops that very build, and another number on the model, which opens at once and can be typed in: that
+ * changes nothing in the project, and its own trial stands after this one in the queue. The commands of an agent are not the person's hands: they stand in the same queue as the number
+ * (lastCommand).
  */
-const dimShield = () => !!dimPending || (!!dimLeaving && performance.now() < dimLeaving.until);
-for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchend', 'keydown', 'dragstart', 'drop'])
+const dimTaken = new Map(); // pointerId → until when: the presses taken whole (Infinity while they are held)
+const dimShield = () => {
+  const now = performance.now();
+  for (const [k, until] of dimTaken) if (now >= until) dimTaken.delete(k);
+  return !!dimPending || dimTaken.size > 0;
+};
+/** The presses whose release was never seen (it was lost, or the window was left) are over. */
+const dimReleased = () => {
+  for (const [k, until] of dimTaken) if (until === Infinity) dimTaken.delete(k);
+};
+for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchend', 'keydown', 'beforeinput', 'dragstart', 'drop'])
   window.addEventListener(
     type,
     (e) => {
-      const t = e.target;
-      if (type === 'pointerdown' && !dimShield() && dimEdit && !dimEdit.busy && t !== dimEdit.input && t !== dimEdit.ok && dimEdit.input.value.trim() && dimEdit.input.value !== dimEdit.text0) {
-        // this press leaves a number that was changed: it keeps it, as Enter does, and is taken whole
-        dimLeaving = { id: e.pointerId, until: Infinity };
-        applyDimEdit(true);
-      } else if ((type === 'pointerup' || type === 'pointercancel') && dimLeaving?.id === e.pointerId && dimLeaving.until === Infinity) {
-        dimLeaving.until = performance.now() + 120; // the click a finger's tap is given afterwards comes within this
-      }
-      if (!dimShield() || (t instanceof Element && t.closest('#stop'))) return;
+      const t = e.target,
+        edit = dimEdit,
+        stop = t instanceof Element && !!t.closest('#stop'),
+        own = !!edit && !edit.busy && (t === edit.input || t === edit.ok); // the open number's own field and button
+      if (type === 'pointerdown') {
+        // a press whose release was not seen is over by now; so are all of them when nothing is being tried
+        if (dimPending) dimTaken.delete(e.pointerId);
+        else dimReleased();
+        const leaves = !!edit && !edit.busy && edit.input.value !== edit.text0;
+        if (!stop && !own && (leaves || dimPending)) {
+          // This press leaves a number that was changed, or comes while one is tried: it is taken whole. On another
+          // number it opens that one, which changes nothing by itself: what is typed there is tried after this one.
+          dimTaken.set(e.pointerId, Infinity);
+          const r = view.canvas.getBoundingClientRect(),
+            next = t === view.canvas && !modal && !draft && !mover && !editor ? labelAt([e.clientX - r.left, e.clientY - r.top]) : null;
+          // kept, as Enter does; one that was emptied, or was refused as it stands, is let go
+          if (leaves && edit.input.value.trim() && edit.input.value !== edit.refused) applyDimEdit(true);
+          else if (leaves) closeDimEdit();
+          if (next) editDimension(next);
+        }
+      } else if ((type === 'pointerup' || type === 'pointercancel') && dimTaken.get(e.pointerId) === Infinity) {
+        dimTaken.set(e.pointerId, performance.now() + 120); // the click a finger's tap is given afterwards comes within this
+      } else if (type === 'keydown' && !dimPending) dimReleased();
+      if (!dimShield() || (own && dimEdit === edit)) return;
+      // Stop is pressed, or chosen with Enter or Space; no other key is let through there
+      if (stop && (type !== 'keydown' || ['Enter', ' ', 'Tab'].includes(e.key))) return;
       e.stopImmediatePropagation();
-      // not a finger's own events (the browser has them passive) and not keys, whose own effect in a field does no harm
-      if (!type.startsWith('touch') && type !== 'keydown' && e.cancelable) e.preventDefault();
+      // a finger's own events are passive in the browser, and what they lead to (the click) is taken
+      if (type.startsWith('touch') || !e.cancelable) return;
+      if (type === 'keydown') {
+        // Tab moves the focus and changes nothing; the browser keeps its own keys (reload, zoom, its tools). Every
+        // other key is without effect: an arrow moves a slider, and that writes to the project.
+        const k = e.key.toLowerCase(),
+          mod = e.ctrlKey || e.metaKey;
+        if ((k === 'tab' && !mod && !e.altKey) || (mod && !['z', 'y', 'x', 'v', 'a', 's', 'o', 'enter', ' '].includes(k)) || /^f\d+$/.test(k)) return;
+      }
+      e.preventDefault();
     },
     { capture: true, passive: type.startsWith('touch') }
   );
+// a release that the page never saw (outside the window, or lost): a mouse that moves with no button down, another window
+window.addEventListener('pointermove', (e) => !e.buttons && e.pointerType !== 'touch' && dimTaken.get(e.pointerId) === Infinity && dimTaken.delete(e.pointerId), true);
+window.addEventListener('blur', dimReleased);
 /** left: the field was left by a press beside it; what cannot be kept is then let go, with its reason. */
 function applyDimEdit(left = false) {
   const tried = tryDimEdit(left).finally(() => {
@@ -1058,10 +1097,12 @@ function applyDimEdit(left = false) {
   return (dimPending = tried);
 }
 async function tryDimEdit(left) {
-  const { d, input, text0 } = dimEdit,
+  const edit = dimEdit,
+    { d, input, text0 } = edit,
     text = input.value.trim(),
     value = parseNumber(text),
-    opened = store.state.opened;
+    opened = store.state.opened,
+    open = () => dimEdit === edit; // not when another number was opened meanwhile: this one is tried all the same
   if (!text) {
     toast('Enter a number, arithmetic such as 60/2, or a formula of named numbers.');
     return;
@@ -1071,20 +1112,21 @@ async function tryDimEdit(left) {
     closeDimEdit();
     return;
   }
-  dimEdit.busy = true;
+  edit.busy = true;
+  input.readOnly = true; // what is typed now would not be in the number that is tried
   // After the commands asked before this one, an agent's too: the number is read again when they are done.
   for (let last; last !== lastCommand; ) await (last = lastCommand);
-  if (dimEdit?.input !== input) return;
+  if (opened !== store.state.opened) return; // another project: its field went with the one before
   // The number as it is now. What was read when the field opened may be old: an agent, or the number typed just
   // before, has changed the feature since, and a box's size is written whole, so the old Y and Z would come back.
-  const now = opened === store.state.opened ? shownDimensions().find((x) => x.edit && x.feature === d.feature && x.key === d.key) : null;
+  const now = shownDimensions().find((x) => x.edit && x.feature === d.feature && x.key === d.key);
   if (!now) {
     toast('The model was changed meanwhile, and this number is no longer there: nothing was changed.');
-    closeDimEdit();
+    if (open()) closeDimEdit();
     return;
   }
   if (now.formula ? text === now.formula : value !== null && Math.abs(value - now.value) < 1e-9) {
-    closeDimEdit();
+    if (open()) closeDimEdit();
     return;
   }
   // Through the command set: tried first, kept only if the model can be built with it, one undo step.
@@ -1094,18 +1136,18 @@ async function tryDimEdit(left) {
   const r = await api.run(now.edit.command, now.edit.args(value ?? text));
   quietShown = false;
   if (r.ok) requestAnimationFrame(() => keepGrownInSight(seen));
-  if (dimEdit?.input !== input) return;
-  dimEdit.busy = false;
+  else toast(r.error);
+  if (!open()) return;
+  edit.busy = false;
+  input.readOnly = false;
   if (r.ok) {
     closeDimEdit();
     if (!left) view.canvas.focus();
-  } else {
-    toast(r.error);
-    if (left) closeDimEdit(); // the person is somewhere else by now: the field does not take them back
-    else {
-      input.focus();
-      input.select();
-    }
+  } else if (left) closeDimEdit(); // the person is somewhere else by now: the field does not take them back
+  else {
+    edit.refused = input.value; // left as it stands by a press, it is not tried once more
+    input.focus();
+    input.select();
   }
 }
 /** The model's outline in the picture, and whether all of it is seen under the bars: asked before a number changes it. */
@@ -5844,7 +5886,6 @@ function renderFeaturePanel() {
     head(f.name, draft.isNew ? 'NEW' : 'EDIT') +
     `<div class="panel-body">${body}<div id="preview-state" class="preview-state">Preparing preview…</div><div id="preview-error" class="panel-error" role="alert" hidden></div></div><div class="panel-actions"><button data-action="cancel-feature" title="Discard this feature edit · Esc">Cancel</button><button id="apply-feature" class="primary" data-action="apply-feature" title="Apply this feature and rebuild later history" disabled>Apply</button></div>`;
   id('panel').hidden = false;
-  draft.lastField = null;
   for (const input of id('panel').querySelectorAll('input,select'))
     input.addEventListener(
       input.tagName === 'SELECT' || input.type === 'checkbox' ? 'change' : 'input',
@@ -5954,7 +5995,6 @@ function readFeatureForm(e) {
   draft.paramError = '';
   // a value on its way: what is wrong with it is said when the typing rests (updatePreviewState)
   draft.typed = e?.type === 'input' ? { at: Date.now(), field: e.target } : null;
-  if (e?.target?.matches?.('input:not([type=checkbox])')) draft.lastField = e.target; // the one what is wrong is about
   const number = (key) => {
     const v = parseNumber(id(key).value);
     if (v === null) draft.paramError = NO_NUMBER;
@@ -6067,11 +6107,13 @@ function updatePreviewState() {
   draft.valid = fresh && !busy && !wrong && ['ok', 'warning'].includes(r?.status);
   id('apply-feature').disabled = !draft.valid;
   // Said where a screen reader hears it (role="alert"), once: the same words are not written, and read out, again.
-  // The fields they are about, when it is the form that refuses: those that hold no number, or else the one typed
-  // in last (a 0 is a number, and is refused as a size).
+  // The fields they are about are marked where that is known: those that hold no number. A 0 is a number, refused as
+  // a size by the feature, which does not say of which field: the words then stand alone, rather than on a guess.
   const said = id('preview-error'),
-    unread = message && draft.paramError ? [...id('panel').querySelectorAll('.input-unit > input:not([readonly])')].filter((el) => parseNumber(el.value) === null) : [],
-    about = unread.length ? unread : message && draft.paramError && draft.lastField?.isConnected ? [draft.lastField] : [];
+    about =
+      message && draft.paramError
+        ? [...id('panel').querySelectorAll('.input-unit > input:not([readonly]):not(:disabled)')].filter((el) => el.offsetParent && parseNumber(el.value) === null)
+        : [];
   said.hidden = !message;
   if (said.textContent !== message) said.textContent = message;
   for (const el of id('panel').querySelectorAll('[aria-invalid]'))
