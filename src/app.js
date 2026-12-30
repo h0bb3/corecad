@@ -416,6 +416,7 @@ const smallView = matchMedia('(max-width: 760px), (max-height: 520px)');
 /** What a check says when it is turned on: `short` where the model needs the room. */
 const hint = (long, short) => toast(smallView.matches ? short : long);
 let handCamera = null; // the camera as a hand last left it
+let noHeadset = false; // wait for the browser to answer before saying so, even if Help is already open
 const view = createViewport(id('viewport'), {
   // the view cube stands beside and over these, never under them (view/viewcube.js)
   over: () => [...id('viewport').querySelectorAll(':scope > :is(.viewbar, .sectionbar, .context-note, .panel, .example-note, .agent-line, .view-help, .sketch-numbers, .toast), :scope > .welcome > *, :scope > .welcome > .agent-only > *')],
@@ -519,10 +520,13 @@ const view = createViewport(id('viewport'), {
     else if (editor && openSheet) editor.cancel();
   },
   error: toast,
+  errorBox: id('view-error'),
   ready: () => {
     window.corecadReady = true;
     view.xr.mode().then((mode) => {
       id('xr').hidden = !mode; // only where there is a headset to show it in
+      noHeadset = !mode;
+      if (id('xr-help')) id('xr-help').hidden = !noHeadset;
     });
   },
   // a headset on this page: its hands point, choose and cut as a second seat does
@@ -7587,7 +7591,9 @@ const actions = {
     showModal(
       'Your parametric workshop',
       '<p><b>CoreCAD works best with an agent.</b> <b>Connect</b> (in the bar above) lets an AI agent (Claude, ChatGPT, Cursor, Codex and others that speak MCP) work in this tab: you describe the part, it builds it here, and you watch, point at things (&ldquo;this&rdquo;), measure and undo. Everything can also be done by hand:</p>' +
-        '<p>Sketch on a plane, add constraints and dimensions, finish the sketch, then extrude a closed area. Select a flat face for another sketch or a quick hole. Select edges for fillets and chamfers.</p><table>' +
+        '<p>Sketch on a plane, add constraints and dimensions, finish the sketch, then extrude a closed area. Select a flat face for another sketch or a quick hole. Select edges for fillets and chamfers.</p>' +
+        `<p id="xr-help"${noHeadset ? '' : ' hidden'}><b>Headset view</b> is unavailable here. Open CoreCAD in a headset browser with WebXR support.</p>` +
+        '<table>' +
         [
           ['S / E / H', 'Sketch / Extrude / Hole'],
           ['F / Shift+F', 'Fillet / Chamfer'],

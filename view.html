@@ -114,6 +114,8 @@
         top: 50%;
         transform: translate(-50%, -50%);
         width: min(520px, calc(100% - 48px));
+        max-height: calc(100dvh - 72px);
+        overflow-y: auto;
         padding: 22px 24px;
         border-radius: 12px;
         background: light-dark(#fffffff2, #191e1ef2);
@@ -195,6 +197,7 @@
     <div class="bar">
       <span id="name" class="name">CoreCAD</span>
       <span id="status" class="status">Starting…</span>
+      <span id="view-error" class="status bad" role="alert" hidden></span>
       <button id="fit" title="Bring the whole model into view">Fit</button>
       <button id="xray" title="See through the solids, in the tab too">X-ray</button>
       <button id="whole" title="Take the cut away, in the tab too">Whole</button>
@@ -204,6 +207,7 @@
     </div>
     <div id="ask" class="ask" hidden>
       <h1>Which CoreCAD tab?</h1>
+      <p id="xr-help" hidden>You can watch on this screen. Headset view needs WebXR, which is unavailable here.</p>
       <div>In CoreCAD on the computer, choose <b>Connect</b>. Once connected, choose <b>Show code for the watching page</b>, and click the code to make it big.</div>
       <p><button id="scan-first" class="primary big" title="Look for the code with a camera of this device">Scan the code</button></p>
       <div>Or paste the address that stands beside the code:</div>

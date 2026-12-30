@@ -1390,8 +1390,12 @@ export function createViewport(host, callbacks = {}) {
     const r = canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
   }
+  let startError = '';
   const api = {
     canvas,
+    get startError() {
+      return startError;
+    },
     get vp() {
       return vp;
     },
@@ -1713,8 +1717,13 @@ export function createViewport(host, callbacks = {}) {
   );
   import('https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js')
     .then((three) => {
+      // Builders use T as their guard. With WebGL disabled the worker can still build and export solids.
+      try {
+        renderer = new three.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
+      } catch {
+        throw Error('WebGL 2 could not start. Enable hardware acceleration or try another browser.');
+      }
       T = three;
-      renderer = new T.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
       renderer.localClippingEnabled = true;
       clipPlane = new T.Plane();
       modelClip = new T.Plane();
@@ -1788,7 +1797,14 @@ export function createViewport(host, callbacks = {}) {
       highlightsNow();
       callbacks.ready?.();
     })
-    .catch((e) => callbacks.error?.('The 3D viewport could not start: ' + e.message));
+    .catch((e) => {
+      // An error in the first scene or the ready callback does not rule out later pictures.
+      if (renderer) return callbacks.error?.('An error occurred while starting the 3D view. ' + e.message);
+      startError = '3D view unavailable. ' + e.message;
+      if (!callbacks.errorBox) return callbacks.error?.(startError);
+      callbacks.errorBox.textContent = startError;
+      callbacks.errorBox.hidden = false;
+    });
   resize();
   return api;
 }

@@ -23,6 +23,11 @@ This describes the existing routine. It grants no permission of its own, and an 
 
   Ask the ringmaster once, with the context needed to decide.
 
+## Firefox and WebKit (t1517)
+
+- Run `python tools/smoke_browsers.py --live` separately from the Chrome suites. A local server URL without `?test` starts with the engine and skips the public relay. Keep Playwright and its Python environment outside the checkout, even outside `.scratch`: the local cloud refuses a virtual environment's symlinks out to Python. Use `page.evaluate` to poll in Firefox. Playwright's `wait_for_function` used eval and was blocked by the page CSP. Keep the CSP intact.
+- A ready geometry worker and a working WebGL canvas are independent. In `createViewport`, set `T` only after the renderer exists. Otherwise a later build tries to add solids to a missing scene and offers Retry kernel. Keep the graphics warning separate from messages that time out or change on reconnect. Refuse 3D screenshots before changing Dimensions when the view failed to start. Drawings have their own renderer.
+
 ## Blind MCP trials (t1516)
 
 - The relay keeps only the first 4000 UTF-16 code units of the tab's `INSTRUCTIONS`. Keep the overview in `src/api/bridge.js` short and specifics in the tools. `test/api-shapes.test.html` checks the limit and `tools/e2e_bridge.py` compares the actual initialize reply with the page module.

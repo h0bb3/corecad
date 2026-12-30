@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `92bd2579b3`
+`main` is what is published. The page is build `14e08cfbfb`
 (`src/version.js` names the build).
 
 What it does:
@@ -147,6 +147,12 @@ that does its job has been gone once. The project files are not in this
 repository, and which export format and which slicer were used is not
 written down here.
 
+**Firefox and WebKit (2026-12-30).** Playwright 1.66.1 on Linux, Firefox
+162.0.1 and WebKit 27.2, at 390 × 844 with touch and 1440 × 900 with a
+mouse, passed the [browser smoke test](#firefox-and-webkit-2026-12-30).
+This covers the public page and its MCP relay. Neither browser offered an
+immersive WebXR session.
+
 Not verified:
 
 - **By hand, feature by feature.** What the owner has reported from use is
@@ -183,7 +189,8 @@ Not verified:
 - **Claude's own connector.** The relay has been used by the test clients
   and by an agent of the owner's. Adding it in Claude as a custom connector
   has not been reported.
-- **Other browsers.** Chrome on a Windows desktop only.
+- **Safari on an iPhone.** Playwright WebKit runs a different browser shell.
+  The iOS keyboard, Files picker, downloads and memory limits need a real device.
 
 ## Decided
 
@@ -316,8 +323,9 @@ The verified application revision is `5afb7b3`.
 - Kernel tests also check joins, intersections, nested and arc profiles, symmetric
   and two-sided extents, atomic failures, binary STL/STEP output, superseded requests,
   Stop/Retry recovery and ownership bounds after 125 parameter edits.
-- Screenshots were visually reviewed. Validation used desktop Chrome on Windows;
-  Firefox, Safari, mobile interaction and very large models are not certified.
+- Screenshots were visually reviewed. The original v0.1 checks used desktop
+  Chrome on Windows. See the later [Firefox and WebKit checks](#firefox-and-webkit-2026-12-30).
+  Very large models remain unverified.
 - The deployed JavaScript was checked against the local source, and the primary
   end-to-end workflow passed again against the public GitHub Pages URL.
 
@@ -3164,3 +3172,33 @@ cut symmetric and how to switch to a one-sided through cut. The print
 instructions keep the assembly hidden through export. The sketch tool
 and its error include points, whose nonzero coordinates add dimensions
 before the next shape. A download reply confirms a request only.
+
+## Firefox and WebKit (2026-12-30)
+
+The public page on build `92bd2579b3` passed the modelling and file tests in
+both browsers at both sizes. `tools/smoke_browsers.py` starts with fresh
+profiles and checks pixels on the WebGL canvas. The engine showed all eight
+bodies. A tap or click on the top of a 60 × 40 × 20 mm box placed a through
+hole of diameter 10 mm. Dimensions changed the width to 80 mm, Undo and
+Redo took it to 60 and back, and the XZ section measured 1,400 mm².
+
+The actual downloads agreed across all four runs. STL was 13,484 bytes,
+3MF 18,705, STEP 20,623 and GLB 9,304. The test compares each file with
+the size of its blob, reads the mesh bounds or volume and checks the STEP
+solid and end marker. Importing the STL added a second body. Saving and
+reopening the editable project restored the single solid with its hole.
+Connect showed a private address and the public relay answered `get_state`.
+
+No console errors or missed presses in those runs. Firefox warned about
+the legacy WebAssembly `try` instruction and microtask ordering during
+file selection. Neither warning interrupted the work. Visit counting was
+disabled in the test profiles.
+
+With WebGL 2 deliberately disabled, both browsers used to report a geometry
+error (`solids.add`) and offer Retry kernel. The page now keeps a graphics
+warning in view while the worker still builds the model. A 3D screenshot
+reports the problem instead of returning an image of the labels alone.
+Three.js logs a context creation error in this test. Help and the watching
+page's tab chooser explain when headset view is unavailable. Opening a
+watching link directly skips that chooser. WebKit on Linux does not test
+Safari on an iPhone.

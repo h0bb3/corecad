@@ -117,9 +117,11 @@ const view = createViewport(id('viewport'), {
     send({ kind: 'point', cam: null });
   },
   error: (message) => say(message, 'bad'),
+  errorBox: id('view-error'),
   ready: () =>
     view.xr.mode().then((mode) => {
       id('xr').hidden = !mode;
+      id('xr-help').hidden = !!mode;
       // what the hands do there, to read before the headset shows the model (in it, the plate's ? has the same list)
       id('hands').replaceChildren(
         ...HANDS.map(([key, text]) => {

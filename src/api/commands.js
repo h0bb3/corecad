@@ -3142,6 +3142,7 @@ export function createCommands(app) {
         out.getContext('2d').drawImage(img, 0, 0, out.width, out.height);
         return { png: out.toDataURL('image/png'), width: out.width, height: out.height, drawing: d.id, sheet: sheet.page };
       }
+      if (view.startError) throw Error(view.startError);
       const numbers = a.dimensions === undefined ? null : app.showDimensions(a.dimensions),
         shot = view.snapshot();
       if (numbers !== null) app.showDimensions(numbers);

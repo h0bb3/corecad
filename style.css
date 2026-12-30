@@ -421,6 +421,15 @@ input[type='checkbox'] {
   align-items: center;
   padding: 11px 15px;
 }
+#view-error {
+  flex: none;
+  padding: 8px 16px;
+  background: var(--surface);
+  color: light-dark(#943b1b, #fe9672);
+  border-bottom: 1px solid var(--border);
+  line-height: 1.4;
+  text-align: center;
+}
 main {
   display: flex;
   flex: 1;

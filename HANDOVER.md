@@ -44,6 +44,9 @@ For cloud persistence, private downloads and headless rendering see [AGENTS.md](
   `tools/run_e2e.py --jobs 2` runs all local suites, including the ones
   above. Use `--list` to see them. See README Development for dependencies,
   suite filters and timings. `tools/test_runners.py` checks the runners.
+- The separate Firefox and WebKit smoke test is `python tools/smoke_browsers.py --live`
+  (or give the local page URL for everything except MCP). Install Python Playwright
+  and its Firefox and WebKit browsers outside the checkout. See AGENTS.md.
 - The tests open the page with `?test`: it then starts from the empty
   project. Without it, a browser that keeps no project opens with the
   example, `assets/engine.corecad` (STATUS.md "An engine to open with").
