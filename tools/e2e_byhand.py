@@ -769,12 +769,18 @@ def run(p, base, part):
         press('#undo')
         settle()
         assert sizes()[0] == [65, 35, 20] and field() is None, ('an emptied number, and Undo pressed', sizes())
-        # keys while a number is tried do nothing: Undo, Move, a tool. Commands asked before it make the trial long
+        # keys while a number is tried do nothing: Undo, Move, a tool. Commands asked before it make the trial long.
+        # The next number, opened meanwhile and left as it stood, is done at once: the first is still tried, and held
+        tried = 'document.documentElement.classList.contains("dim-wait")'
+        queue = "(() => { for (const y of [31, 32, 33, 34, 35]) corecad.run('edit_feature', { id: 'f1', size: [65, y, 20] }); return 1; })()"
+        other = dim('size.1')
         open_dim('size.0')
         p.type('66')
-        p.js("(() => { for (const y of [31, 32, 33, 34, 35]) corecad.run('edit_feature', { id: 'f1', size: [65, y, 20] }); return 1; })()")
+        p.js(queue)
+        p.click(other['x'], other['y'])
+        assert field() is not None and p.js(tried), 'Y is open while X is tried'
         p.key('Enter')
-        assert p.js('document.documentElement.classList.contains("dim-wait")'), 'the number is being tried'
+        assert field() is None and p.js(tried), 'Y, left as it stood, is done; X is still being tried, and the page still waits'
         p.key('z', modifiers=2)
         p.key('m')
         p.key('Delete')
@@ -782,6 +788,21 @@ def run(p, base, part):
         settle()
         assert sizes()[0] == [66, 35, 20] and p.js('document.getElementById("panel").hidden') and p.js('document.getElementById("redo").disabled'), ('keys and a press while the number was tried', sizes())
         assert p.js('corecad.doc.features.length') == 2, 'nothing was deleted'
+        # a number opened again while it is still tried says what it becomes, and stands where its number then is
+        first, other = dim('size.0'), dim('size.1')
+        p.click(first['x'], first['y'])
+        p.wait('!!document.getElementById("dim-input")', timeout=5)
+        p.type('70')
+        p.js(queue)
+        p.click(other['x'], other['y'])
+        p.click(first['x'], first['y'])
+        assert field() == '66', ('opened again at once, as it still is', field())
+        p.wait(f'!{tried}', timeout=60)
+        now = dim('size.0')
+        at = p.js("(() => { const r = document.getElementById('dim-input').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        assert field() == '70' and sizes()[0] == [70, 35, 20], ('the field follows the number that was tried', field(), sizes())
+        assert abs(at[0] - now['x']) < 2 and abs(at[1] - now['y']) < 2, ('and stands on it', at, now)
+        p.key('Escape')
         cmd('edit_feature', {'id': 'f1', 'size': [65, 35, 20]})
         p.wait('corecad.settled', timeout=60)
         # a tool: the press keeps the number; pressed again, the tool begins from the project that has it

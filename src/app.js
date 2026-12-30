@@ -205,8 +205,8 @@ let editor = null,
   restTimer = 0,
   dimLabels = [], // the numbers drawn on the model in the last frame: [{ box, d }]
   drawnNumbers = [], // every value drawn in the last frame: [{ text, kind }]
-  dimEdit = null, // { d, input, text0 }: a number being typed over
-  dimPending = null, // while a number typed on the model is tried and kept: the page takes nothing else meanwhile
+  dimEdit = null, // { d, input, ok, busy, dirty, refused }: a number being typed over
+  dimPending = 0, // how many numbers typed on the model are being tried: the page takes nothing else meanwhile
   selectedDim = null, // { feature, key }: the number that was clicked
   numbersFor = null, // the feature that was clicked in the history: its numbers are shown on the model
   hotDim = null, // { feature, key }: the number the mouse is on
@@ -778,6 +778,7 @@ function drawNumbers(ctx) {
     drawnNumbers.push({ text: l.text, kind: l.kindOverride ?? Object.keys(INK).find((k) => INK[k] === l.style) });
     if (l.d) dimLabels.push({ box, d: l.d });
   }
+  followDimEdit();
 }
 /** The overall size of the selected part (of everything, when none is): three lines along the box round it. */
 function drawOverall(ctx, labels) {
@@ -1007,9 +1008,37 @@ function editDimension({ box, d }) {
     if (dimEdit?.input === input && !dimEdit.busy) applyDimEdit();
   });
   id('viewport').append(input, ok);
-  dimEdit = { d, input, ok, busy: false, text0: input.value };
+  // typed in, cut or pasted: then it is the person's number. Until then the field follows the model (followDimEdit)
+  input.addEventListener('input', () => dimEdit?.input === input && (dimEdit.dirty = true));
+  dimEdit = { d, input, ok, busy: false, dirty: false };
   input.focus();
   input.select();
+}
+/**
+ * The open number's field stays with its number as the model is drawn: where the number stands now, and, as long as
+ * nothing was typed in it, saying what it is now. A field opened while the number before it was still tried stood
+ * where its number had been, and one opened again on that very number showed the value of before; typed over with
+ * the same, it was taken for unchanged (t1515).
+ */
+function followDimEdit() {
+  const edit = dimEdit,
+    l = edit && dimLabels.find((x) => x.d.feature === edit.d.feature && x.d.key === edit.d.key);
+  if (!l) return;
+  const { input, ok } = edit,
+    left = l.box.x + l.box.w / 2 + 'px',
+    top = l.box.y + l.box.h / 2 + 'px';
+  if (input.style.left !== left || input.style.top !== top) {
+    input.style.left = ok.style.left = left;
+    input.style.top = ok.style.top = top;
+    ok.classList.toggle('before', l.box.x + l.box.w / 2 + 96 > id('viewport').clientWidth);
+  }
+  if (edit.dirty || edit.busy) return;
+  edit.d = l.d;
+  const text = l.d.formula ?? fmt(l.d.value, 6);
+  if (text === input.value) return;
+  const whole = input.selectionStart === 0 && input.selectionEnd === input.value.length;
+  input.value = text;
+  if (whole) input.select();
 }
 function closeDimEdit() {
   const open = dimEdit;
@@ -1026,20 +1055,32 @@ function closeDimEdit() {
  * it could meet another project; so nothing is held, and it is pressed again. A press that begins while the number is
  * tried is taken to its end too (dimTaken), though the build is done before it is let go. Two things are left: Stop,
  * which stops that very build, and another number on the model, which opens at once and can be typed in: that
- * changes nothing in the project, and its own trial stands after this one in the queue. The commands of an agent are not the person's hands: they stand in the same queue as the number
+ * changes nothing in the project, and its own trial stands after this one in the queue. So more than one number can
+ * be tried at a time, and they are counted. The commands of an agent are not the person's hands: they stand in the same queue as the number
  * (lastCommand).
  */
 const dimTaken = new Map(); // pointerId → until when: the presses taken whole (Infinity while they are held)
+/** While a number is tried, and for the moment after a taken press was let go (its click comes then). A press still
+ *  held when the trial is over holds nothing else up: the keys work again, and its own release is taken. */
 const dimShield = () => {
   const now = performance.now();
-  for (const [k, until] of dimTaken) if (now >= until) dimTaken.delete(k);
-  return !!dimPending || dimTaken.size > 0;
+  let justLetGo = false;
+  for (const [k, until] of dimTaken) {
+    if (now >= until) dimTaken.delete(k);
+    else if (until !== Infinity) justLetGo = true;
+  }
+  return dimPending > 0 || justLetGo;
 };
 /** The presses whose release was never seen (it was lost, or the window was left) are over. */
 const dimReleased = () => {
   for (const [k, until] of dimTaken) if (until === Infinity) dimTaken.delete(k);
 };
-for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchend', 'keydown', 'beforeinput', 'dragstart', 'drop'])
+// what a press is made of: these alone reach Stop, and with a few more the open number's own field
+const DIM_PRESS = ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend'],
+  DIM_OWN = [...DIM_PRESS, 'dblclick', 'keydown', 'beforeinput', 'contextmenu'],
+  // the browser's own keys with Ctrl or Cmd (reload, zoom, tabs and windows, the address); every other is the page's
+  BROWSER_KEYS = ['r', '+', '-', '=', '0', 'w', 't', 'n', 'l', 'tab', 'pageup', 'pagedown'];
+for (const type of [...DIM_OWN, 'auxclick', 'dragstart', 'drop'])
   window.addEventListener(
     type,
     (e) => {
@@ -1048,10 +1089,8 @@ for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'm
         stop = t instanceof Element && !!t.closest('#stop'),
         own = !!edit && !edit.busy && (t === edit.input || t === edit.ok); // the open number's own field and button
       if (type === 'pointerdown') {
-        // a press whose release was not seen is over by now; so are all of them when nothing is being tried
-        if (dimPending) dimTaken.delete(e.pointerId);
-        else dimReleased();
-        const leaves = !!edit && !edit.busy && edit.input.value !== edit.text0;
+        dimTaken.delete(e.pointerId); // a new press: the release of the one before, if it was never seen, is past
+        const leaves = !!edit && !edit.busy && !!edit.dirty;
         if (!stop && !own && (leaves || dimPending)) {
           // This press leaves a number that was changed, or comes while one is tried: it is taken whole. On another
           // number it opens that one, which changes nothing by itself: what is typed there is tried after this one.
@@ -1065,19 +1104,20 @@ for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'm
         }
       } else if ((type === 'pointerup' || type === 'pointercancel') && dimTaken.get(e.pointerId) === Infinity) {
         dimTaken.set(e.pointerId, performance.now() + 120); // the click a finger's tap is given afterwards comes within this
-      } else if (type === 'keydown' && !dimPending) dimReleased();
-      if (!dimShield() || (own && dimEdit === edit)) return;
-      // Stop is pressed, or chosen with Enter or Space; no other key is let through there
-      if (stop && (type !== 'keydown' || ['Enter', ' ', 'Tab'].includes(e.key))) return;
+      }
+      if (!dimShield()) return;
+      if (own && dimEdit === edit && DIM_OWN.includes(type)) return;
+      // Stop is pressed, or chosen with Enter or Space: nothing else is let through there, no other key and no drop
+      if (stop && (DIM_PRESS.includes(type) || (type === 'keydown' && ['Enter', ' ', 'Tab'].includes(e.key)))) return;
       e.stopImmediatePropagation();
       // a finger's own events are passive in the browser, and what they lead to (the click) is taken
       if (type.startsWith('touch') || !e.cancelable) return;
       if (type === 'keydown') {
-        // Tab moves the focus and changes nothing; the browser keeps its own keys (reload, zoom, its tools). Every
-        // other key is without effect: an arrow moves a slider, and that writes to the project.
+        // Tab moves the focus and changes nothing, and the browser keeps its own keys. Every other key is without
+        // effect, its own included: an arrow moves a slider, with Ctrl too, and that writes to the project.
         const k = e.key.toLowerCase(),
           mod = e.ctrlKey || e.metaKey;
-        if ((k === 'tab' && !mod && !e.altKey) || (mod && !['z', 'y', 'x', 'v', 'a', 's', 'o', 'enter', ' '].includes(k)) || /^f\d+$/.test(k)) return;
+        if ((k === 'tab' && !mod && !e.altKey) || (mod && !e.altKey && BROWSER_KEYS.includes(k)) || ['f5', 'f11', 'f12'].includes(k)) return;
       }
       e.preventDefault();
     },
@@ -1088,17 +1128,14 @@ window.addEventListener('pointermove', (e) => !e.buttons && e.pointerType !== 't
 window.addEventListener('blur', dimReleased);
 /** left: the field was left by a press beside it; what cannot be kept is then let go, with its reason. */
 function applyDimEdit(left = false) {
-  const tried = tryDimEdit(left).finally(() => {
-    if (dimPending !== tried) return;
-    dimPending = null;
-    document.documentElement.classList.remove('dim-wait');
-  });
+  // counted, not one: the next number can be asked for while this one is tried, and may be done first (left as it stood)
+  dimPending++;
   document.documentElement.classList.add('dim-wait');
-  return (dimPending = tried);
+  return tryDimEdit(left).finally(() => --dimPending || document.documentElement.classList.remove('dim-wait'));
 }
 async function tryDimEdit(left) {
   const edit = dimEdit,
-    { d, input, text0 } = edit,
+    { d, input } = edit,
     text = input.value.trim(),
     value = parseNumber(text),
     opened = store.state.opened,
@@ -1107,8 +1144,8 @@ async function tryDimEdit(left) {
     toast('Enter a number, arithmetic such as 60/2, or a formula of named numbers.');
     return;
   }
-  // Left as it stood: nothing is changed. The field shows six decimals, and a 100/3 only looked at was rounded to them.
-  if (input.value === text0) {
+  // Nothing was typed: nothing is changed. The field shows six decimals, and a 100/3 only looked at was rounded to them.
+  if (!edit.dirty) {
     closeDimEdit();
     return;
   }
