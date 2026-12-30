@@ -97,7 +97,7 @@ const SHAPES_ARG = {
     '{ "type": "polyline", "points": [[x, y], ...], "closed": true }; ' +
     '{ "type": "arc", "center", "from", "to" } (counter-clockwise from "from" to "to"); ' +
     '{ "type": "point", "at": [x, y] }. ' +
-    'Each rectangle adds width then height, each circle diameter or radius. A rectangle given by center stays centered as its sizes change. Then come the nonzero X and Y distances of the corner or center from the origin, in that order. Distances are positive. Changing one keeps the point on its original side of the axis. A zero coordinate gets a constraint instead. Other shapes are pinned ("fix": false leaves one free). Any shape may have "construction": true. Ends that meet are joined.',
+    'Dimensions follow shape order. A rectangle adds width then height and a circle adds diameter or radius. A rectangle given by center stays centered as its sizes change. Each shape of type rectangle, circle or point then adds the nonzero X and Y distances of its corner, center or point from the origin, in that order. Distances are positive and keep their original side of the axis. A zero coordinate gets a constraint instead. Lines, polylines and arcs are pinned. Use "fix": false to leave those or a point free. Any shape may have "construction": true. Ends that meet are joined.',
   items: { type: 'object' },
 };
 const DESCRIPTION_ARG = (what) =>
@@ -153,7 +153,7 @@ export const TOOLS = [
   ),
   tool(
     'recommend_orientation',
-    'Compares the six ways to lay the visible solids on a 3D printer\'s build plate (+Z, -Z, +X, -X, +Y or -Y of the project pointing up) and ranks them, best first: least overhanging area, then most flat contact with the plate, then lowest. Areas within 5 mm² of the best one left, and heights within 0.05 mm, are ties. Each has overhang_area_mm2 (faces that lean out more than angle_deg from vertical, without those on the plate), overhang_share of all downward-facing area, plate_contact_mm2, height_mm and footprint_mm; fits_print_bed too while Print bed is open in the page. A geometric guide only: strength along the layers, surface finish and whether supports can be reached are not weighed. All visible solids are judged as one print, including faces between parts. If you have both an assembly and print copies, hide the assembly with edit_part before checking the copies. Restore visibility afterwards. The parts are measured where the project has them: a paused Animate does not count, a Move or dialog still open in the page does. Optionally shows the best direction in the 3D view. Never modifies or turns the model.',
+    'Compares the six ways to lay the visible solids on a 3D printer\'s build plate (+Z, -Z, +X, -X, +Y or -Y of the project pointing up) and ranks them, best first: least overhanging area, then most flat contact with the plate, then lowest. Areas within 5 mm² of the best one left, and heights within 0.05 mm, are ties. Each has overhang_area_mm2 (faces that lean out more than angle_deg from vertical, without those on the plate), overhang_share of all downward-facing area, plate_contact_mm2, height_mm and footprint_mm; fits_print_bed too while Print bed is open in the page. A geometric guide only: strength along the layers, surface finish and whether supports can be reached are not weighed. All visible solids are judged as one print, including faces between parts. If you have both an assembly and print copies, hide the assembly with edit_part before checking the copies. Keep the assembly hidden until you have exported the copies. The parts are measured where the project has them: a paused Animate does not count, a Move or dialog still open in the page does. Optionally shows the best direction in the 3D view. Never modifies or turns the model.',
     {
       angle_deg: numb(`The steepest overhang the printer makes without support, in degrees from vertical (default ${DEFAULT_OVERHANG_ANGLE}; ${MIN_OVERHANG_ANGLE}–${MAX_OVERHANG_ANGLE}).`),
       show: bool('true: show Overhangs in the 3D view along the best direction, with the list open (angle_deg in whole degrees). false: hide it. Left out: compare without changing the view.'),
@@ -317,8 +317,10 @@ export const TOOLS = [
       name: str('A new name.'),
       description: DESCRIPTION_ARG('this step of the history (a sketch, an extrusion, a fillet, a combine)'),
       suppressed: bool('true: leave the feature out of the model without deleting it.'),
-      distance: amount('mm.'), through_all: bool('through everything'), distance2: amount('mm, the other way; 0: none.'),
-      operation: str('new, join, cut or intersect', { enum: ['new', 'join', 'cut', 'intersect'] }), flip: bool('reverse the direction'),
+      distance: amount('mm. A symmetric extrusion uses half the distance on each side unless you also give distance2.'),
+      through_all: bool('Go through the part. A symmetric extrusion stays symmetric. Other extrusions go through on one side.'),
+      distance2: amount('mm in the other direction. To make a symmetric cut one-sided, give a finite distance and distance2: 0 together. You can then set through_all: true in a second edit.'),
+      operation: str('new, join, cut or intersect', { enum: ['new', 'join', 'cut', 'intersect'] }), flip: bool('Reverse the direction. If get_state shows symmetric: true, changing flip alone has no effect on the geometry.'),
       angle: amount('a revolve: degrees, up to 360, or with a rise 360 for each turn.'), axis: str('a revolve: the id of a line of its sketch'),
       rise: amount('a revolve: mm along the axis in each turn; 0: none.'), left_handed: bool('a revolve with a rise: as a left-handed screw'),
       diameter: numb('mm'), depth: numb('mm'), at: { type: 'array', items: { type: 'number' }, description: '[x, y] on the face' }, radius: amount('mm.'),
@@ -453,7 +455,7 @@ export const TOOLS = [
       face: { description: `For "dxf" or "svg": a flat face of a solid to export at 1:1 mm scale. ${FACE_ARG.description}` },
       sketch: str('For "dxf" or "svg": a sketch to export at 1:1 mm scale, by feature id such as "f1", or "this" (the selected or currently open sketch).'),
       section: { type: 'object', properties: SECTION_ARGS, additionalProperties: false, description: 'For "dxf" or "svg", give { "plane": "XY", "at": 5 } or {} for the active cut. Same visible solids and curve approximations as inspect_section.' },
-      download: bool('true saves in the connected browser and returns metadata only. Only while away, it returns a private fileId for GET at the same MCP endpoint with X-CoreCAD-File: <fileId>. Required over 64 KiB via MCP.'),
+      download: bool('true requests a download in the connected browser and returns metadata only. Only while away, it returns a private fileId for GET at the same MCP endpoint with X-CoreCAD-File: <fileId>. Required over 64 KiB via MCP.'),
     }
   ),
   tool(

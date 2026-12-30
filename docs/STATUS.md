@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `d4644514f9`
+`main` is what is published. The page is build `b556422763`
 (`src/version.js` names the build).
 
 What it does:
@@ -3102,8 +3102,9 @@ of the lost edits remains open. Check `get_state` on return and keep
 
 In all four repeats we independently shortened the case and lid to 80 mm,
 restored 100 mm and checked all three volumes, hole groups and native
-downloads as before. All six sets of 3MF parts were separate on the bed
-and each volume was within 0.025% of its CAD value. Claude spotted a
+downloads as before. Across the two original runs and four repeats, every
+3MF had three separate parts on the bed. Each volume was within 0.025%
+of its CAD value. Claude spotted a
 narrow gap by a boss, confirmed it with `inspect_section` and moved the
 bosses. Material thickness checks do not warn about narrow air gaps.
 Reused automatic feature names can also be confusing. Refer to steps by id.
@@ -3113,3 +3114,10 @@ extrusion goes both ways if `flip` is absent. The follow-up corrects the
 text, explains centred rectangles and distances on the negative side of an
 axis, and tests the volumes of all three cut variants in `tools/e2e_api.py`.
 The counts above precede this wording correction.
+
+A separate code review by Claude Opus 5.6 found three gaps in the guidance.
+`edit_feature` now explains that changing `flip` alone leaves a symmetric
+cut symmetric and how to switch to a one-sided through cut. The print
+instructions keep the assembly hidden through export. The sketch tool
+and its error include points, whose nonzero coordinates add dimensions
+before the next shape. A download reply confirms a request only.

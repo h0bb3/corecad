@@ -107,7 +107,9 @@ it is not a reason to add shortcuts.
   until it is closed (`cancel_edit` closes it, discarding).
 - **Sketches made by commands are real sketches.** A rectangle gets its
   width and height dimensions and is located from the origin; a circle gets
-  its diameter. They are fully constrained, and a person can change them by
+  its diameter or radius. A point adds its nonzero X then Y distances
+  from the origin, unless given `fix: false`. By default these shapes
+  are fully constrained, and a person can change them by
   their numbers afterwards. Lines, polylines and arcs are pinned where they
   were given; ends that meet are joined.
 - **Faces and edges are chosen by description**: a side (`"top"`), an index
@@ -1443,8 +1445,11 @@ Where the page has a store ([Shared folders and files](#shared-folders-and-files
 `distance`; for a combine: `operation`, `with`, `keep`. For what a person
 made with the page's own tools: a hole `diameter`, `depth`, `through_all`,
 `at`; a box `size`, `origin`; a cylinder `diameter`, `height`, `origin`; a
-sphere `diameter`, `origin`. An extrusion that a person made symmetric in the
-page stays half to each side until it is given a `distance2`.
+sphere `diameter`, `origin`. If `get_state` shows `symmetric: true`, changing
+`flip` alone leaves the geometry unchanged. A finite `distance` splits
+equally between the two sides. To switch to a one-sided cut, give a
+finite `distance` and `distance2: 0` together, with the desired `flip`.
+For a one-sided through cut, then set `through_all: true` in a second edit.
 
 ## Where the code is
 
@@ -1495,7 +1500,9 @@ picture; every other answer as JSON text; a refused command as an error with
 its sentence.
 
 For a print, place the parts with `move_part`, checking that their world
-boxes in `get_state` start at Z = 0. Check the gaps between them.
+boxes in `get_state` start at Z = 0. Check the gaps between them. If you
+made print copies, keep the separate assembly hidden during both the
+orientation check and the export.
 Use `download: true` for print files. MCP refuses inline exports over
 64 KiB, even for one part or a zip. In a connected browser the reply
 confirms the download was requested and gives the filename and byte

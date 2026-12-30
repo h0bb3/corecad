@@ -21,7 +21,18 @@ test('formulas in shapes point to the returned driving dimensions', async () => 
     { type: 'rectangle', width: 'length', height: 60 },
     { type: 'circle', center: ['length - 5', 5], diameter: 3 },
     { type: 'circle', diameter: 'bore' },
+    { type: 'point', at: ['length', 3] },
   ]) await throws(() => addShapes(createSketch(), [shape]), /set_dimension.*sketch\.dimensions/);
+});
+
+test('point distances precede the next shape and omit zero and free coordinates', () => {
+  const r = addShapes(createSketch(), [
+    { type: 'point', at: [-12, 4] },
+    { type: 'point', at: [0, -6] },
+    { type: 'point', at: [2, 3], fix: false },
+    { type: 'circle', diameter: 8 },
+  ]);
+  eq(dims(r.sketch).map(c => c.value), [12, 4, 6, 8]);
 });
 
 test('a corner rectangle is fully constrained, where it was asked for', () => {

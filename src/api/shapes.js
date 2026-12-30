@@ -18,7 +18,7 @@ import { dimensionFrom } from '../sketch/measure.js';
 
 const TIE = 1e-6; // ends closer than this are meant to be one corner
 
-const formulaHint = ' Give numbers in add_to_sketch. For a rectangle or circle, apply a formula afterwards with set_dimension and an id from sketch.dimensions.';
+const formulaHint = ' Give numbers in add_to_sketch. For a rectangle, circle or point, apply a formula afterwards with set_dimension and an id from sketch.dimensions.';
 const pair = (v, what) => {
   if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isFinite))
     throw Error(`${what} must be [x, y] in millimetres.` + (Array.isArray(v) && v.some((x) => typeof x === 'string') ? formulaHint : ''));

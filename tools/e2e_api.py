@@ -860,6 +860,18 @@ def run(p, url='index.html?test=1'):
         call('undo')
     step('through_all cuts both ways only when flip is omitted')
 
+    cut_id = call('extrude', operation='cut', through_all=True)['id']
+    for flip in [True, False]:
+        near(volume(call('edit_feature', id=cut_id, flip=flip)), 4000 - math.pi * 4 * 10)
+        assert feature(cut_id)['symmetric']
+    # A total of 8 means 4 each way, clipped to 3 below the sketch.
+    near(volume(call('edit_feature', id=cut_id, distance=8)), 4000 - math.pi * 4 * 7)
+    assert feature(cut_id)['symmetric']
+    near(volume(call('edit_feature', id=cut_id, distance=2, distance2=0, flip=True)), 4000 - math.pi * 4 * 2)
+    assert not feature(cut_id).get('symmetric')
+    near(volume(call('edit_feature', id=cut_id, through_all=True)), 4000 - math.pi * 4 * 3)
+    step('edit a symmetric cut into a one-sided through cut')
+
     # ---- shell: a tray and a drawer hollowed out of blocks; the inside named and built on
     call('new_document', name='Trays')
     tray = block('Tray', [60, 40, 20])
