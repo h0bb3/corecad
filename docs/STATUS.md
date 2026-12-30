@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `402e2b7799`
+`main` is what is published. The page is build `4137c4ad72`
 (`src/version.js` names the build).
 
 What it does:
@@ -3015,7 +3015,12 @@ mended:
   Leaving the field applies the number, which takes a moment. Y typed straight
   after X put the old X back; Box pressed from the field began from the project
   without the number, and its Apply dropped it; Undo took back the step before.
-  What is pressed while a number is being applied now waits for it.
+  The press that leaves a changed number now does one thing: it keeps the number,
+  and is not also a press on what lies under it. Until the number is in the
+  project the page takes no other press or key, except Stop. A first mending held
+  the press and did it afterwards; the second look found that such a press was
+  lost when what it was on had been drawn anew, and that a Move, a drag in the
+  list of parts and a joint went past it.
 - **An agent changing the box while its X was typed lost the agent's Y and Z.** The
   number is now put into the box as it is when it is applied. When the number is
   gone by then, nothing is changed, and the page says so.
@@ -3035,6 +3040,10 @@ mended:
 - **Tab from the number's field left the focus on nothing**, and what the form
   refuses was not said to a screen reader. The button for Enter is no stop for Tab;
   the words are an alert, and the field they are about is marked.
+
+Left, and older than this work: a command of an agent keeps what it tried over what
+the person changed in the page while it was built. The commands and the page's
+own changes do not compare with the project they began from.
 
 `tools/e2e_byhand.py --part left` holds all of this, at 390 × 844 with a finger and
 at 1280 × 800 with a mouse.

@@ -677,8 +677,9 @@ def run(p, base, part):
               'Dimensions, a number on the model, the note of a face, Export by format and name' + (', the camera after Move and a hole' if touch else ''))
 
     def reviewed(press):
-        """What the code review of t1515 found: a number typed on the model against what is pressed straight after it,
-        an agent at work meanwhile, Export's name, and what the form refuses."""
+        """What the code review of t1515 found: a number typed on the model against what is pressed straight after it
+        (that press keeps the number and does nothing else), an agent at work meanwhile, Export's name, and what the
+        form refuses."""
         cmd = lambda name, args: p.call('Runtime.evaluate', expression=f'corecad.run({json.dumps(name)}, {json.dumps(args)})', awaitPromise=True)
         sizes = lambda: p.js("corecad.doc.features.filter((f) => f.type === 'box').map((f) => f.size)")
         dim = lambda key: next(d for d in p.js('corecad.dimensions') if d['key'] == key and d['feature'] == 'f1')
@@ -708,11 +709,20 @@ def run(p, base, part):
         p.type('abc')
         time.sleep(1.9)
         assert p.js('document.getElementById("apply-feature").disabled') and 'finite number' in error(), ('a place that is no number', error())
-        assert p.js('document.getElementById("prim-px").getAttribute("aria-invalid")') == 'true' and p.js('document.getElementById("preview-error").getAttribute("role")') == 'alert'
+        invalid = lambda key: p.js(f'document.getElementById({json.dumps(key)}).getAttribute("aria-invalid")')
+        assert invalid('prim-px') == 'true' and p.js('document.getElementById("preview-error").getAttribute("role")') == 'alert'
+        # the field that is marked is the one that is refused, not the one typed in last
+        press('#box-y')
+        p.type('33')
+        time.sleep(1.9)
+        assert invalid('prim-px') == 'true' and invalid('box-y') is None and 'finite number' in error(), (invalid('prim-px'), invalid('box-y'), error())
+        p.key('a', modifiers=2)
+        p.type('30')
+        press('#prim-px')
         p.key('a', modifiers=2)
         p.type('65')
         ready()
-        assert error() == '' and p.js('document.getElementById("prim-px").getAttribute("aria-invalid")') is None
+        assert error() == '' and invalid('prim-px') is None
         press('#apply-feature')
         closed()
         assert sizes() == [[40, 30, 20], [40, 30, 20]] and p.js('corecad.doc.features[0].id') == 'f1', sizes()
@@ -727,29 +737,35 @@ def run(p, base, part):
         pointed = [n['text'] for n in p.js('corecad.numbers') if n['kind'] == 'pointed']
         assert '40' in pointed and '30' in pointed, ('the sizes of the face pointed at on the other part', pointed)
 
-        # X and then Y, straight from one to the other: both are kept
+        # The press that leaves a changed number keeps it, and is not also a press on what lies under it: the number is
+        # tried first, and what began meanwhile began from the project without it, and put that back.
+        # X and then Y: the press on Y keeps X; pressed again, Y opens with the box as it is now
         open_dim('size.0')
         p.type('65')
         d = dim('size.1')
         p.click(d['x'], d['y'])
-        p.wait('corecad.settled && corecad.doc.features[0].size[0] === 65 && document.getElementById("dim-input")?.value === "30"', timeout=60)
+        settle()
+        assert sizes()[0] == [65, 30, 20] and field() is None, ('the press on Y kept X', sizes(), field())
+        open_dim('size.1')
         p.type('35')
         press('#dim-ok')
         settle()
         assert sizes()[0] == [65, 35, 20], ('X and then Y', sizes())
-        # a tool pressed straight from the field begins from the project that has the number
+        # a tool: the press keeps the number; pressed again, the tool begins from the project that has it
         open_dim('size.0')
         p.type('86')
         press('[data-action="box"]')
+        settle()
+        assert sizes()[0] == [86, 35, 20] and p.js('document.getElementById("panel").hidden'), sizes()
+        press('[data-action="box"]')
         ready()
-        assert sizes()[0] == [86, 35, 20], sizes()
         press('#box-x')
         p.type('16')
         ready()
         press('#apply-feature')
         closed()
-        assert sizes() == [[86, 35, 20], [40, 30, 20], [16, 30, 20]], ('Box straight from the field', sizes())
-        # Undo pressed straight from the field takes back the number, not the step before it
+        assert sizes() == [[86, 35, 20], [40, 30, 20], [16, 30, 20]], ('Box after the number', sizes())
+        # Undo: the press keeps the number and takes nothing back; pressed again, it takes back the number
         press('#browser-content [data-part]')
         open_dim('size.1')
         p.type('50')
@@ -758,12 +774,35 @@ def run(p, base, part):
         open_dim('size.0')
         p.type('90')
         press('#undo')
-        p.wait('corecad.settled && !document.getElementById("dim-input") && !document.getElementById("redo").disabled', timeout=60)
-        time.sleep(.5)
-        assert sizes()[0] == [86, 50, 20], ('Undo straight from the field', sizes())
+        settle()
+        assert sizes()[0] == [90, 50, 20], ('the press on Undo kept the number', sizes())
+        press('#undo')
+        time.sleep(.6)
+        assert sizes()[0] == [86, 50, 20], sizes()
         press('#undo')
         time.sleep(.6)
         assert sizes()[0] == [86, 35, 20], sizes()
+        # the list of parts: the eye of the part is not pressed with it (its button is drawn anew by the build)
+        open_dim('size.0')
+        p.type('53')
+        press('#browser-content [data-part-eye]')
+        settle()
+        assert sizes()[0] == [53, 35, 20] and not p.js('corecad.doc.parts[0].hidden'), (sizes(), 'the part is not hidden')
+        # a double click on the part's name does not open Move over the project without the number
+        open_dim('size.0')
+        p.type('86')
+        x, y = p.centre('#browser-content [data-part]')
+        for count in (1, 2):
+            p.call('Input.dispatchMouseEvent', type='mousePressed', x=x, y=y, button='left', buttons=1, clickCount=count)
+            p.call('Input.dispatchMouseEvent', type='mouseReleased', x=x, y=y, button='left', buttons=0, clickCount=count)
+        settle()
+        assert sizes()[0] == [86, 35, 20] and p.js('document.getElementById("panel").hidden'), ('no Move was opened by the press that left the number', sizes())
+        # and the page takes presses again
+        press('#dimensions')
+        p.wait('!document.getElementById("dimensions").classList.contains("on")', timeout=10)
+        press('#dimensions')
+        p.wait('document.getElementById("dimensions").classList.contains("on")', timeout=10)
+        assert not p.js('document.documentElement.classList.contains("dim-wait")')
         # Tab applies, and leaves the focus on something
         open_dim('size.0')
         p.type('81')
@@ -794,6 +833,14 @@ def run(p, base, part):
         p.click(*beside)
         settle()
         assert sizes()[0] == [80, 50, 60], ('typed while an agent changed the box', sizes())
+        # the same when the command was asked as a function, and the field is left before it is done
+        open_dim('size.0')
+        p.type('70')
+        p.js("(corecad.commands.edit_feature({ id: 'f1', size: [40, 30, 20] }), document.getElementById('dim-input').blur(), 1)")
+        settle()
+        assert sizes()[0] == [70, 30, 20], ('a command asked just before the field was left', sizes())
+        cmd('edit_feature', {'id': 'f1', 'size': [80, 50, 60]})
+        p.wait('corecad.settled', timeout=60)
 
         # Export: a name left as it stood is not written back over one given meanwhile
         cmd('edit_document', {'name': 'A'})

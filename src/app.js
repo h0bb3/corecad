@@ -206,7 +206,8 @@ let editor = null,
   dimLabels = [], // the numbers drawn on the model in the last frame: [{ box, d }]
   drawnNumbers = [], // every value drawn in the last frame: [{ text, kind }]
   dimEdit = null, // { d, input, text0 }: a number being typed over
-  dimPending = null, // while a number typed on the model is tried and kept: what is pressed meanwhile waits for it
+  dimPending = null, // while a number typed on the model is tried and kept: the page takes nothing else meanwhile
+  dimLeaving = null, // the press that left that number: { id, until }, taken whole
   selectedDim = null, // { feature, key }: the number that was clicked
   numbersFor = null, // the feature that was clicked in the history: its numbers are shown on the model
   hotDim = null, // { feature, key }: the number the mouse is on
@@ -956,22 +957,6 @@ function checkMeasureNote() {
 }
 /** A number on the model was clicked: it is the chosen one, and if it drives the model it can be typed over. */
 function editDimension({ box, d }) {
-  if (dimPending) {
-    // The number typed just before is still being tried. This one opens when the model has it, as it is then: read
-    // now, a box's Y would hold the X of before, and put it back (t1515).
-    const tried = dimPending;
-    selectedDim = { feature: d.feature, key: d.key };
-    tried.then(() => {
-      view.dirty();
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          const now = dimLabels.find((l) => l.d.feature === d.feature && l.d.key === d.key);
-          if (now && !dimEdit && !dimPending && !modal && !draft && !mover && !editor && selectedDim?.feature === d.feature && selectedDim.key === d.key) editDimension(now);
-        })
-      );
-    });
-    return;
-  }
   closeDimEdit();
   selectedDim = { feature: d.feature, key: d.key };
   view.dirty();
@@ -1033,11 +1018,43 @@ function closeDimEdit() {
   open?.input.remove();
   open?.ok?.remove();
 }
+/**
+ * A number typed on the model is tried before it is kept, which takes a build (dimPending). Meanwhile the page takes
+ * nothing else from the person. What was pressed then began from the project without the number and put that back
+ * over it: Y typed straight after X, a Box, a Move, Undo, a part dragged in the list, a joint pulled (t1515). And the
+ * press that leaves a changed number does that one thing: it keeps the number, and is not also a press on what lies
+ * under it. Held and done afterwards, such a press was lost whenever what it was on had been drawn anew by then, and
+ * it could meet another project; so nothing is held, and it is pressed again. Stop stays: it stops that very build.
+ * The commands of an agent are not the person's hands: they stand in the same queue as the number (lastCommand).
+ */
+const dimShield = () => !!dimPending || (!!dimLeaving && performance.now() < dimLeaving.until);
+for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchend', 'keydown', 'dragstart', 'drop'])
+  window.addEventListener(
+    type,
+    (e) => {
+      const t = e.target;
+      if (type === 'pointerdown' && !dimShield() && dimEdit && !dimEdit.busy && t !== dimEdit.input && t !== dimEdit.ok && dimEdit.input.value.trim() && dimEdit.input.value !== dimEdit.text0) {
+        // this press leaves a number that was changed: it keeps it, as Enter does, and is taken whole
+        dimLeaving = { id: e.pointerId, until: Infinity };
+        applyDimEdit(true);
+      } else if ((type === 'pointerup' || type === 'pointercancel') && dimLeaving?.id === e.pointerId && dimLeaving.until === Infinity) {
+        dimLeaving.until = performance.now() + 120; // the click a finger's tap is given afterwards comes within this
+      }
+      if (!dimShield() || (t instanceof Element && t.closest('#stop'))) return;
+      e.stopImmediatePropagation();
+      // not a finger's own events (the browser has them passive) and not keys, whose own effect in a field does no harm
+      if (!type.startsWith('touch') && type !== 'keydown' && e.cancelable) e.preventDefault();
+    },
+    { capture: true, passive: type.startsWith('touch') }
+  );
 /** left: the field was left by a press beside it; what cannot be kept is then let go, with its reason. */
 function applyDimEdit(left = false) {
   const tried = tryDimEdit(left).finally(() => {
-    if (dimPending === tried) dimPending = null;
+    if (dimPending !== tried) return;
+    dimPending = null;
+    document.documentElement.classList.remove('dim-wait');
   });
+  document.documentElement.classList.add('dim-wait');
   return (dimPending = tried);
 }
 async function tryDimEdit(left) {
@@ -1056,7 +1073,7 @@ async function tryDimEdit(left) {
   }
   dimEdit.busy = true;
   // After the commands asked before this one, an agent's too: the number is read again when they are done.
-  for (let last; last !== asked; ) await (last = asked);
+  for (let last; last !== lastCommand; ) await (last = lastCommand);
   if (dimEdit?.input !== input) return;
   // The number as it is now. What was read when the field opened may be old: an agent, or the number typed just
   // before, has changed the feature since, and a box's size is written whole, so the old Y and Z would come back.
@@ -5548,11 +5565,6 @@ function laterSteps(doc, f) {
   return `${listed} come after ${f.name} and are not shown while ${f.name} is edited: they come back with Apply or Cancel.`;
 }
 function beginFeature(type, existing = null) {
-  if (dimPending) {
-    // a number typed on the model is still being tried: the step begins from the project that has it (t1515)
-    dimPending.then(() => beginFeature(type, existing && featureById(store.state.doc, existing.id)));
-    return;
-  }
   if (editor || draft || mover) return;
   colouring = false;
   if (anim) stopAnimation(true);
@@ -5832,7 +5844,6 @@ function renderFeaturePanel() {
     head(f.name, draft.isNew ? 'NEW' : 'EDIT') +
     `<div class="panel-body">${body}<div id="preview-state" class="preview-state">Preparing preview…</div><div id="preview-error" class="panel-error" role="alert" hidden></div></div><div class="panel-actions"><button data-action="cancel-feature" title="Discard this feature edit · Esc">Cancel</button><button id="apply-feature" class="primary" data-action="apply-feature" title="Apply this feature and rebuild later history" disabled>Apply</button></div>`;
   id('panel').hidden = false;
-  draft.formError = ''; // the fields are written anew from the step
   draft.lastField = null;
   for (const input of id('panel').querySelectorAll('input,select'))
     input.addEventListener(
@@ -5940,14 +5951,13 @@ function unused(key, off) {
 function readFeatureForm(e) {
   if (!draft) return;
   const f = draft.feature;
-  draft.paramError = draft.formError = '';
+  draft.paramError = '';
   // a value on its way: what is wrong with it is said when the typing rests (updatePreviewState)
   draft.typed = e?.type === 'input' ? { at: Date.now(), field: e.target } : null;
   if (e?.target?.matches?.('input:not([type=checkbox])')) draft.lastField = e.target; // the one what is wrong is about
-  const NO_NUMBER = 'Enter a finite number or arithmetic expression.';
   const number = (key) => {
     const v = parseNumber(id(key).value);
-    if (v === null) draft.paramError = draft.formError = NO_NUMBER;
+    if (v === null) draft.paramError = NO_NUMBER;
     return v;
   };
   if (f.type === 'extrude') {
@@ -5987,9 +5997,7 @@ function readFeatureForm(e) {
     f.origin = id('prim-origin').value;
     if (draft.newPart) {
       const pos = ['prim-px', 'prim-py', 'prim-pz'].map((k) => parseNumber(id(k).value));
-      if (!pos.includes(null)) draft.newPart = { ...draft.newPart, pos };
-      // a place that is no number is refused like a size: Apply kept the place of before without a word
-      else draft.formError = NO_NUMBER;
+      if (!pos.includes(null)) draft.newPart = { ...draft.newPart, pos }; // one that is no number: unreadPlace()
     }
   }
   if (f.type === 'combine') {
@@ -6014,14 +6022,18 @@ function waitingFor(f) {
     ? 'Waiting for another part.'
     : '';
 }
+const NO_NUMBER = 'Enter a finite number or arithmetic expression.';
+/** The fields of a new part's place that hold no number. The feature does not hold the place, so validateFeature
+ *  cannot refuse it: Apply kept the place of before without a word. Read from the fields each time: they are also
+ *  written by the arrows on the model. */
+const unreadPlace = () => (draft?.newPart ? ['prim-px', 'prim-py', 'prim-pz'].map((k) => id(k)).filter((el) => el && parseNumber(el.value) === null) : []);
 /** How long after a key a value counts as still being typed: a warning in the middle of a number is no help. */
 const TYPING_MS = 1500;
 let typingTimer = null;
 function schedulePreview(delay = 130) {
   clearTimeout(previewTimer);
   if (!draft) return;
-  // what the form itself could not read (formError) stands until the form is read again: the feature does not hold it
-  draft.paramError = validateFeature(draft.feature)[0] || draft.formError || '';
+  draft.paramError = validateFeature(draft.feature)[0] || (unreadPlace().length ? NO_NUMBER : '');
   draft.valid = false;
   updatePreviewState();
   // A size that cannot be (an empty field, a 0 on the way to 0.5): the picture stays as it was, and the panel says
@@ -6055,20 +6067,23 @@ function updatePreviewState() {
   draft.valid = fresh && !busy && !wrong && ['ok', 'warning'].includes(r?.status);
   id('apply-feature').disabled = !draft.valid;
   // Said where a screen reader hears it (role="alert"), once: the same words are not written, and read out, again.
-  // The field they are about, when it is the form that refuses, is the one typed in last.
+  // The fields they are about, when it is the form that refuses: those that hold no number, or else the one typed
+  // in last (a 0 is a number, and is refused as a size).
   const said = id('preview-error'),
-    about = message && draft.paramError && draft.lastField?.isConnected ? draft.lastField : null;
+    unread = message && draft.paramError ? [...id('panel').querySelectorAll('.input-unit > input:not([readonly])')].filter((el) => parseNumber(el.value) === null) : [],
+    about = unread.length ? unread : message && draft.paramError && draft.lastField?.isConnected ? [draft.lastField] : [];
   said.hidden = !message;
   if (said.textContent !== message) said.textContent = message;
   for (const el of id('panel').querySelectorAll('[aria-invalid]'))
-    if (el !== about) {
+    if (!about.includes(el)) {
       el.removeAttribute('aria-invalid');
       el.removeAttribute('aria-errormessage');
     }
-  if (about && !about.hasAttribute('aria-invalid')) {
-    about.setAttribute('aria-invalid', 'true');
-    about.setAttribute('aria-errormessage', 'preview-error');
-  }
+  for (const el of about)
+    if (!el.hasAttribute('aria-invalid')) {
+      el.setAttribute('aria-invalid', 'true');
+      el.setAttribute('aria-errormessage', 'preview-error');
+    }
   id('preview-state').textContent = waits
     ? waits
     : left > 0
@@ -6708,21 +6723,6 @@ function duplicatePart(linked) {
     toast(e.message);
   }
 }
-// A press that leaves a number typed on the model applies it, which takes a moment (dimPending). What that press, or
-// the next, clicks is clicked when the number is in the project: Box pressed straight from the field began from the
-// project as it was before, and its Apply put that back (t1515). Presses on the model itself go by modelClick.
-document.addEventListener(
-  'click',
-  (e) => {
-    const target = e.target;
-    if (!dimPending || !e.isTrusted || !(target instanceof Element) || target === view.canvas) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    // the same click again, as it was (where, which keys, mouse or finger): an icon inside a button has no click()
-    dimPending.then(() => target.isConnected && target.dispatchEvent(new PointerEvent('click', e)));
-  },
-  true
-);
 const actions = {
   connect: openConnect,
   // on a phone the tree of parts is a drawer (style.css, under 760 px)
@@ -7489,9 +7489,6 @@ const actions = {
       true
     ),
 };
-// While a number typed on the model is tried (dimPending), a command waits for it and is done then: Undo pressed
-// straight from the field took back the step before the number, and a tool began from the project without it (t1515).
-for (const [name, act] of Object.entries(actions)) actions[name] = (...a) => (dimPending ? void dimPending.then(() => actions[name](...a)) : act(...a));
 function openBom() {
   showModal(
     'Parts list / BOM',
@@ -9122,12 +9119,22 @@ const api = createCommands({
   activeSheet: (id) => id === openSheet ? sheetPage : 1,
   drawingShown: (drawingId) => showSheet(drawingId),
 });
-// The command asked last, the page's or an agent's. A number typed on the model waits for it, and is read again when
-// it is done (tryDimEdit): worked out before, it would write over what that command changed.
-let asked = Promise.resolve();
+// The command asked last, the page's or an agent's, by run or as a function of commands. A number typed on the model
+// waits for it, and is read again when it is done (tryDimEdit): worked out before, it would write over what that
+// command changed.
+let lastCommand = Promise.resolve();
 {
   const run = api.run;
-  api.run = (...a) => (asked = run(...a));
+  api.run = (...a) => (lastCommand = run(...a));
+  for (const [name, command] of Object.entries(api.commands))
+    api.commands[name] = (...a) => {
+      const done = command(...a);
+      lastCommand = done.then(
+        () => {},
+        () => {}
+      );
+      return done;
+    };
 }
 // The bridge to an MCP client (src/api/bridge.js). It connects only when the person chooses to.
 // BRIDGE_LIVE: the relay at vibedit.app is deployed (since 2026-11-25). Set it to false if the relay

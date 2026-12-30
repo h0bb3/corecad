@@ -3328,6 +3328,11 @@ main {
 /* Enter, for a hand that has no key for it in sight: beside the field, on the other side at the right edge (t1515).
    Its lower edge is the field's (half the field's height under its middle), however tall it is: the number's name is
    drawn just under the field, and a taller button for a finger stood on it. */
+/* while a number typed on the model is tried the page takes no other press (dimShield): the pointer says it waits */
+html.dim-wait,
+html.dim-wait * {
+  cursor: progress !important;
+}
 .dim-ok {
   --foot: 13.5px;
   position: absolute;
