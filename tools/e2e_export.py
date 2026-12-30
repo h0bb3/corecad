@@ -20,6 +20,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Browser, ROOT  # noqa: E402
 
 NS = {'m': 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02'}
+# Export's formats: whether each button has its words beside it, in the same row and inside the dialog (t1515)
+FORMATS = """[...document.querySelectorAll('#modal-root .export-format')].map((row) => {
+  const b = row.querySelector('button').getBoundingClientRect(), w = row.querySelector('p').getBoundingClientRect(),
+    m = document.querySelector('#modal-root .modal').getBoundingClientRect();
+  return { text: row.querySelector('button').textContent.trim(), beside: b.right <= w.left && Math.abs(b.top - w.top) < 10 && w.width > 120, inside: b.left >= m.left && w.right <= m.right + 1 };
+})"""
 
 
 def read_3mf(data):
@@ -382,7 +388,9 @@ def run(p, url='index.html?test=1'):
         p.js('document.querySelector(\'[data-action="export-menu"]\').scrollIntoView({ inline: "center", block: "nearest" })')
         p.click('[data-action="export-menu"]')
         assert all(p.js('[...document.querySelectorAll("#modal-root button")].map(e => !!e.title)'))
-        assert p.js('[...document.querySelectorAll("#modal-root .panel-actions button")].map(e => e.textContent.trim())') == ['Cancel', 'PNG', 'GLB', 'STL', 'STEP', '3MF']
+        # each format's button stands with what is said of it (t1515); the foot has only Cancel
+        assert p.js('[...document.querySelectorAll("#modal-root .panel-actions button")].map(e => e.textContent.trim())') == ['Cancel']
+        assert p.js('[...document.querySelectorAll("#modal-root .export-format button")].map(e => e.textContent.trim())') == ['3MF', 'STL', 'STEP', 'GLB', 'PNG']
         p.click(f'[data-modal="{kind}"]')
         p.wait(f'window.__lastExport?.format === {json.dumps(kind)}', timeout=60)
         return p.js('window.__lastExport')
@@ -429,7 +437,7 @@ def run(p, url='index.html?test=1'):
     p.js('window.__lastExport = null')
     p.click('[data-action="export-menu"]')
     body_text = p.js('document.querySelector("#modal-root .panel-body").textContent')
-    assert f'the whole sheet of the open drawing ({drw["name"]})' in body_text, body_text
+    assert f'The whole sheet of the open drawing ({drw["name"]})' in body_text, body_text
     p.click('[data-modal="png"]')
     p.wait('window.__lastExport?.format === "png"', timeout=30)
     drw_meta = p.js('window.__lastExport')
@@ -464,8 +472,10 @@ def run(p, url='index.html?test=1'):
         assert p.js('document.querySelector(".export-drawing").getBoundingClientRect().bottom <= document.querySelector("#export-only").getBoundingClientRect().top')
         for row in ['.export-drawing', '#modal-root .panel-actions']:
             boxes = p.js(f'[...document.querySelectorAll("{row} button")].map(b => b.getBoundingClientRect().toJSON())')
-            assert len(boxes) == (3 if row == '.export-drawing' else 6)
+            assert len(boxes) == (3 if row == '.export-drawing' else 1)
             assert all(0 <= b['left'] < b['right'] <= w and 0 <= b['top'] < b['bottom'] <= h and abs(b['top'] - boxes[0]['top']) < 2 for b in boxes), boxes
+        formats = p.js(FORMATS)
+        assert len(formats) == 5 and all(f['beside'] and f['inside'] for f in formats), formats
         p.screenshot(ROOT / '.scratch' / f'e2e-drawing-export-{w}x{h}.png')
         p.click(f'[data-modal="sheet-{kind}"]')
         p.wait(f'window.__lastExport?.format === "{kind}"')
@@ -506,6 +516,8 @@ def run(p, url='index.html?test=1'):
         assert info['modal']['top'] >= 0 and info['modal']['bottom'] <= info['vh'] + 1, (width, height, dark, info)
         tops = [b['top'] for b in info['btns']]
         assert max(tops) - min(tops) <= 2, f'Export buttons wrapped at {width}x{height} dark={dark}: {info["btns"]}'
+        formats = p.js(FORMATS)
+        assert len(formats) == 5 and all(f['beside'] and f['inside'] for f in formats), (width, height, dark, formats)
         for b in info['btns']:
             assert b['left'] >= info['actions']['left'] - 1 and b['right'] <= info['actions']['right'] + 1, (width, height, dark, b, info['actions'])
             assert b['bottom'] <= info['vh'] + 1, (width, height, dark, b)

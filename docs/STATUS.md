@@ -2907,3 +2907,53 @@ before a face is chosen.
 side, and holds what a review of the sheet found. `tools/blind.py` is the device of the
 round: a browser with a fresh profile that answers each tap or click with a
 screenshot and the words under the point, for a reviewer who is to see nothing else.
+
+## What the first blind round left (2026-12-30)
+
+The twelve things that the two blind rounds of the first visit by hand found and left
+(above), and the one its code review left, are mended (t1515). No command and no
+shortcut was added: each is a word, a place or a moment of something that was there.
+In the order the reviewers ranked them:
+
+1. **The hole was away while the box under it was edited**, and nothing said that it
+   comes back. A line over the model now says so: "Hole1 comes after Box1 and is not
+   shown while Box1 is edited: it comes back with Apply or Cancel." The preview still
+   shows the step that is edited and not the later ones: a size that breaks a later
+   step would otherwise fail the preview of the one in the panel.
+2. **The start screen said more of the agent than of Box and Sketch.** The line by
+   hand now names Box, Cylinder, Sphere and Sketch. On a phone it stood below the
+   screen with its three planes; there it now comes before the agent's steps, and the
+   screen scrolls. The headline and the pitch are as they were.
+3. **The part "Box 1" and its step "Box1" read alike.** A part made by Box, Cylinder
+   or Sphere is "Part 1", as a part made from a sketch or by an agent always was.
+4. **Export was off the screen on a phone.** Connect and Export come first in the bar
+   there, so both are seen without pushing it sideways.
+5. **In Dimensions a measured 60 stood beside the 60 that can be typed over.** A size
+   measured on the chosen or pointed face is left out where a number that drives the
+   model says the same. The grey X, Y and Z of the whole part stay.
+6. **A number typed into the model had no button for Enter.** It has one beside it.
+7. **The STL button stood apart from what is said of STL.** Export lists each format
+   as its button with its words beside it.
+8. **The file was "Untitled.stl" without a question.** Export asks for the name of
+   the files. It is the project's name, so changing it there renames the project,
+   and Undo takes it back.
+9. **A warning came while a value was still being typed.** An empty field or a 0 on
+   its way to 0.5 raises nothing for a second and a half, and the model stays as it
+   was instead of going away. Leaving the field says it at once. Apply waits.
+10. **A number typed into the model was dropped by a tap beside it.** The tap now
+    applies it, as Enter does. Escape leaves it.
+11. **The note on a chosen face kept the old size** after the part was changed. It is
+    written again, or goes with the selection when the face is no longer the same.
+12. **Hole said "1 feature needs attention" before a face was chosen.** It says
+    "Waiting for a flat face." and the status line stays at Ready. Fillet, Chamfer,
+    Extrude and Combine wait in the same words for an edge, a closed area and a part.
+13. **A view chosen while both Move and a hole of Holes were open** left the camera
+    on the hole when both closed. The camera from before now comes back turned as the
+    view was chosen, as it does under a phone's sheet. Print bed gives back likewise.
+
+Nothing of the thirteen is left. Not done, on purpose: the later steps are not built
+into the preview of an earlier one (1), and the overall X, Y and Z are not counted as
+repeats of a size (5).
+
+`tools/e2e_byhand.py --part left` holds all thirteen, at 390 × 844 with a finger and
+at 1280 × 800 with a mouse.

@@ -417,7 +417,7 @@ const hint = (long, short) => toast(smallView.matches ? short : long);
 let handCamera = null; // the camera as a hand last left it
 const view = createViewport(id('viewport'), {
   // the view cube stands beside and over these, never under them (view/viewcube.js)
-  over: () => [...id('viewport').querySelectorAll(':scope > :is(.viewbar, .sectionbar, .context-note, .panel, .example-note, .agent-line, .view-help, .sketch-numbers, .toast), :scope > .welcome > *')],
+  over: () => [...id('viewport').querySelectorAll(':scope > :is(.viewbar, .sectionbar, .context-note, .panel, .example-note, .agent-line, .view-help, .sketch-numbers, .toast), :scope > .welcome > *, :scope > .welcome > .agent-only > *')],
   // turned, moved or zoomed by hand, the view cube included: the camera a phone's sheet leaves alone (keepClearOfPanel)
   camera: () => (handCamera = view.view),
   // a finger is the mouse in a sketch, while moving a part, and on a handle; elsewhere it turns the model
@@ -701,7 +701,21 @@ function drawNumbers(ctx) {
     measured = [],
     overall = [];
   const is = (which, d) => which?.feature === d.feature && which.key === d.key;
+  // The lengths that numbers which drive the model stand for, as [from, to]: a measured number that says the same
+  // (as long, along the same line or about the same middle) is left out. With Dimensions on, the 60 measured on a
+  // chosen face stood beside the 60 that can be typed over, and looked like it (t1515).
+  const driven = [],
+    same = (a, b) =>
+      driven.some(([p, q]) => {
+        const u = VM.sub(b, a),
+          v = VM.sub(q, p),
+          lu = VM.len(u),
+          lv = VM.len(v),
+          near = 1e-6 * Math.max(1, lu);
+        return lu > 1e-9 && Math.abs(lu - lv) <= near && (Math.abs(VM.dot(u, v)) >= lu * lv * (1 - 1e-9) || VM.len(VM.sub(VM.add(a, b), VM.add(p, q))) <= 2 * near);
+      });
   for (const d of shownDimensions()) {
+    if (d.edit && d.unit !== '°' && d.line.length >= 2) driven.push(d.line.length === 4 ? [d.line[1], d.line[2]] : [d.line[0], d.line[1]]);
     const picked = is(selectedDim, d),
       hot = is(hotDim, d),
       style = d.edit ? INK.driving : INK.reference,
@@ -717,7 +731,7 @@ function drawNumbers(ctx) {
     });
   }
   if (dimsOn) drawOverall(ctx, overall);
-  if (measureOn) drawMeasured(ctx, measured);
+  if (measureOn) drawMeasured(ctx, measured, same);
   /** What the surface pointed at measures, over the point, inside the picture. */
   const surfaceLabel = (world, text, style, kindOverride) => {
     const s = view.project(world),
@@ -815,7 +829,7 @@ function drawOverall(ctx, labels) {
 }
 /** How big what was clicked is, how far apart two clicked things are, and how big what the mouse rests on is.
  *  A size is drawn where it is: each number along the edge or the side it is the length of. */
-function drawMeasured(ctx, labels) {
+function drawMeasured(ctx, labels, said = () => false) {
   const S = (p) => view.project(p),
     cam = VM.basis(view.view),
     sel = selection.filter(stillThere).map(asPick);
@@ -823,6 +837,10 @@ function drawMeasured(ctx, labels) {
   const sized = (p, style, at) => {
     let drawn = 0;
     for (const span of spansOf(p.body, p.kind, p.index, cam)) {
+      if (said(span.a, span.b)) {
+        drawn++; // a number that drives the model says it, where it can be changed
+        continue;
+      }
       const a = S(span.a),
         b = S(span.b);
       if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 14) continue; // seen end-on
@@ -906,9 +924,24 @@ function showSelectionNote(on = false, withButton = byFinger) {
     measureNote = { selection, button, on };
   }
   note.textContent = selectionNote();
-  if (!measureNote) return;
-  note.append(measureNote.button);
-  if (focused) measureNote.button.focus();
+  if (measureNote) {
+    note.append(measureNote.button);
+    if (focused) measureNote.button.focus();
+  }
+  selectionSaid = note.textContent;
+}
+/** What the note last said of the selection. After the model is built again the note is written again, or taken away
+ *  when what was chosen is no longer there: it kept the old size of a face after the part was changed (t1515). */
+let selectionSaid = '';
+function freshSelectionNote() {
+  const note = id('context-note');
+  if (!selectionSaid || note.textContent !== selectionSaid) return;
+  if (selection.some(stillThere)) {
+    if (note.textContent !== selectionNote() + (measureNote?.button.isConnected ? measureNote.button.textContent : '')) showSelectionNote(!!measureNote?.on, !!measureNote);
+    return;
+  }
+  measureNote = null;
+  note.textContent = selectionSaid = '';
 }
 /** The button goes with what it is about: when that is no longer chosen or there, or the note says something else. */
 function checkMeasureNote() {
@@ -944,9 +977,31 @@ function editDimension({ box, d }) {
       view.canvas.focus();
     }
   });
-  input.addEventListener('blur', () => dimEdit?.input === input && !dimEdit.busy && closeDimEdit());
-  id('viewport').append(input);
-  dimEdit = { d, input, busy: false };
+  // A press beside the field keeps what was typed, as Enter does: a finger has no Enter in sight, and the number was
+  // dropped (t1515). Not when the whole page lost the focus (another window): the field is still there on return.
+  input.addEventListener('blur', () => {
+    if (dimEdit?.input !== input || dimEdit.busy || !document.hasFocus()) return;
+    if (input.value.trim()) applyDimEdit(true);
+    else closeDimEdit();
+  });
+  // The button is Enter where no key for it is seen. It takes no focus: the field's blur would apply the value as well.
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'dim-ok';
+  ok.id = 'dim-ok';
+  ok.textContent = '✓';
+  ok.title = 'Apply this value · Enter';
+  ok.setAttribute('aria-label', 'Apply this value');
+  ok.style.left = input.style.left;
+  ok.style.top = input.style.top;
+  ok.classList.toggle('before', box.x + box.w / 2 + 96 > id('viewport').clientWidth);
+  for (const type of ['pointerdown', 'mousedown', 'touchstart']) ok.addEventListener(type, (e) => (e.stopPropagation(), type !== 'touchstart' && e.preventDefault()));
+  ok.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (dimEdit?.input === input && !dimEdit.busy) applyDimEdit();
+  });
+  id('viewport').append(input, ok);
+  dimEdit = { d, input, ok, busy: false };
   input.focus();
   input.select();
 }
@@ -954,8 +1009,10 @@ function closeDimEdit() {
   const open = dimEdit;
   dimEdit = null;
   open?.input.remove();
+  open?.ok?.remove();
 }
-async function applyDimEdit() {
+/** left: the field was left by a press beside it; what cannot be kept is then let go, with its reason. */
+async function applyDimEdit(left = false) {
   const { d, input } = dimEdit,
     text = input.value.trim(),
     value = parseNumber(text);
@@ -977,11 +1034,14 @@ async function applyDimEdit() {
   dimEdit.busy = false;
   if (r.ok) {
     closeDimEdit();
-    view.canvas.focus();
+    if (!left) view.canvas.focus();
   } else {
     toast(r.error);
-    input.focus();
-    input.select();
+    if (left) closeDimEdit(); // the person is somewhere else by now: the field does not take them back
+    else {
+      input.focus();
+      input.select();
+    }
   }
 }
 function viewToggle(name, on) {
@@ -1035,13 +1095,26 @@ function keepClearOfBars() {
   if (now === barsShown) return keepClearOfPanel();
   barsShown = now;
   underSheet(() => {
-    if (holes && barCamera?.detail && view.view === barCamera.after) return; // a hole is looked at close: another bar does not take it away
-    if (barCamera && view.view === barCamera.after) view.view = barCamera.before;
+    const back = barCamera && givenBack(view.view, barCamera);
+    if (holes && barCamera?.detail && back) return; // a hole is looked at close: another bar does not take it away
+    if (back) view.view = back;
     barCamera = null;
     if (!any || editor || openSheet || !smallView.matches) return;
     if (!printbed) frameUnderBars();
     else if (printbedCamera && view.view === printbedCamera.after) framePrintbed();
   });
+}
+/**
+ * What a camera that was kept gives back, of { before, after }: `before` when the camera is still `after`; `before`
+ * turned likewise when only the page has turned `after` since (a named view, Ortho), as a phone's sheet does it
+ * (keepClearOfPanel); null when it was moved, by a hand or to another place: it stays then. The checks, the look at a
+ * hole and Print bed ask it, so that a view chosen while Move and a hole of Holes were both open no longer leaves the
+ * camera on the hole when both are closed (t1515).
+ */
+function givenBack(now, { before, after }) {
+  if (now === after) return before;
+  const alike = (k) => JSON.stringify(now[k]) === JSON.stringify(after[k]);
+  return now !== handCamera && ['target', 'dist', 'fov'].every(alike) ? { ...before, quat: now.quat, ortho: now.ortho } : null;
 }
 /** The least room (px) beside a card in which the model is framed. */
 const BESIDE = 200;
@@ -2192,7 +2265,7 @@ function frameHoles() {
   // it compares the camera with the one it left: with the sheet's framing taken off (underSheet)
   underSheet(() => {
     // on a small screen Done gives the camera from before back, also when opening the card did not move it
-    const before = barCamera ? (view.view === barCamera.after ? barCamera.before : null) : smallView.matches ? view.view : null;
+    const before = barCamera ? givenBack(view.view, barCamera) : smallView.matches ? view.view : null;
     if (section) {
       const left = at.filter(({ a, b }) => keptOf(a, b, halfSpace(section))).length;
       if (!left) {
@@ -2586,7 +2659,7 @@ function updatePrintbed(raw = printedScene()) {
 }
 /** Frames the build volume together with the model. */
 function framePrintbed() {
-  const before = printbedCamera && view.view === printbedCamera.after ? printbedCamera.before : view.view;
+  const before = (printbedCamera && givenBack(view.view, printbedCamera)) ?? view.view;
   view.fit([[printbed.lo, printbed.hi], ...shownBoxes()]);
   const free = freeOfBars();
   if (smallView.matches && (orientations || section) && free.bottom - free.top >= 70) {
@@ -2612,7 +2685,8 @@ function setPrintbed(next, opts) {
 }
 function placePrintbed(next, { frame = true } = {}) {
   if (!next) {
-    if (printbedCamera && view.view === printbedCamera.after) view.view = printbedCamera.before;
+    const back = printbedCamera && givenBack(view.view, printbedCamera);
+    if (back) view.view = back;
     clearPrintbedState();
     return null;
   }
@@ -4866,7 +4940,9 @@ store.subscribe((state) => {
   if (checkAlone()) refreshScene();
   else if (alone) renderAlone(); // its name may be another
   renderWelcome(state);
-  const failed = state.build?.features.filter((f) => f.status === 'error').length ?? 0;
+  // the step in the panel is not counted while it waits for its pick (a hole with no face yet): the panel says so
+  const waiting = draft && waitingFor(draft.feature) ? draft.feature.id : null,
+    failed = state.build?.features.filter((f) => f.status === 'error' && f.id !== waiting).length ?? 0;
   id('status-dot').className = 'status-dot' + (state.busy ? ' busy' : state.error || failed ? ' error' : '');
   id('stop').hidden = !state.busy || !state.kernelReady;
   id('retry').hidden = state.kernelReady && !state.error;
@@ -4917,6 +4993,7 @@ store.subscribe((state) => {
         )
       );
     else view.select(selection);
+    if (!editor && !draft && !mover) freshSelectionNote();
     refreshFeatureLists();
     if (!jointDrag && !mover) recheckFit();
   }
@@ -5185,7 +5262,9 @@ function showModal(title, body, buttons, handler, wide = false) {
     const same = previous && $(`#modal-root [data-modal="${CSS.escape(previous)}"]`);
     const note = id('note-reply') ?? id('note-text');
     const input = $('#modal-root input:not([type=checkbox]):enabled');
+    const first = $('#modal-root [data-first]'); // where a field with the focus would raise a phone's keyboard over the dialog
     if (same) same.focus({ preventScroll: true });
+    else if (first) first.focus({ preventScroll: true });
     else if (scrolled && input) input.focus({ preventScroll: true }); // not back to the top of a dialog read further down
     else if (note) note.focus({ preventScroll: window.visualViewport?.height >= 470 });
     else if (input) {
@@ -5372,6 +5451,19 @@ function toolChoices(d, feature) {
     if (f.type === 'combine' && !f.suppressed && !f.keep && f.id !== feature.id) for (const t of f.tools ?? []) no.add(t);
   return d.parts.filter((p) => !no.has(p.id)).map((p) => p.id);
 }
+/** What the note over the model says while a step is edited that others come after: the preview stops at the step
+ *  (schedulePreview's roll), so the hole in a box is away while the box is edited, and nothing said that it comes
+ *  back (t1515). Sketches are left out: they are not seen in the solid. */
+let laterNote = '';
+function laterSteps(doc, f) {
+  const own = featuresOf(doc, f.part),
+    later = own.slice(own.findIndex((x) => x.id === f.id) + 1).filter((x) => !x.suppressed && x.type !== 'sketch'),
+    names = later.map((x) => x.name);
+  if (!later.length) return '';
+  if (later.length === 1) return `${names[0]} comes after ${f.name} and is not shown while ${f.name} is edited: it comes back with Apply or Cancel.`;
+  const listed = later.length <= 3 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : `${later.length} steps (${names.slice(0, 2).join(', ')} …)`;
+  return `${listed} come after ${f.name} and are not shown while ${f.name} is edited: they come back with Apply or Cancel.`;
+}
 function beginFeature(type, existing = null) {
   if (editor || draft || mover) return;
   colouring = false;
@@ -5392,8 +5484,9 @@ function beginFeature(type, existing = null) {
   };
   if (existing) feature = structuredClone(existing);
   else if (PRIMITIVES.includes(type)) {
-    // A primitive starts a part of its own, named after it.
-    const made = makePart(base, { base: type[0].toUpperCase() + type.slice(1), parent: container(base) });
+    // A primitive starts a part of its own, named as any new part is: the part "Box 1" over its step "Box1" read as
+    // the same thing twice (t1515).
+    const made = makePart(base, { parent: container(base) });
     base = made.doc;
     newPart = made.part;
     feature = makeFeature(base, type, { part: newPart.id }).feature;
@@ -5471,6 +5564,7 @@ function beginFeature(type, existing = null) {
   selection = [];
   view.select([]);
   view.hover(null);
+  id('context-note').textContent = laterNote = existing ? laterSteps(base, existing) : '';
   renderWelcome();
   renderFeaturePanel();
   renderAgentUndo();
@@ -5655,6 +5749,12 @@ function renderFeaturePanel() {
       input.tagName === 'SELECT' || input.type === 'checkbox' ? 'change' : 'input',
       readFeatureForm
     );
+  // the field is left: what is wrong with its value is said now
+  id('panel').querySelector('.panel-body').addEventListener('focusout', () => {
+    if (!draft?.typed) return;
+    draft.typed = null;
+    updatePreviewState();
+  });
   refreshFeatureLists();
   updateFields();
 }
@@ -5751,6 +5851,8 @@ function readFeatureForm(e) {
   if (!draft) return;
   const f = draft.feature;
   draft.paramError = '';
+  // a value on its way: what is wrong with it is said when the typing rests (updatePreviewState)
+  draft.typed = e?.type === 'input' ? { at: Date.now(), field: e.target } : null;
   const number = (key) => {
     const v = parseNumber(id(key).value);
     if (v === null) draft.paramError = 'Enter a finite number or arithmetic expression.';
@@ -5805,12 +5907,31 @@ function readFeatureForm(e) {
   schedulePreview();
   view.dirty();
 }
+/** What a step still waits for before anything can be wrong with it: a hole has no face yet, a fillet no edge. Said
+ *  calmly in the panel, and not counted as a feature that needs attention (t1515). */
+function waitingFor(f) {
+  return f.type === 'hole' && !f.face
+    ? 'Waiting for a flat face.'
+    : ['fillet', 'chamfer'].includes(f.type) && !f.edges?.length
+    ? 'Waiting for an edge.'
+    : f.type === 'extrude' && !f.profiles?.length
+    ? 'Waiting for a closed area.'
+    : f.type === 'combine' && !f.tools?.length
+    ? 'Waiting for another part.'
+    : '';
+}
+/** How long after a key a value counts as still being typed: a warning in the middle of a number is no help. */
+const TYPING_MS = 1500;
+let typingTimer = null;
 function schedulePreview(delay = 130) {
   clearTimeout(previewTimer);
   if (!draft) return;
   draft.paramError = validateFeature(draft.feature)[0] ?? '';
   draft.valid = false;
   updatePreviewState();
+  // A size that cannot be (an empty field, a 0 on the way to 0.5): the picture stays as it was, and the panel says
+  // what is wrong. Building it would take the model away in the middle of a number.
+  if (draft.paramError && !waitingFor(draft.feature)) return;
   previewTimer = setTimeout(() => {
     if (!draft) return;
     const own = featuresOf(draft.base, draft.feature.part),
@@ -5828,19 +5949,29 @@ function updatePreviewState() {
   const fresh = store.state.build?.tag === JSON.stringify(draft.feature),
     r = fresh ? store.state.build?.features.find((f) => f.id === draft.feature.id) : null,
     busy = store.state.busy;
-  const message = draft.paramError || (r?.status === 'error' ? r.message : '');
-  draft.valid = fresh && !busy && !message && ['ok', 'warning'].includes(r?.status);
+  const wrong = draft.paramError || (r?.status === 'error' ? r.message : ''),
+    waits = wrong ? waitingFor(draft.feature) : '',
+    // still being typed: the field has the focus and a key came a moment ago. Only what the form itself refuses is
+    // held back: a preview that was built and failed has changed the picture, and is said with it
+    left = draft.paramError && !waits && draft.typed && document.activeElement === draft.typed.field ? draft.typed.at + TYPING_MS - Date.now() : 0,
+    message = waits || left > 0 ? '' : wrong;
+  clearTimeout(typingTimer);
+  if (left > 0) typingTimer = setTimeout(updatePreviewState, left + 20);
+  draft.valid = fresh && !busy && !wrong && ['ok', 'warning'].includes(r?.status);
   id('apply-feature').disabled = !draft.valid;
   id('preview-error').hidden = !message;
   id('preview-error').textContent = message;
-  id('preview-state').textContent =
-    busy || (!fresh && !message)
-      ? 'Building preview…'
-      : r?.status === 'warning'
-      ? r.message
-      : draft.valid
-      ? '✓ Preview ready'
-      : 'Choose geometry and valid parameters.';
+  id('preview-state').textContent = waits
+    ? waits
+    : left > 0
+    ? '…'
+    : busy || (!fresh && !wrong)
+    ? 'Building preview…'
+    : r?.status === 'warning'
+    ? r.message
+    : draft.valid
+    ? '✓ Preview ready'
+    : 'Choose geometry and valid parameters.';
 }
 function toggleRegion(r) {
   const rs = findRegions(featureById(draft.base, draft.feature.sketch)),
@@ -5978,6 +6109,8 @@ function endFeature(apply = false) {
   draft = null;
   id('panel').hidden = true;
   view.hover(null);
+  if (laterNote && id('context-note').textContent === laterNote) id('context-note').textContent = '';
+  laterNote = '';
   if (apply) {
     fitNext = true;
     store.commit(next, 'Apply ' + label);
@@ -6520,7 +6653,7 @@ const actions = {
     renderToggles();
     view.dirty();
     if (measureNote) showSelectionNote(measureNote.on, true);
-    else if (said) id('context-note').textContent = selectionNote();
+    else if (said) id('context-note').textContent = selectionSaid = selectionNote();
     if (dimsOn)
       toast(
         partById(store.state.doc, selectedPart)
@@ -7030,26 +7163,41 @@ const actions = {
         `<button data-modal="dxf"${can2d ? '' : ' disabled'} title="${esc(dxfTip)}">2D DXF</button>` +
         `<button data-modal="svg"${can2d ? '' : ' disabled'} title="${esc(svgTip)}">2D SVG</button>` +
         `</div></div>`;
+    // Each format's button stands with what is said of it: the STL button was in a row at the foot, far from the
+    // words about STL (t1515). And the files' name is asked for here: it is the project's, so naming it here renames
+    // the project (one name, one step for Undo). A phone has the project's name nowhere else on screen.
+    const format = (key, cls, tip, words) => `<div class="export-format"><button${cls ? ` class="${cls}"` : ''} data-modal="${key}"${key === '3mf' && byFinger ? ' data-first' : ''} title="${tip}">${key.toUpperCase()}</button><p>${words}</p></div>`,
+      naming = !(editor || draft || mover), // renaming is a change to the project: not in the middle of another
+      nameField = naming
+        ? `<label class="field export-name"><span>Name of the files</span><input id="export-name" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(d.meta.name)}" title="The files are named after the project. A name typed here renames the project: Undo takes it back."></label>`
+        : `<p>The files are named after the project: <b>${esc(d.meta.name)}</b>.</p>`;
     showModal(
       'Export',
-      drawingFiles + '<p><b>3MF</b> is for printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.</p><p><b>GLB</b> keeps part names, colours and painted faces for Blender and 3D viewers (glTF 2.0).</p><p><b>STL</b> is a plain triangle mesh. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each. <b>STEP</b> keeps exact solids, named and coloured, for other CAD programs.</p><p><b>PNG</b> saves ' +
-        (sheetLabel
-          ? `the whole sheet of the open drawing (${esc(sheetLabel)}) as an image.`
-          : `the current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''} as an image, just as it stands on screen.`) +
-        '</p><p>Hidden parts are left out of 3MF, GLB, STL and STEP.' +
+      drawingFiles + nameField + '<div class="export-formats">' +
+        format('3mf', 'primary', 'For slicers: every part an object of its own, with its name and colours', 'For printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.') +
+        format('stl', '', 'A binary STL mesh; with several parts, one for each in a .zip', 'A plain triangle mesh, for any slicer. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each.') +
+        format('step', '', 'Exact solids as STEP, named and coloured', 'Exact solids, named and coloured, for other CAD programs.') +
+        format('glb', '', 'Binary glTF 2.0 with named parts and painted faces, in metres with Y up', 'Part names, colours and painted faces for Blender and 3D viewers (glTF 2.0).') +
+        format(
+          'png',
+          '',
+          sheetLabel ? `Save ${esc(sheetLabel)} as a PNG image` : 'Save the current 3D view as a PNG image (camera, theme, Section, X-ray, Show alone and Dimensions)',
+          sheetLabel
+            ? `The whole sheet of the open drawing (${esc(sheetLabel)}) as an image.`
+            : `The current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''} as an image, just as it stands on screen.`
+        ) +
+        '</div><p>Hidden parts are left out of 3MF, GLB, STL and STEP.' +
         (aloneName ? ` That only ${esc(aloneName)} is shown now leaves nothing out of them.` : '') +
         '</p>' +
         (editor || draft || mover ? '' : `<div class="export-bom">
           <button data-modal="bom" title="Inspect visible parts, assign materials and download CSV">Parts list / BOM</button>
           <span>Visible parts, dimensions and mass · CSV</span>
         </div>`) + section2d,
-      cancelButton +
-        `<button data-modal="png" title="${
-          sheetLabel
-            ? `Save ${esc(sheetLabel)} as a PNG image`
-            : 'Save the current 3D view as a PNG image (camera, theme, Section, X-ray, Show alone and Dimensions)'
-        }">PNG</button><button data-modal="glb" title="Binary glTF 2.0 with named parts and painted faces, in metres with Y up">GLB</button><button data-modal="stl" title="A binary STL mesh; with several parts, one for each in a .zip">STL</button><button data-modal="step" title="Exact solids as STEP, named and coloured">STEP</button><button class="primary" data-modal="3mf" title="For slicers: every part an object of its own, with its name and colours">3MF</button>`,
+      cancelButton,
       (a) => {
+        const name = id('export-name')?.value.trim(),
+          doc = store.state.doc;
+        if (a !== 'cancel' && name && name !== doc.meta.name) store.commit({ ...doc, meta: { ...doc.meta, name } }, 'Rename project');
         if (a === 'bom') return openBom();
         const only = id('export-only')?.checked ? id('export-only').value : null;
         closeModal();

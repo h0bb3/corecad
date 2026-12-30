@@ -138,9 +138,16 @@ def undo_agent(p, mcp, ok, live):
                 const bar = document.querySelector('.app-actions'), undo = document.getElementById('undo-agent');
                 if (!fits(undo) || undo.scrollWidth > undo.clientWidth || document.documentElement.scrollWidth > innerWidth) return 'undo';
                 if (!document.getElementById('agent').hidden && !fits(document.getElementById('agent'))) return 'activity';
-                // The phone's top bar scrolls. Its last two actions must still be reachable.
-                if (innerWidth <= 760) bar.scrollLeft = bar.scrollWidth;
-                const clipped = [...bar.querySelectorAll('.export-button,[data-action=help]')].filter(e => !fits(e));
+                // The phone's top bar scrolls. Export stands first in it (t1515) and Help last: each must be reachable
+                // at its end of the bar.
+                const reach = e => {
+                    if (innerWidth > 760) return fits(e);
+                    bar.scrollLeft = 0;
+                    if (fits(e)) return true;
+                    bar.scrollLeft = bar.scrollWidth;
+                    return fits(e);
+                };
+                const clipped = [...bar.querySelectorAll('.export-button,[data-action=help]')].filter(e => !reach(e));
                 bar.scrollLeft = 0;
                 return clipped.map(e => e.dataset.action).join();
             })()""")

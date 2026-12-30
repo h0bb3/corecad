@@ -1,11 +1,18 @@
 """A box with a hole, made by hand as a newcomer makes it, on a phone and on a desktop (t1499).
 
-Run with: python tools/e2e_byhand.py ["https://corecad.vibedit.app/?test=1"] [--part phone|sheet|low|desktop] (all, without it;
-the parts can run at the same time).
+Run with: python tools/e2e_byhand.py ["https://corecad.vibedit.app/?test=1"] [--part phone|sheet|low|desktop|left] (all,
+without it; the parts can run at the same time).
 What a blind round found and what holds since: on a phone a tool's panel is a sheet along the lower edge with the model
 framed over it, and the camera comes back unless it was moved; a size field has its value selected by the tap that
 enters it; a hole placed by a tap is in the middle of the face or at a round number; "Through all" puts the depth away;
 and the note on a chosen face says where sizes are changed.
+`left` holds what that round left and the next one mended (t1515), on a phone and on a desktop: the start screen names
+Box and Sketch where they are seen; Export is in the bar without pushing it; a value on its way and a hole without its
+face raise no warning; the part is "Part 1" over its step "Box1"; the note says that the hole comes back while the box
+is edited; with Dimensions on no measured number repeats one that can be typed over; a number typed into the model has
+a button for Enter and is kept by a press beside it; the note on a face does not keep an old size; each format of Export
+has its button beside its words, and the files' name is asked for; and a view chosen while Move and a hole of Holes
+are both open does not leave the camera on the hole.
 """
 import json, math
 import sys
@@ -35,7 +42,16 @@ LOOK = '''(() => {
 })()'''
 
 
-PARTS = ('phone', 'sheet', 'low', 'desktop')
+PARTS = ('phone', 'sheet', 'low', 'desktop', 'left')
+# each format of Export: whether its words stand beside its button, in the same row
+FORMATS = """[...document.querySelectorAll('#modal-root .export-format')].map((row) => {
+  const b = row.querySelector('button').getBoundingClientRect(), w = row.querySelector('p').getBoundingClientRect();
+  return [row.querySelector('button').textContent.trim(), b.right <= w.left && Math.abs(b.top - w.top) < 10 && w.width > 120, row.querySelector('p').textContent];
+})"""
+# whether an element is in sight: inside the window, and not under another element at its middle
+SEEN = """((sel) => { const e = document.querySelector(sel); if (!e) return false; const r = e.getBoundingClientRect();
+  if (!r.width || r.left < 0 || r.right > innerWidth + 1 || r.top < 0 || r.bottom > innerHeight + 1) return false;
+  const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!at && (e === at || e.contains(at)); })"""
 
 
 def run(p, base, part):
@@ -401,6 +417,232 @@ def run(p, base, part):
         time.sleep(.5)
         assert camera() == fitted, 'Back to model: from where the model was seen before the sheet'
         print('PASS phone, the sheet and the others: a hole beside a hole, Fit, Section, Print bed, a check, a close camera, Move')
+
+    def left(press, name, touch):
+        """What the first blind round left (t1515), from a new project to the exported file."""
+        seen = lambda sel: p.js(f'{SEEN}({json.dumps(sel)})')
+        status = lambda: p.js("document.getElementById('status').textContent")
+        error = lambda: p.js("(() => { const e = document.getElementById('preview-error'); return e.hidden ? '' : e.textContent; })()")
+        state = lambda: p.js("document.getElementById('preview-state').textContent")
+        size = lambda: p.js("corecad.doc.features.find((f) => f.type === 'box').size")
+        js_click = lambda sel: (p.js(f'document.querySelector({json.dumps(sel)}).click()'), time.sleep(.4))
+        vx, vy, vw, vh = p.rect('#viewport')
+
+        # the start screen: what is done by hand names Box and Sketch, and is in sight with its planes
+        hand = p.js("document.querySelector('#welcome .plane-choices > span').textContent")
+        assert 'Box' in hand and 'Sketch' in hand and 'toolbar' in hand, hand
+        assert seen('#welcome .plane-choices > span') and seen('#welcome [data-plane="XY"]'), 'the way by hand is in sight on the start screen'
+        assert seen('#agent-start [data-action="start-copy"]'), 'and so is the first step for an agent'
+        # Export is in the bar as it stands: nothing has to be pushed sideways
+        assert p.js("document.querySelector('.app-actions').scrollLeft") == 0 and seen('[data-action="export-menu"]'), 'Export is in sight'
+        p.js("document.getElementById('start-address').value = ''")  # the tab's address is not for a picture
+        p.screenshot(SHOTS / f'e2e_byhand_{name}_start.png')
+
+        # a value on its way: no warning in the middle of it, and the model stays; it is said when the typing rests
+        press('[data-action="box"]')
+        ready()
+        press('#box-x')
+        p.key('Backspace')
+        time.sleep(.5)
+        assert val('box-x') == '' and error() == '' and 'attention' not in status(), ('an empty field in the middle of typing raises nothing', error(), status())
+        assert p.js('corecad.pickBodies.length') == 1, 'and the preview stays as it was'
+        assert p.js("document.getElementById('apply-feature').disabled"), 'but it cannot be applied'
+        p.wait("!document.getElementById('preview-error').hidden", timeout=5)
+        assert 'positive' in error() and 'attention' not in status(), (error(), status())
+        p.type('6')
+        assert error() == '', 'the next key takes the warning away'
+        p.type('0')
+        press('#box-y')
+        p.type('0')
+        time.sleep(.3)
+        assert error() == '', 'a 0 on its way to another number'
+        press('#box-z')     # the field is left with the 0 in it: that is said at once
+        time.sleep(.3)
+        assert 'positive' in error(), error()
+        press('#box-y')
+        p.type('40')
+        ready()
+        press('#apply-feature')
+        closed()
+        # the part and its first step no longer read as the same thing
+        assert p.js('[corecad.doc.parts[0].name, corecad.doc.features[0].name]') == ['Part 1', 'Box1']
+
+        # Hole before a face is chosen: it waits, and nothing needs attention
+        press('[data-action="hole"]')
+        p.wait("!document.getElementById('panel').hidden", timeout=10)
+        time.sleep(1.2)
+        p.wait(IDLE, timeout=60)
+        assert state() == 'Waiting for a flat face.' and error() == '' and status() == 'Ready', (state(), error(), status())
+        assert p.js("document.getElementById('apply-feature').disabled")
+        p.screenshot(SHOTS / f'e2e_byhand_{name}_hole_waits.png')
+        mid = p.js('corecad.screen([0, 0, 20])')
+        press(mid[0] + 3, mid[1] - 2)
+        ready()
+        press('#hole-diameter')
+        p.type('10')
+        ready()
+        press('#apply-feature')
+        closed()
+        p.wait("document.getElementById('metrics').textContent.includes('46.43')", timeout=30)
+
+        # the box edited: the hole is away from the preview, and the note over the model says that it comes back
+        js_click('#browser-content [data-feature]')
+        js_click('[data-action="edit-feature"]')
+        ready()
+        said = note()
+        assert said.startswith('Hole1 comes after Box1') and 'comes back with Apply or Cancel' in said, said
+        got = look()    # the note takes no presses: where it stands says whether it is seen
+        at = p.js("(() => { const r = document.getElementById('context-note').getBoundingClientRect(), v = document.getElementById('viewport').getBoundingClientRect(); return { top: r.top - v.top, bottom: r.bottom - v.top, left: r.left, right: r.right }; })()")
+        assert at['top'] >= got['under'] - 1 and at['left'] >= 0 and at['right'] <= got['w'] + 1 and at['bottom'] <= (got['panel']['top'] if touch else got['h']), ('the note is in sight over the model', at, got)
+        p.screenshot(SHOTS / f'e2e_byhand_{name}_edit_box.png')
+        press('[data-action="cancel-feature"]')
+        closed()
+        assert 'comes after' not in note(), note()
+
+        # Dimensions: the 60 and the 40 measured on the chosen face are not shown beside those that can be typed over
+        at = p.js('corecad.screen([20, 10, 20])')
+        press(*at)
+        assert note().startswith('Flat face · 60 × 40 mm'), note()
+        measured = lambda: sorted(n['text'] for n in p.js('corecad.numbers') if n['kind'] in ('measure', 'pointed'))
+        assert measured() == ['40', '60'], ('with Dimensions off the face has its sizes on it', measured())
+        press('#dimensions')
+        p.wait('document.getElementById("dimensions").classList.contains("on")', timeout=10)
+        time.sleep(.3)
+        got = p.js('corecad.numbers')
+        assert measured() == [], ('no measured number repeats one that drives the model', got)
+        assert sorted(n['text'] for n in got if n['kind'] == 'driving') == ['20', '40', '60', 'Ø 10'], got
+        p.js('document.getElementById("toast").hidden = true')
+        p.screenshot(SHOTS / f'e2e_byhand_{name}_dimensions.png')
+
+        # a number typed into the model: a press beside it keeps it, and the note of the face does not keep the old size
+        width = lambda: next(d for d in p.js('corecad.dimensions') if d['key'] == 'size.0')
+        beside = next(q for q in ((vx + x, vy + y) for y in (vh - 120, vh - 180, 110) for x in (24, vw - 24)) if not p.js(f'corecad.pick([{q[0]}, {q[1]}])'))
+        d = width()
+        press(d['x'], d['y'])
+        p.wait('!!document.getElementById("dim-input")', timeout=5)
+        box = p.js("""(() => { const i = document.getElementById('dim-input').getBoundingClientRect(), o = document.getElementById('dim-ok').getBoundingClientRect();
+          return { gap: Math.max(o.left - i.right, i.left - o.right), row: Math.abs((o.top + o.bottom) / 2 - (i.top + i.bottom) / 2), ok: [o.left, o.right, o.width, o.height], w: innerWidth }; })()""")
+        assert 0 <= box['gap'] <= 12 and box['row'] < 2 and box['ok'][0] >= 0 and box['ok'][1] <= box['w'] and box['ok'][2] >= (36 if touch else 26), ('the button for Enter stands beside the field', box)
+        assert seen('#dim-ok')
+        p.type('70')
+        p.screenshot(SHOTS / f'e2e_byhand_{name}_number.png')
+        press(*beside)
+        p.wait('!document.getElementById("dim-input") && corecad.settled && corecad.doc.features[0].size[0] === 70', timeout=60)
+        time.sleep(.4)
+        assert '60 × 40' not in note(), ('the note does not keep the size the face had', note())
+        # the button is Enter
+        d = width()
+        press(d['x'], d['y'])
+        p.wait('!!document.getElementById("dim-input")', timeout=5)
+        p.type('80')
+        press('#dim-ok')
+        p.wait('!document.getElementById("dim-input") && corecad.settled && corecad.doc.features[0].size[0] === 80', timeout=60)
+        # a number that cannot be is let go with its reason, and a press beside an unchanged one changes nothing
+        d = width()
+        press(d['x'], d['y'])
+        p.wait('!!document.getElementById("dim-input")', timeout=5)
+        p.type('-5')
+        press(*beside)
+        p.wait('!document.getElementById("dim-input") && corecad.settled', timeout=60)
+        assert size() == [80, 40, 20] and not p.js('document.getElementById("toast").hidden'), (size(), 'the reason is said')
+        d = width()
+        press(d['x'], d['y'])
+        p.wait('!!document.getElementById("dim-input")', timeout=5)
+        press(*beside)
+        p.wait('!document.getElementById("dim-input") && corecad.settled', timeout=60)
+        assert size() == [80, 40, 20]
+        # Escape still leaves it
+        if not touch:
+            d = width()
+            press(d['x'], d['y'])
+            p.wait('!!document.getElementById("dim-input")', timeout=5)
+            p.type('33')
+            p.key('Escape')
+            time.sleep(.5)
+            assert size() == [80, 40, 20] and not p.js('!!document.getElementById("dim-input")')
+        press('#dimensions')
+        p.wait('!document.getElementById("dimensions").classList.contains("on")', timeout=10)
+        # the note on a face, Dimensions off: chosen, then the part is changed by its panel
+        press(*p.js('corecad.screen([20, 10, 20])'))
+        assert note().startswith('Flat face · 80 × 40 mm'), note()
+        p.call('Runtime.evaluate', expression="corecad.run('edit_feature', { id: 'f1', size: [80, 50, 20] })", awaitPromise=True)
+        p.wait('corecad.settled && corecad.doc.features[0].size[1] === 50', timeout=60)
+        time.sleep(.4)
+        assert '80 × 40' not in note(), ('changed by a command too', note())
+        p.call('Runtime.evaluate', expression="corecad.run('edit_feature', { id: 'f1', size: [80, 40, 20] })", awaitPromise=True)
+        p.wait('corecad.settled && corecad.doc.features[0].size[1] === 40', timeout=60)
+
+        if touch:
+            # a view chosen while Move and a hole of Holes are both open: when both are closed the model is seen whole
+            # again, turned as it was chosen, and not the hole
+            js_click('[data-action="fit"]')
+            home = json.loads(camera())
+            js_click('#holes')
+            p.wait('!document.getElementById("holesbar").hidden && !!document.querySelector("#holes-list > button")', timeout=30)
+            js_click('#holes-list > button')
+            p.wait('corecad.holes && corecad.holes.chosen.length === 1', timeout=10)
+            time.sleep(.5)
+            hole = json.loads(camera())
+            assert hole['dist'] < home['dist'] * .8, ('the hole is looked at close', hole, home)
+            js_click('#browser-content [data-part]')
+            js_click('[data-action="move-part"]')
+            p.wait('!document.getElementById("panel").hidden && corecad.arrows', timeout=10)
+            time.sleep(.5)
+            js_click('[data-view="top"]')
+            time.sleep(.5)
+            top = json.loads(camera())
+            assert top['quat'] != hole['quat']
+            press('[data-action="cancel-move"]')
+            closed()
+            js_click('[data-action="holes-off"]')
+            p.wait('document.getElementById("holesbar").hidden', timeout=10)
+            time.sleep(.5)
+            back = json.loads(camera())
+            assert back['quat'] == top['quat'], ('turned as it was chosen', back, top)
+            assert back['target'] == home['target'] and back['dist'] == home['dist'], ('and the whole model again, not the hole', back, home)
+            js_click('[data-view="home"]')
+            time.sleep(.3)
+
+        # Export: each format's button stands beside what is said of it, and the files' name is asked for
+        press('[data-action="export-menu"]')
+        p.wait('!!document.querySelector("#modal-root .export-format")', timeout=10)
+        time.sleep(.4)
+        formats = p.js(FORMATS)
+        assert [f[0] for f in formats] == ['3MF', 'STL', 'STEP', 'GLB', 'PNG'] and all(f[1] for f in formats), formats
+        assert 'triangle mesh' in formats[1][2] and 'printing' in formats[0][2], formats
+        assert seen('#modal-root [data-modal="stl"]') and seen('#export-name'), 'the STL button and the name are in sight as the dialog opens'
+        assert val('export-name') == 'Untitled'
+        focus = p.js('document.activeElement.id || document.activeElement.dataset.modal')
+        # with a mouse the name is selected, to type over; a finger gets no keyboard over the dialog before it asks for it
+        assert focus == ('3mf' if touch else 'export-name'), focus
+        p.screenshot(SHOTS / f'e2e_byhand_{name}_export.png')
+        if touch:
+            press('#export-name')
+            p.key('a', modifiers=2)
+        p.type('Box with a hole')
+        p.js('window.__lastExport = null')
+        press('#modal-root [data-modal="stl"]')
+        p.wait('window.__lastExport?.format === "stl"', timeout=60)
+        assert p.js('window.__lastExport.name') == 'Box with a hole.stl', p.js('window.__lastExport')
+        assert p.js('corecad.doc.meta.name') == 'Box with a hole', 'the name given is the project\'s'
+        # a name left as it is renames nothing, and Cancel keeps a typed one out
+        press('[data-action="export-menu"]')
+        p.wait('!!document.getElementById("export-name")', timeout=10)
+        assert val('export-name') == 'Box with a hole'
+        if touch:
+            press('#export-name')
+            p.key('a', modifiers=2)
+        p.type('Something else')
+        press('#modal-root [data-modal="cancel"]')
+        p.wait('!document.querySelector("#modal-root .modal")', timeout=10)
+        assert p.js('corecad.doc.meta.name') == 'Box with a hole'
+        print(f'PASS {name}, what the first round left: the start screen, Export, no warning on the way, Part 1, the note of later steps, '
+              'Dimensions, a number on the model, the note of a face, Export by format and name' + (', the camera after Move and a hole' if touch else ''))
+
+    if part in (None, 'left'):
+        for name, (w, h, touch) in (('left_phone', (390, 844, True)), ('left_desktop', (1280, 800, False))):
+            press = device(w, h, touch)
+            left(press, name, touch)
 
     if part in (None, 'low'):
         # a phone on its side: half of 390 px is no room for a form, so the panel stays at the side

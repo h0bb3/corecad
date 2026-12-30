@@ -213,6 +213,41 @@ input[type='checkbox'] {
   margin-left: 15px;
   color: var(--accent);
 }
+/* Export: each format's button beside what is said of it, and the name the files get (t1515). */
+.export-formats {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px 12px;
+  align-items: start;
+  margin: 0 0 12px;
+}
+.export-format {
+  display: contents;
+}
+.export-format button {
+  min-width: 62px;
+  justify-content: center;
+  text-align: center;
+  padding: 7px 10px;
+  font-weight: 600;
+  border: 1px solid light-dark(#bcd4cd, #3c5a51);
+  border-radius: 5px;
+}
+.export-format button:not(.primary) {
+  color: var(--accent);
+}
+.export-format button:not(.primary):hover {
+  background: light-dark(#edf6f2, #293832);
+}
+.modal .export-format p {
+  margin: 0;
+  padding-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.export-name {
+  margin-bottom: 12px;
+}
 .export-bom,
 .bom-tools {
   display: flex;
@@ -835,9 +870,15 @@ main {
   margin-top: 18px;
 }
 .plane-choices > span {
+  flex: 1;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--muted);
   margin-right: 4px;
+}
+.plane-choices > span b {
+  color: light-dark(#264d4a, #aed8d4);
+  font-weight: 600;
 }
 /* beside an agent the planes are the second way in: smaller */
 .welcome:not(.no-agent) .plane-choices button {
@@ -1643,8 +1684,10 @@ main {
   .viewbar > * {
     flex: none;
   }
-  /* on a phone the connection to an agent matters most: first in the bar */
-  #connect-button {
+  /* on a phone the connection to an agent matters most: first in the bar; and Export, which was off the screen until
+     the bar was pushed sideways, stands beside it (t1515) */
+  #connect-button,
+  .export-button {
     order: -1;
   }
   /* a phone: the tree of parts is a drawer over the view, opened by the button at the left of the bar */
@@ -1671,6 +1714,36 @@ main {
   .welcome {
     left: 16px;
     width: calc(100% - 32px);
+  }
+  /* On a phone the whole start screen does not fit: what is done by hand (Box, Sketch) comes before the steps for an
+     agent, which are the long part, and the screen scrolls (t1515). */
+  .welcome:not(.no-agent) {
+    justify-content: flex-start;
+    overflow-y: auto;
+    pointer-events: auto;
+    padding-bottom: 12px;
+  }
+  .welcome:not(.no-agent) > .agent-only {
+    display: contents;
+  }
+  .welcome:not(.no-agent) > .plane-choices {
+    order: 1;
+    flex-wrap: wrap;
+    margin: 0 0 16px;
+  }
+  .welcome:not(.no-agent) > .plane-choices > span {
+    flex: 0 0 100%;
+    font-size: 13.5px;
+    margin: 0 0 4px;
+  }
+  .welcome:not(.no-agent) .agent-start {
+    order: 2;
+  }
+  .welcome:not(.no-agent) > small {
+    order: 3;
+  }
+  .welcome:not(.no-agent) > * {
+    flex: none;
   }
   .bar-divider,
   .brand small,
@@ -3223,6 +3296,35 @@ main {
   border-radius: 5px;
   outline: none;
   box-shadow: 0 3px 12px light-dark(#1d3b3b33, #00000080);
+}
+/* Enter, for a hand that has no key for it in sight: beside the field, on the other side at the right edge (t1515). */
+.dim-ok {
+  position: absolute;
+  z-index: 4;
+  transform: translate(50px, -50%);
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  color: light-dark(#fff, #191e1e);
+  background: var(--accent);
+  border: 0;
+  border-radius: 5px;
+  box-shadow: 0 3px 12px light-dark(#1d3b3b33, #00000080);
+}
+.dim-ok:hover {
+  background: light-dark(#106b60, #82d1c4);
+}
+.dim-ok.before {
+  transform: translate(calc(-100% - 50px), -50%);
+}
+@media (pointer: coarse) {
+  .dim-ok {
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
+  }
 }
 
 /* Colours: the dot of a part in the list, and the swatches of the Colour panel. */

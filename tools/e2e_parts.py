@@ -131,7 +131,7 @@ def run(p, url='index.html?test=1'):
     fill('#box-y', 40)
     fill('#box-z', 12)
     apply()
-    assert [x['name'] for x in parts()] == ['Box 1'] and p.js('corecad.selectedPart') == 'o1'
+    assert [x['name'] for x in parts()] == ['Part 1'] and p.js('corecad.selectedPart') == 'o1'
     box = body_of('o1')
     near(box['volume'], 28800, .01, 'box')
     assert box['bbox'] == [[-30, -20, 0], [30, 20, 12]], box
@@ -141,7 +141,7 @@ def run(p, url='index.html?test=1'):
     fill('#prim-px', 15)
     fill('#prim-pz', -5)
     apply()
-    assert [(x['name'], x['pos']) for x in parts()] == [('Box 1', [0, 0, 0]), ('Cylinder 1', [15, 0, -5])]
+    assert [(x['name'], x['pos']) for x in parts()] == [('Part 1', [0, 0, 0]), ('Part 2', [15, 0, -5])]
     near(body_of('o2')['volume'], PI * 25 * 30, .01, 'cylinder')
     assert [(b['part'], b['at']) for b in scene()] == [('o1', [0, 0, 0]), ('o2', [15, 0, -5])]
     assert p.js('[...document.querySelectorAll("[data-feature] .tree-name")].map(e=>e.textContent)') == ['Box1', 'Cylinder1']
@@ -161,7 +161,7 @@ def run(p, url='index.html?test=1'):
     assert [b['part'] for b in scene()] == ['o1'], 'the tool is out of the picture'
     row = p.js('(()=>{const r=document.querySelector(\'[data-part="o2"]\');return {used:r.classList.contains("used"),text:r.textContent}})()')
     title = p.js('document.querySelector("[data-part=o2]").title')
-    assert row['used'] and 'tool' in row['text'] and 'tool of Box 1' in title, (row, title)
+    assert row['used'] and 'tool' in row['text'] and 'tool of Part 1' in title, (row, title)
     p.screenshot('.scratch/e2e-parts-01-combine.png')
     step('combine cuts one part out of another; the tool is kept under it')
 
@@ -169,7 +169,7 @@ def run(p, url='index.html?test=1'):
     p.click('[data-part="o2"]')
     p.key('m')
     wait('!!corecad.moving')
-    assert p.js('document.querySelector("#panel h3").textContent') == 'POSITION IN BOX 1'
+    assert p.js('document.querySelector("#panel h3").textContent') == 'POSITION IN PART 1'
     drag_arrow(0, -20)
     assert p.js('corecad.moving.pos') == [-5, 0, -5], p.js('corecad.moving.pos')
     assert p.js('document.getElementById("move-x").value') == '-5'
@@ -201,7 +201,7 @@ def run(p, url='index.html?test=1'):
     wait('!corecad.busy')
     p.key('Escape')
     wait('!corecad.busy && !corecad.editing')
-    assert part('o2') == {'id': 'o2', 'name': 'Cylinder 1', 'parent': 'o1', 'pos': [-5, 0, -5], 'rot': [0, 0, 0]}
+    assert part('o2') == {'id': 'o2', 'name': 'Part 2', 'parent': 'o1', 'pos': [-5, 0, -5], 'rot': [0, 0, 0]}
     near(body_of('o1')['volume'], 28800 - PI * 25 * 12, .02)
     step('typed placement with arithmetic, a quarter turn on the spot, a new parent; Escape restores')
 
@@ -273,7 +273,7 @@ def run(p, url='index.html?test=1'):
     assert p.js('corecad.moving.pos') == [0, 60, 0]
     apply_move()
     names = [(x['id'], x['name'], x['parent']) for x in parts()]
-    assert names == [('o1', 'Box 1', None), ('o2', 'Cylinder 1', 'o1'), ('o3', 'Box 1 copy', None), ('o4', 'Cylinder 1', 'o3')], names
+    assert names == [('o1', 'Part 1', None), ('o2', 'Part 2', 'o1'), ('o3', 'Part 1 copy', None), ('o4', 'Part 2', 'o3')], names
     assert p.js('corecad.doc.features.map(f=>[f.id,f.part,f.type])') == [
         ['f1', 'o1', 'box'], ['f2', 'o2', 'cylinder'], ['f3', 'o1', 'combine'],
         ['f4', 'o3', 'box'], ['f5', 'o4', 'cylinder'], ['f6', 'o3', 'combine']]
@@ -334,7 +334,7 @@ def run(p, url='index.html?test=1'):
     p.click('[data-action="new-part"]')
     wait('!corecad.busy && corecad.parts.length === 6')
     new = parts()[-1]
-    assert new['name'] == 'Part 1' and p.js('corecad.selectedPart') == new['id']
+    assert new['name'] == 'Part 3' and p.js('corecad.selectedPart') == new['id']
     p.click('#browser-content [data-plane="XY"]')
     wait('!!corecad.sketch')
     assert p.js('corecad.sketch.part') == new['id']
