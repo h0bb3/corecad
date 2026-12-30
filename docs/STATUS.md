@@ -2921,9 +2921,10 @@ In the order the reviewers ranked them:
    shows the step that is edited and not the later ones: a size that breaks a later
    step would otherwise fail the preview of the one in the panel.
 2. **The start screen said more of the agent than of Box and Sketch.** The line by
-   hand now names Box, Cylinder, Sphere and Sketch. On a phone it stood below the
-   screen with its three planes; there it now comes before the agent's steps, and the
-   screen scrolls. The headline and the pitch are as they were.
+   hand now names Box, Cylinder, Sphere and Sketch, and comes before the agent's
+   steps. On a phone it stood below the screen with its three planes; there the
+   screen now scrolls, and fades out at its lower edge where there is more. The
+   headline and the pitch are as they were.
 3. **The part "Box 1" and its step "Box1" read alike.** A part made by Box, Cylinder
    or Sphere is "Part 1", as a part made from a sketch or by an agent always was.
 4. **Export was off the screen on a phone.** Connect and Export come first in the bar
@@ -2934,12 +2935,13 @@ In the order the reviewers ranked them:
 6. **A number typed into the model had no button for Enter.** It has one beside it.
 7. **The STL button stood apart from what is said of STL.** Export lists each format
    as its button with its words beside it.
-8. **The file was "Untitled.stl" without a question.** Export asks for the name of
-   the files. It is the project's name, so changing it there renames the project,
-   and Undo takes it back.
+8. **The file was "Untitled.stl" without a question.** Export asks for the project's
+   name, which names the files. Changing it there renames the project, and Undo
+   takes it back.
 9. **A warning came while a value was still being typed.** An empty field or a 0 on
-   its way to 0.5 raises nothing for a second and a half, and the model stays as it
-   was instead of going away. Leaving the field says it at once. Apply waits.
+   its way to 0.5 raises nothing for a second and a half ("Waiting for the value…"),
+   and the model stays as it was instead of going away. Leaving the field says it at
+   once. Apply waits.
 10. **A number typed into the model was dropped by a tap beside it.** The tap now
     applies it, as Enter does. Escape leaves it.
 11. **The note on a chosen face kept the old size** after the part was changed. It is
@@ -2955,7 +2957,57 @@ Nothing of the thirteen is left. Not done, on purpose: the later steps are not b
 into the preview of an earlier one (1), and the overall X, Y and Z are not counted as
 repeats of a size (5).
 
-`tools/e2e_byhand.py --part left` holds all thirteen, at 390 × 844 with a finger and
+Another agent then looked at the published page in screenshots, at 390 px and on a
+desktop, before and after. It found all twelve that can be seen mended, and seven
+things made worse or unclear by the mending, all mended in turn: the agent's steps
+on a phone's start screen were cut off above the status bar with nothing saying
+that there was more; the button for Enter stood on the name of the number; the bold
+words of the line by hand were larger than the line; "…" alone did not say why Apply
+waited; Export on a phone had pushed the 2D files under the edge; the note over the
+model ran into the model; and the toolbar it names is now "the toolbar above".
+
+Two fresh reviewers then did the three things of the first round again, blind, on
+the published page: a box of 60 × 40 × 20 mm with a 10 mm hole through the middle of
+its top, an STL of it, and the box made 80 long. Neither was stopped or had to try
+anything twice over.
+
+| | first round | after t1499 | now |
+|---|---|---|---|
+| phone, 390 px, fingers | 34 actions | 24 | 21 |
+| desktop | 26 (25 in the comparison above) | 21 | 20 |
+
+On the phone the box with its hole took 15 actions where it had taken 12: two of
+them went to a double tap on the hole's one digit, and two were looks at the result
+(Dimensions and Fit). The file and the longer box took 6 where they had taken 12.
+What the two found, and what was done about it:
+
+- **A double tap on the 5 of the hole's diameter, and 10 typed, gave 105.** The tap
+  that enters a size field selects its value; the second tap of a double tap put the
+  caret instead, and of one digit a double tap selects nothing. The value now stays
+  selected through a finger's double tap.
+- **Why a hole of 105 mm could not be made was said under the edge of the phone's
+  sheet.** What is wrong now stays in sight at the lower edge of the form.
+- **The box made 80 long had its numbers cut off at both edges of the phone**, and
+  it took Fit to read them. A number changed on the model now keeps the part and
+  its numbers in the picture, where all of it was seen before.
+- **Naming the files renamed the project**, which the reviewer on the desktop had
+  not expected of "Name of the files". The field now says "Project name, which names
+  the files".
+- **The filled 3MF button looked like a format already chosen**, with a save button
+  to come. The dialog now says "Choose a format to save the file:".
+- **That a click near the middle of a face is the middle was said after the click.**
+  The Hole panel now says it before.
+- **On the desktop the way by hand stood last, under the agent's steps.** It now
+  comes before them there too.
+
+Seen and left: with Dimensions on, the grey X 60 of the whole part still stands near
+the 60 that can be typed over, and the reviewer on the phone looked at both before
+pressing the right one; a face that was chosen keeps its colour after the part is
+changed, though it is no longer chosen (its note is gone, and Export asks for a
+face); and a new project still opens on the agent's headline, which is the page's
+own choice of what it is for.
+
+`tools/e2e_byhand.py --part left` holds all of this, at 390 × 844 with a finger and
 at 1280 × 800 with a mouse.
 
 ## A first project over MCP, tried blind (2026-12-30)

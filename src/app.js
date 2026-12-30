@@ -1028,8 +1028,10 @@ async function applyDimEdit(left = false) {
   // What is not a number is a formula of named numbers, which the command works out.
   dimEdit.busy = true;
   quietShown = true;
+  const seen = modelInPicture();
   const r = await api.run(d.edit.command, d.edit.args(value ?? text));
   quietShown = false;
+  if (r.ok) requestAnimationFrame(() => keepGrownInSight(seen));
   if (dimEdit?.input !== input) return;
   dimEdit.busy = false;
   if (r.ok) {
@@ -1043,6 +1045,30 @@ async function applyDimEdit(left = false) {
       input.select();
     }
   }
+}
+/** The model's outline in the picture, and whether all of it is seen under the bars: asked before a number changes it. */
+function modelInPicture() {
+  const corners = cornersOf(shownBoxes());
+  if (!corners.length) return null;
+  const outline = outlineOf(corners, view.view);
+  return { outline, whole: inRoom(outline, { left: 0, right: view.vp.w, top: freeOfBars().top - 6, bottom: overSheet() }), camera: view.view };
+}
+/**
+ * A number changed on the model made the part larger: where all of it was seen before, it is seen after, with room
+ * around it for its numbers. On a phone a box made 80 long had its height cut off at one edge and its Z at the other,
+ * and it took Fit to read them (t1515). The camera goes no closer, and stays when the model was not whole in the
+ * picture (a look at a detail), when it did not grow in the picture, or when the camera has been moved meanwhile.
+ */
+function keepGrownInSight(before) {
+  const corners = cornersOf(shownBoxes());
+  if (!before?.whole || before.camera !== view.view || !corners.length || editor || openSheet) return;
+  const [[l0, r0], [t0, b0]] = before.outline,
+    now = outlineOf(corners, view.view),
+    [[l, r], [t, b]] = now,
+    margin = Math.min(48, view.vp.w * 0.12),
+    room = { left: margin, right: view.vp.w - margin, top: freeOfBars().top + 8, bottom: overSheet() - margin };
+  if (!(l < l0 - 1 || r > r0 + 1 || t < t0 - 1 || b > b0 + 1) || inRoom(now, room) || room.bottom - room.top < 100) return;
+  view.view = frameWithin(corners, room, view.view);
 }
 function viewToggle(name, on) {
   const button = id(name);
@@ -5191,7 +5217,8 @@ document.addEventListener('focusin', (e) => {
 // focus would make a drag over a part of the value a drag of the whole text. A press in a field that has the focus
 // already puts the caret as usual.
 let freshField = null,
-  wholeField = null; // the field whose value the last click selected
+  wholeField = null, // the field whose value the last click selected
+  tappedWhole = null; // { field, when }: the same, for a finger's second tap (below)
 const sizeField = (el) => (el instanceof HTMLInputElement && el.matches('.input-unit > input') && !el.readOnly ? el : null);
 document.addEventListener('pointerdown', (e) => (freshField = document.activeElement === e.target ? null : sizeField(e.target)), true);
 // the second press of a double click selects a word, which a press on selected text does not do: it would drag the text
@@ -5212,7 +5239,13 @@ document.addEventListener(
     if (field && field === e.target && document.activeElement === field && field.selectionStart === field.selectionEnd) {
       field.select();
       wholeField = field;
-    }
+      tappedWhole = { field, when: e.timeStamp };
+    } else if (tappedWhole?.field === e.target && (e.pointerType ? e.pointerType === 'touch' : byFinger) && e.timeStamp - tappedWhole.when < 300 && e.target.selectionStart === e.target.selectionEnd) {
+      // A finger's double tap: its second tap put the caret, and of a single digit a double tap selects nothing, so
+      // a 10 typed over a 5 became 105 (t1515). The value stays selected; a later, single tap puts the caret.
+      e.target.select();
+      tappedWhole = null;
+    } else tappedWhole = null;
   },
   true,
 );
@@ -5645,7 +5678,7 @@ function renderFeaturePanel() {
       '<div id="targets"></div>';
   }
   if (f.type === 'hole')
-    body = `<p id="face-prompt">${f.face ? HOLE_MOVES : 'Click a flat face where the hole should start.'}</p><div class="fields">${field(
+    body = `<p id="face-prompt">${f.face ? HOLE_MOVES : 'Click a flat face where the hole should start. A click near its middle is the middle.'}</p><div class="fields">${field(
       'hole-x',
       'Centre X',
       fmt(f.at[0], 4),
@@ -5964,7 +5997,7 @@ function updatePreviewState() {
   id('preview-state').textContent = waits
     ? waits
     : left > 0
-    ? '…'
+    ? 'Waiting for the value…'
     : busy || (!fresh && !wrong)
     ? 'Building preview…'
     : r?.status === 'warning'
@@ -7169,22 +7202,22 @@ const actions = {
     const format = (key, cls, tip, words) => `<div class="export-format"><button${cls ? ` class="${cls}"` : ''} data-modal="${key}"${key === '3mf' && byFinger ? ' data-first' : ''} title="${tip}">${key.toUpperCase()}</button><p>${words}</p></div>`,
       naming = !(editor || draft || mover), // renaming is a change to the project: not in the middle of another
       nameField = naming
-        ? `<label class="field export-name"><span>Name of the files</span><input id="export-name" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(d.meta.name)}" title="The files are named after the project. A name typed here renames the project: Undo takes it back."></label>`
+        ? `<label class="field export-name"><span>Project name, which names the files</span><input id="export-name" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(d.meta.name)}" title="The files are named after the project. A name typed here renames the project: Undo takes it back."></label>`
         : `<p>The files are named after the project: <b>${esc(d.meta.name)}</b>.</p>`;
     showModal(
       'Export',
-      drawingFiles + nameField + '<div class="export-formats">' +
-        format('3mf', 'primary', 'For slicers: every part an object of its own, with its name and colours', 'For printing: every part is an object of its own, with its name and its colours, where it stands. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.') +
-        format('stl', '', 'A binary STL mesh; with several parts, one for each in a .zip', 'A plain triangle mesh, for any slicer. An STL file cannot tell one object from another, so with several parts you get a .zip with one STL for each.') +
+      drawingFiles + nameField + '<p class="export-how">Choose a format to save the file:</p><div class="export-formats">' +
+        format('3mf', 'primary', 'For slicers: every part an object of its own, with its name and colours', 'For printing: every part is an object of its own, with its name and colours. Bambu Studio, OrcaSlicer, PrusaSlicer and Cura open it.') +
+        format('stl', '', 'A binary STL mesh; with several parts, one for each in a .zip', 'A plain triangle mesh, for any slicer. Several parts come as a .zip with one STL for each.') +
         format('step', '', 'Exact solids as STEP, named and coloured', 'Exact solids, named and coloured, for other CAD programs.') +
-        format('glb', '', 'Binary glTF 2.0 with named parts and painted faces, in metres with Y up', 'Part names, colours and painted faces for Blender and 3D viewers (glTF 2.0).') +
+        format('glb', '', 'Binary glTF 2.0 with named parts and painted faces, in metres with Y up', 'Names, colours and painted faces for Blender and 3D viewers.') +
         format(
           'png',
           '',
           sheetLabel ? `Save ${esc(sheetLabel)} as a PNG image` : 'Save the current 3D view as a PNG image (camera, theme, Section, X-ray, Show alone and Dimensions)',
           sheetLabel
             ? `The whole sheet of the open drawing (${esc(sheetLabel)}) as an image.`
-            : `The current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''} as an image, just as it stands on screen.`
+            : `The current 3D view${aloneName ? ` (${esc(aloneName)} alone)` : ''} as an image, as it stands on screen.`
         ) +
         '</div><p>Hidden parts are left out of 3MF, GLB, STL and STEP.' +
         (aloneName ? ` That only ${esc(aloneName)} is shown now leaves nothing out of them.` : '') +

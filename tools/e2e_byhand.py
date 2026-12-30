@@ -430,8 +430,17 @@ def run(p, base, part):
 
         # the start screen: what is done by hand names Box and Sketch, and is in sight with its planes
         hand = p.js("document.querySelector('#welcome .plane-choices > span').textContent")
-        assert 'Box' in hand and 'Sketch' in hand and 'toolbar' in hand, hand
+        assert 'Box' in hand and 'Sketch' in hand and 'toolbar above' in hand, hand
+        # its bold words are as large as the line they stand in
+        sizes = p.js("(() => { const s = document.querySelector('#welcome .plane-choices > span'); return [getComputedStyle(s).fontSize, ...[...s.querySelectorAll('b')].map((b) => getComputedStyle(b).fontSize)]; })()")
+        assert len(set(sizes)) == 1, sizes
+        if touch:
+            # the steps for an agent reach down to the status bar and fade out there: there is more to push up
+            w = p.js("(() => { const w = document.getElementById('welcome'), r = w.getBoundingClientRect(), v = document.getElementById('viewport').getBoundingClientRect(); return { gap: v.bottom - r.bottom, more: w.scrollHeight - w.clientHeight, mask: getComputedStyle(w).maskImage || getComputedStyle(w).webkitMaskImage }; })()")
+            assert abs(w['gap']) <= 1 and w['more'] > 40 and 'gradient' in w['mask'], w
         assert seen('#welcome .plane-choices > span') and seen('#welcome [data-plane="XY"]'), 'the way by hand is in sight on the start screen'
+        order = p.js("[document.querySelector('#welcome .plane-choices').getBoundingClientRect().bottom, document.getElementById('agent-start').getBoundingClientRect().top]")
+        assert order[0] <= order[1], ('and comes before the steps for an agent', order)
         assert seen('#agent-start [data-action="start-copy"]'), 'and so is the first step for an agent'
         # Export is in the bar as it stands: nothing has to be pushed sideways
         assert p.js("document.querySelector('.app-actions').scrollLeft") == 0 and seen('[data-action="export-menu"]'), 'Export is in sight'
@@ -445,6 +454,7 @@ def run(p, base, part):
         p.key('Backspace')
         time.sleep(.5)
         assert val('box-x') == '' and error() == '' and 'attention' not in status(), ('an empty field in the middle of typing raises nothing', error(), status())
+        assert state() == 'Waiting for the value…', state()
         assert p.js('corecad.pickBodies.length') == 1, 'and the preview stays as it was'
         assert p.js("document.getElementById('apply-feature').disabled"), 'but it cannot be applied'
         p.wait("!document.getElementById('preview-error').hidden", timeout=5)
@@ -473,12 +483,31 @@ def run(p, base, part):
         time.sleep(1.2)
         p.wait(IDLE, timeout=60)
         assert state() == 'Waiting for a flat face.' and error() == '' and status() == 'Ready', (state(), error(), status())
+        assert 'near its middle is the middle' in p.js("document.getElementById('face-prompt').textContent"), 'where the hole lands is said before the click'
         assert p.js("document.getElementById('apply-feature').disabled")
         p.screenshot(SHOTS / f'e2e_byhand_{name}_hole_waits.png')
         mid = p.js('corecad.screen([0, 0, 20])')
         press(mid[0] + 3, mid[1] - 2)
         ready()
-        press('#hole-diameter')
+        if touch:
+            # a finger's double tap on the one digit keeps it selected: a 10 typed over the 5 is 10, not 105
+            x, y = p.centre('#hole-diameter')
+            for _ in range(2):
+                p.call('Input.dispatchTouchEvent', type='touchStart', touchPoints=[dict(x=x, y=y)])
+                time.sleep(.05)
+                p.call('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+                time.sleep(.08)
+            time.sleep(.3)
+            assert chosen() == ['hole-diameter', 0, 1, 1], ('the 5 is selected after a double tap', chosen())
+            # a hole wider than the box: what is wrong is in sight on the sheet, at the lower edge of the form
+            p.type('105')
+            p.wait("!document.getElementById('preview-error').hidden", timeout=30)
+            time.sleep(.3)
+            where = p.js("(() => { const e = document.getElementById('preview-error').getBoundingClientRect(), b = document.querySelector('#panel .panel-body').getBoundingClientRect(); return { top: e.top, bottom: e.bottom, from: b.top, to: b.bottom, text: document.getElementById('preview-error').textContent }; })()")
+            assert 'whole body' in where['text'] and where['top'] >= where['from'] and where['bottom'] <= where['to'] + 1, where
+            p.key('a', modifiers=2)
+        else:
+            press('#hole-diameter')
         p.type('10')
         ready()
         press('#apply-feature')
@@ -521,8 +550,9 @@ def run(p, base, part):
         press(d['x'], d['y'])
         p.wait('!!document.getElementById("dim-input")', timeout=5)
         box = p.js("""(() => { const i = document.getElementById('dim-input').getBoundingClientRect(), o = document.getElementById('dim-ok').getBoundingClientRect();
-          return { gap: Math.max(o.left - i.right, i.left - o.right), row: Math.abs((o.top + o.bottom) / 2 - (i.top + i.bottom) / 2), ok: [o.left, o.right, o.width, o.height], w: innerWidth }; })()""")
-        assert 0 <= box['gap'] <= 12 and box['row'] < 2 and box['ok'][0] >= 0 and box['ok'][1] <= box['w'] and box['ok'][2] >= (36 if touch else 26), ('the button for Enter stands beside the field', box)
+          return { gap: Math.max(o.left - i.right, i.left - o.right), foot: o.bottom - i.bottom, over: Math.min(o.bottom, i.bottom) - Math.max(o.top, i.top), ok: [o.left, o.right, o.width, o.height], w: innerWidth }; })()""")
+        # beside the field and standing on its lower edge: the number's name is drawn just under the field
+        assert 0 <= box['gap'] <= 12 and abs(box['foot']) <= 1.5 and box['over'] > 20 and box['ok'][0] >= 0 and box['ok'][1] <= box['w'] and box['ok'][2] >= (36 if touch else 26), ('the button for Enter stands beside the field', box)
         assert seen('#dim-ok')
         p.type('70')
         p.screenshot(SHOTS / f'e2e_byhand_{name}_number.png')
@@ -537,6 +567,10 @@ def run(p, base, part):
         p.type('80')
         press('#dim-ok')
         p.wait('!document.getElementById("dim-input") && corecad.settled && corecad.doc.features[0].size[0] === 80', timeout=60)
+        # the box made longer is still whole in the picture, with room for its numbers
+        time.sleep(.5)
+        got = look()
+        assert got['left'] >= 30 and got['right'] <= got['w'] - 30 and got['top'] >= got['under'] and got['bottom'] <= got['h'] - 30, ('the longer box and its numbers are in the picture', got)
         # a number that cannot be is let go with its reason, and a press beside an unchanged one changes nothing
         d = width()
         press(d['x'], d['y'])
@@ -611,7 +645,10 @@ def run(p, base, part):
         assert [f[0] for f in formats] == ['3MF', 'STL', 'STEP', 'GLB', 'PNG'] and all(f[1] for f in formats), formats
         assert 'triangle mesh' in formats[1][2] and 'printing' in formats[0][2], formats
         assert seen('#modal-root [data-modal="stl"]') and seen('#export-name'), 'the STL button and the name are in sight as the dialog opens'
+        assert seen('#modal-root [data-modal="dxf"]') and seen('#modal-root [data-modal="cancel"]'), 'and so are the 2D files under the formats, and Cancel'
         assert val('export-name') == 'Untitled'
+        words = p.js("document.querySelector('#modal-root .panel-body').textContent")
+        assert 'Project name, which names the files' in words and 'Choose a format to save the file:' in words, words
         focus = p.js('document.activeElement.id || document.activeElement.dataset.modal')
         # with a mouse the name is selected, to type over; a finger gets no keyboard over the dialog before it asks for it
         assert focus == ('3mf' if touch else 'export-name'), focus
