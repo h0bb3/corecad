@@ -1066,16 +1066,17 @@ window.addEventListener('pointerdown', () => (pressUnderWay = true), true);
 for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => (pressUnderWay = false), true);
 window.addEventListener('blur', (e) => e.target === window && (pressUnderWay = false)); // the window's own, not a field's
 const dimTaken = new Map(); // pointerId → until when: the presses taken whole (Infinity while they are held)
-/** While a number is tried, and for the moment after a taken press was let go (its click comes then). A press still
- *  held when the trial is over holds nothing else up: the keys work again, and its own release is taken. */
-const dimShield = () => {
+/** While a number is tried, and, for what a pointer does, the moment after a taken press was let go (its click comes
+ *  then). The keys are held up only while a number is tried: a key pressed straight after such a press is the
+ *  person's (a D within that moment did nothing). A press still held when the trial is over holds nothing else up. */
+const dimShield = (keys = false) => {
   const now = performance.now();
   let justLetGo = false;
   for (const [k, until] of dimTaken) {
     if (now >= until) dimTaken.delete(k);
     else if (until !== Infinity) justLetGo = true;
   }
-  return dimPending > 0 || justLetGo;
+  return dimPending > 0 || (justLetGo && !keys);
 };
 /** The presses whose release was never seen (it was lost, or the window was left) are over. */
 const dimReleased = () => {
@@ -1113,7 +1114,7 @@ for (const type of [...DIM_OWN, 'auxclick', 'dragstart', 'drop'])
       }
       // the press that was taken just now is taken though nothing is tried (an emptied or refused number was left):
       // under it lies what it would have pressed, and the canvas, which takes the focus from the number it opened
-      if (!(type === 'pointerdown' && dimTaken.has(e.pointerId)) && !dimShield()) return;
+      if (!(type === 'pointerdown' && dimTaken.has(e.pointerId)) && !dimShield(type === 'keydown' || type === 'beforeinput')) return;
       if (own && dimEdit === edit && DIM_OWN.includes(type)) return;
       // Stop is pressed, or chosen with Enter or Space: nothing else is let through there, no other key and no drop
       if (stop && (DIM_PRESS.includes(type) || (type === 'keydown' && ['Enter', ' ', 'Tab'].includes(e.key)))) return;

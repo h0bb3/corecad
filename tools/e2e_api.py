@@ -700,7 +700,7 @@ def run(p, url='index.html?test=1'):
     shot = call('screenshot', dimensions=False, max=500)
     assert shot['width'] <= 500 and p.js('document.getElementById("dimensions").classList.contains("on")'), 'a picture without the numbers leaves the view as the person had it'
     p.key('d')
-    assert not p.js('document.getElementById("dimensions").classList.contains("on")')
+    assert not p.js('document.getElementById("dimensions").classList.contains("on")'), 'D turns Dimensions off, also straight after the click that left a number'
     assert p.js('corecad.dimensions') == [], 'a feature that a command selected does not put its numbers over the model'
     p.click('[data-feature="f2"]')
     assert {l['feature'] for l in p.js('corecad.dimensions')} == {'f1', 'f2'}, 'a feature clicked in the history shows its own numbers (an extrusion with its sketch)'
@@ -2199,7 +2199,7 @@ if __name__ == '__main__':
             b.page.screenshot(ROOT / '.scratch' / 'e2e_api_failure.png')
             import traceback
             where = traceback.extract_tb(e.__traceback__)[-1]
-            print('FAILED:', e or f'line {where.lineno}: {where.line}')
+            print('FAILED:', str(e) or f'line {where.lineno}: {where.line}')
             for line in b.page.errors():
                 print('  ', line)
             sys.exit(1)

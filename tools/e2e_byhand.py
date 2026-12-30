@@ -831,6 +831,15 @@ def run(p, base, part):
         press('#undo')
         settle()
         assert sizes()[0] == [65, 35, 20] and field() is None, ('an emptied number, and Undo pressed', sizes())
+        # a key straight after such a press is the person's: only what the pointer does is taken for a moment after it
+        shown = 'document.getElementById("dimensions").classList.contains("on")'
+        open_dim('size.0')
+        p.key('Backspace')
+        p.click('#undo')
+        p.key('d')
+        assert not p.js(shown) and sizes()[0] == [65, 35, 20], ('D straight after the press that left a number', p.js(shown), sizes())
+        p.key('d')
+        assert p.js(shown)
         # a number that was refused and left as it stands is let go by the press on the next number, which opens: the
         # canvas under that press does not get it, and so does not take the focus from the new field
         open_dim('size.0')
