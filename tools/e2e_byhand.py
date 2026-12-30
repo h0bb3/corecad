@@ -548,9 +548,24 @@ def run(p, base, part):
             gap = "(() => document.getElementById('preview-error').getBoundingClientRect().top - document.getElementById('%s').getBoundingClientRect().bottom)()"
             assert p.js(gap % 'hole-diameter') >= 0, ('the diameter is clear of what is wrong', p.js(gap % 'hole-diameter'))
             # a tap on the words is on the words: what lies hidden under them (Through all) is not pressed by it
+            # (on a lower screen, 390 x 780, where Through all does lie under them)
+            p.call('Emulation.setDeviceMetricsOverride', width=390, height=780, deviceScaleFactor=1, mobile=True)
+            p.wait('innerHeight === 780')
+            time.sleep(.4)
             through = p.js("document.getElementById('hole-all').checked")
-            press(*p.centre('#preview-error'))
+            at = p.js("""(() => {
+              const mid = (el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+              const box = document.getElementById('hole-all'), said = document.getElementById('preview-error');
+              document.querySelector('#panel .panel-body').scrollTop += mid(box)[1] - mid(said)[1];
+              const [x, y] = mid(box);
+              return { x, y, under: !!document.elementFromPoint(x, y)?.closest('#preview-error') };
+            })()""")
+            assert at['under'], ('Through all lies under the words', at)
+            press(at['x'], at['y'])
             assert p.js("document.getElementById('hole-all').checked") == through and 'whole body' in error(), ('a tap on the words changed nothing', error())
+            p.call('Emulation.setDeviceMetricsOverride', width=390, height=844, deviceScaleFactor=1, mobile=True)
+            p.wait('innerHeight === 844')
+            time.sleep(.4)
             press('#hole-diameter')
             p.key('a', modifiers=2)
         else:
