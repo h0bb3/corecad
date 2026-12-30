@@ -6153,8 +6153,10 @@ function clearOfError() {
   errorTimer = setTimeout(function later() {
     const said = id('preview-error'),
       body = said?.parentElement;
-    if (!said || said.hidden || getComputedStyle(said).position !== 'sticky') return;
+    if (!said) return;
     if (pressUnderWay && tries++ < 100) return void (errorTimer = setTimeout(later, 60));
+    said.style.pointerEvents = ''; // the press it came up under is over: it is pressed like anything else again
+    if (said.hidden || getComputedStyle(said).position !== 'sticky') return;
     // which fields: read now, not when it was asked for, since asking again (the focus moves) is one and the same wish
     const focused = body.contains(document.activeElement) && document.activeElement.matches('input, select, textarea') ? document.activeElement : null,
       edge = said.getBoundingClientRect().top,
@@ -6192,7 +6194,13 @@ function updatePreviewState() {
   const news = !!message && (said.hidden || said.textContent !== message);
   said.hidden = !message;
   if (said.textContent !== message) said.textContent = message;
-  if (news) clearOfError();
+  if (news) {
+    // It may come up under a press, between its down and its release (a field was left by it), and over the field
+    // that is pressed: that press is still on the field. Afterwards a press on the words is on the words, and not on
+    // what is hidden under them (a checkbox there was cleared by it).
+    said.style.pointerEvents = 'none';
+    clearOfError();
+  }
   for (const el of id('panel').querySelectorAll('[aria-invalid]'))
     if (!about.includes(el)) {
       el.removeAttribute('aria-invalid');

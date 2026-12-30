@@ -4907,8 +4907,6 @@ button.fx-armed {
   /* what is wrong stays in sight at the lower edge of the form, which scrolls: it was under the edge (t1515) */
   .panel > .panel-body > .panel-error {
     position: sticky;
-    /* it lies over the form: a press on a field under it is a press on the field */
-    pointer-events: none;
     bottom: 2px;
     margin: 0 0 6px;
     padding: 7px 10px;

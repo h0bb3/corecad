@@ -547,6 +547,11 @@ def run(p, base, part):
             # and not over the field it is about: that one is read, and a tap on it is a tap on it
             gap = "(() => document.getElementById('preview-error').getBoundingClientRect().top - document.getElementById('%s').getBoundingClientRect().bottom)()"
             assert p.js(gap % 'hole-diameter') >= 0, ('the diameter is clear of what is wrong', p.js(gap % 'hole-diameter'))
+            # a tap on the words is on the words: what lies hidden under them (Through all) is not pressed by it
+            through = p.js("document.getElementById('hole-all').checked")
+            press(*p.centre('#preview-error'))
+            assert p.js("document.getElementById('hole-all').checked") == through and 'whole body' in error(), ('a tap on the words changed nothing', error())
+            press('#hole-diameter')
             p.key('a', modifiers=2)
         else:
             press('#hole-diameter')
