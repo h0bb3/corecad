@@ -701,7 +701,9 @@ main {
   border: none;
   background: transparent;
   width: 56px;
-  padding: 4px;
+  /* The native WebKit menu adds padding of its own. Leave room for all of “More” and the arrow. */
+  padding: 0 2px;
+  height: 24px;
 }
 .viewbar > span {
   height: 15px;

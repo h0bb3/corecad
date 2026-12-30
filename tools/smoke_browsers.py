@@ -78,6 +78,8 @@ def run(p, url, tag, touch):
     p.goto(url, timeout=60000)
     wait('window.corecadReady && corecad.settled && corecad.pickBodies.length === 8', 90)
     wait('document.querySelector("#sectionbar").textContent.includes("Perimeter")')
+    assert p.evaluate("""document.querySelector('#sectionbar').getBoundingClientRect().top -
+        document.querySelector('.viewbar').getBoundingClientRect().bottom >= 4"""), 'view bar crowds Section'
     shot('engine')
     if not p.evaluate('!!navigator.xr'):
         press('[data-action=help]')

@@ -27,6 +27,7 @@ This describes the existing routine. It grants no permission of its own, and an 
 
 - Run `python tools/smoke_browsers.py --live` separately from the Chrome suites. A local server URL without `?test` starts with the engine and skips the public relay. Keep Playwright and its Python environment outside the checkout, even outside `.scratch`: the local cloud refuses a virtual environment's symlinks out to Python. Use `page.evaluate` to poll in Firefox. Playwright's `wait_for_function` used eval and was blocked by the page CSP. Keep the CSP intact.
 - A ready geometry worker and a working WebGL canvas are independent. In `createViewport`, set `T` only after the renderer exists. Otherwise a later build tries to add solids to a missing scene and offers Retry kernel. Keep the graphics warning separate from messages that time out or change on reconnect. Refuse 3D screenshots before changing Dimensions when the view failed to start. Drawings have their own renderer.
+- WebKit adds padding inside its native More menu. With 4 px CSS padding it clipped the last letter and grew to 31 px, leaving just 1 px above Section. Check the rendered text at high pixel density as well as the gap between the bars.
 
 ## Blind MCP trials (t1516)
 

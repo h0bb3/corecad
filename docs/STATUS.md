@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `14e08cfbfb`
+`main` is what is published. The page is build `3d14d110e3`
 (`src/version.js` names the build).
 
 What it does:
@@ -3202,3 +3202,8 @@ Three.js logs a context creation error in this test. Help and the watching
 page's tab chooser explain when headset view is unavailable. Opening a
 watching link directly skips that chooser. WebKit on Linux does not test
 Safari on an iPhone.
+
+Review of the published pictures at both sizes caught WebKit clipping the
+last letter of More. Its native menu was 31 px high, leaving 1 px above
+Section. It now has 24 px and less padding, with room for the whole label
+and its arrow. The watching page's tab chooser also keeps a margin on phones.
