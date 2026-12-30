@@ -490,6 +490,24 @@ def run(p, base, part):
             p.type('0')
             ready()
             assert error() == '', error()
+            # The words also come when the field is left, which is the tap on the next one. The form does not move
+            # under that tap: the 60 is selected by it, and typed over (moved, it took a 60 to 6060).
+            p.js("(document.querySelector('#panel .panel-body').scrollTop = 0, document.getElementById('prim-px').scrollIntoView({ block: 'nearest' }), 1)")
+            time.sleep(.2)
+            press('#prim-px')
+            p.key('a', modifiers=2)
+            p.type('abc')
+            press('#box-x')
+            p.type('60')
+            assert val('box-x') == '60', ('the tap that leaves the place selects the width', val('box-x'))
+            p.wait("!document.getElementById('preview-error').hidden", timeout=5)  # typing took the words away for a moment
+            time.sleep(.3)
+            assert 'finite number' in error() and p.js(gap) >= 0, ('and the place is clear of what is wrong afterwards', error(), p.js(gap))
+            press('#prim-px')
+            p.key('a', modifiers=2)
+            p.type('0')
+            ready()
+            assert error() == '', error()
         press('#apply-feature')
         closed()
         # the part and its first step no longer read as the same thing

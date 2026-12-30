@@ -1059,6 +1059,11 @@ function closeDimEdit() {
  * be tried at a time, and they are counted. The commands of an agent are not the person's hands: they stand in the same queue as the number
  * (lastCommand).
  */
+// Whether a press is under way: what would move the page under it waits for its end (clearOfError). Set here, before
+// the listeners below, which stop what comes after them.
+let pressUnderWay = false;
+window.addEventListener('pointerdown', () => (pressUnderWay = true), true);
+for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, () => (pressUnderWay = false), true);
 const dimTaken = new Map(); // pointerId → until when: the presses taken whole (Infinity while they are held)
 /** While a number is tried, and for the moment after a taken press was let go (its click comes then). A press still
  *  held when the trial is over holds nothing else up: the keys work again, and its own release is taken. */
@@ -6137,14 +6142,23 @@ function schedulePreview(delay = 130) {
  * it is about, or the one being typed in, is brought clear of it. Under it the field could not be read, and a tap on
  * it met the words instead (t1515).
  */
+let errorTimer = 0;
 function clearOfError(field) {
   const said = id('preview-error'),
     body = said?.parentElement;
-  if (!said || said.hidden || !(field instanceof Element) || !body.contains(field) || getComputedStyle(said).position !== 'sticky') return;
-  const over = (field.closest('.field') ?? field).getBoundingClientRect().bottom + 6 - said.getBoundingClientRect().top;
-  if (over > 0) body.scrollTop += over;
+  clearTimeout(errorTimer);
+  if (!said || said.hidden || !(field instanceof Element) || !body.contains(field)) return;
+  // Not in the middle of a press. The words come when a field is left, which is the press on the next one: moved
+  // between its down and its click, the form took the click somewhere else, and a 60 typed over a 40 was 4060. A
+  // finger's tap gives its mouse events and click in one go, so the turn after it is past them; a mouse is waited for.
+  errorTimer = setTimeout(function later() {
+    if (pressUnderWay) return void (errorTimer = setTimeout(later, 60));
+    if (said.hidden || !body.contains(field) || getComputedStyle(said).position !== 'sticky') return;
+    const over = (field.closest('.field') ?? field).getBoundingClientRect().bottom + 6 - said.getBoundingClientRect().top;
+    if (over > 0) body.scrollTop += over;
+  }, 0);
 }
-document.addEventListener('focusin', (e) => clearOfError(e.target));
+document.addEventListener('focusin', (e) => e.target instanceof Element && e.target.closest('#panel .panel-body') && clearOfError(e.target));
 function updatePreviewState() {
   if (!draft || !id('apply-feature')) return;
   const fresh = store.state.build?.tag === JSON.stringify(draft.feature),
