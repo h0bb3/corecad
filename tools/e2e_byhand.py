@@ -676,10 +676,170 @@ def run(p, base, part):
         print(f'PASS {name}, what the first round left: the start screen, Export, no warning on the way, Part 1, the note of later steps, '
               'Dimensions, a number on the model, the note of a face, Export by format and name' + (', the camera after Move and a hole' if touch else ''))
 
+    def reviewed(press):
+        """What the code review of t1515 found: a number typed on the model against what is pressed straight after it,
+        an agent at work meanwhile, Export's name, and what the form refuses."""
+        cmd = lambda name, args: p.call('Runtime.evaluate', expression=f'corecad.run({json.dumps(name)}, {json.dumps(args)})', awaitPromise=True)
+        sizes = lambda: p.js("corecad.doc.features.filter((f) => f.type === 'box').map((f) => f.size)")
+        dim = lambda key: next(d for d in p.js('corecad.dimensions') if d['key'] == key and d['feature'] == 'f1')
+        field = lambda: p.js('document.getElementById("dim-input")?.value ?? null')
+        error = lambda: p.js("(() => { const e = document.getElementById('preview-error'); return e.hidden ? '' : e.textContent; })()")
+        vx, vy, vw, vh = p.rect('#viewport')
+        beside = (vx + vw - 60, vy + vh - 120)
+
+        def settle():
+            p.wait('corecad.settled && !document.getElementById("dim-input")', timeout=60)
+            time.sleep(.5)
+
+        def open_dim(key):
+            d = dim(key)
+            p.click(d['x'], d['y'])
+            p.wait('!!document.getElementById("dim-input")', timeout=5)
+
+        # two boxes of the same size, apart
+        press('[data-action="box"]')
+        ready()
+        press('#apply-feature')
+        closed()
+        press('[data-action="box"]')
+        ready()
+        # a place that is no number is refused like a size: Apply kept the place of before without a word
+        press('#prim-px')
+        p.type('abc')
+        time.sleep(1.9)
+        assert p.js('document.getElementById("apply-feature").disabled') and 'finite number' in error(), ('a place that is no number', error())
+        assert p.js('document.getElementById("prim-px").getAttribute("aria-invalid")') == 'true' and p.js('document.getElementById("preview-error").getAttribute("role")') == 'alert'
+        p.key('a', modifiers=2)
+        p.type('65')
+        ready()
+        assert error() == '' and p.js('document.getElementById("prim-px").getAttribute("aria-invalid")') is None
+        press('#apply-feature')
+        closed()
+        assert sizes() == [[40, 30, 20], [40, 30, 20]] and p.js('corecad.doc.features[0].id') == 'f1', sizes()
+        # Dimensions on the first part: what is measured on the other part is still said, though it is as long
+        press('#dimensions')
+        p.wait('document.getElementById("dimensions").classList.contains("on")', timeout=10)
+        press('#browser-content [data-part]')
+        x, y = p.js('corecad.screen([65, 0, 20])')
+        p.call('Input.dispatchMouseEvent', type='mouseMoved', x=x - 3, y=y - 2)
+        p.call('Input.dispatchMouseEvent', type='mouseMoved', x=x, y=y)
+        time.sleep(1.4)
+        pointed = [n['text'] for n in p.js('corecad.numbers') if n['kind'] == 'pointed']
+        assert '40' in pointed and '30' in pointed, ('the sizes of the face pointed at on the other part', pointed)
+
+        # X and then Y, straight from one to the other: both are kept
+        open_dim('size.0')
+        p.type('65')
+        d = dim('size.1')
+        p.click(d['x'], d['y'])
+        p.wait('corecad.settled && corecad.doc.features[0].size[0] === 65 && document.getElementById("dim-input")?.value === "30"', timeout=60)
+        p.type('35')
+        press('#dim-ok')
+        settle()
+        assert sizes()[0] == [65, 35, 20], ('X and then Y', sizes())
+        # a tool pressed straight from the field begins from the project that has the number
+        open_dim('size.0')
+        p.type('86')
+        press('[data-action="box"]')
+        ready()
+        assert sizes()[0] == [86, 35, 20], sizes()
+        press('#box-x')
+        p.type('16')
+        ready()
+        press('#apply-feature')
+        closed()
+        assert sizes() == [[86, 35, 20], [40, 30, 20], [16, 30, 20]], ('Box straight from the field', sizes())
+        # Undo pressed straight from the field takes back the number, not the step before it
+        press('#browser-content [data-part]')
+        open_dim('size.1')
+        p.type('50')
+        press('#dim-ok')
+        settle()
+        open_dim('size.0')
+        p.type('90')
+        press('#undo')
+        p.wait('corecad.settled && !document.getElementById("dim-input") && !document.getElementById("redo").disabled', timeout=60)
+        time.sleep(.5)
+        assert sizes()[0] == [86, 50, 20], ('Undo straight from the field', sizes())
+        press('#undo')
+        time.sleep(.6)
+        assert sizes()[0] == [86, 35, 20], sizes()
+        # Tab applies, and leaves the focus on something
+        open_dim('size.0')
+        p.type('81')
+        p.key('Tab')
+        settle()
+        assert sizes()[0] == [81, 35, 20] and p.js('document.activeElement !== document.body'), (sizes(), p.js('document.activeElement.tagName'))
+        # a number only looked at is not rounded to what the field shows
+        cmd('edit_feature', {'id': 'f1', 'size': [100 / 3, 35, 20]})
+        p.wait('corecad.settled', timeout=60)
+        open_dim('size.0')
+        assert field() == '33.333333', field()
+        p.click(*beside)
+        settle()
+        assert sizes()[0] == [100 / 3, 35, 20], sizes()
+        # a number that cannot be is let go, and the reason is said
+        open_dim('size.0')
+        p.type('-5')
+        p.click(*beside)
+        settle()
+        said = p.js('document.getElementById("toast").hidden ? "" : document.getElementById("toast").textContent')
+        assert sizes()[0] == [100 / 3, 35, 20] and len(said) > 12 and 'changed meanwhile' not in said, (sizes(), said)
+        # an agent changes the box while its X is typed: the number is put into the box as it is then
+        open_dim('size.0')
+        p.type('80')
+        cmd('edit_feature', {'id': 'f1', 'size': [40, 50, 60]})
+        p.wait('corecad.settled && corecad.doc.features[0].size[2] === 60', timeout=60)
+        assert field() == '80', 'the field stays while the model is built again'
+        p.click(*beside)
+        settle()
+        assert sizes()[0] == [80, 50, 60], ('typed while an agent changed the box', sizes())
+
+        # Export: a name left as it stood is not written back over one given meanwhile
+        cmd('edit_document', {'name': 'A'})
+        press('[data-action="export-menu"]')
+        p.wait('!!document.getElementById("export-name")', timeout=10)
+        assert val('export-name') == 'A'
+        cmd('edit_document', {'name': 'B'})
+        time.sleep(.4)
+        assert val('export-name') == 'B', 'the field follows the project while it is not typed over'
+        p.js('window.__lastExport = null')
+        press('#modal-root [data-modal="stl"]')
+        p.wait('!!window.__lastExport', timeout=60)
+        assert p.js('corecad.doc.meta.name') == 'B' and p.js('window.__lastExport.name').startswith('B STL'), p.js('window.__lastExport')
+        # one that is typed renames in one step of Undo
+        press('[data-action="export-menu"]')
+        p.wait('!!document.getElementById("export-name")', timeout=10)
+        p.type('C')
+        p.js('window.__lastExport = null')
+        press('#modal-root [data-modal="stl"]')
+        p.wait('!!window.__lastExport', timeout=60)
+        assert p.js('corecad.doc.meta.name') == 'C' and p.js('window.__lastExport.name').startswith('C STL')
+        press('#undo')
+        time.sleep(.6)
+        assert p.js('corecad.doc.meta.name') == 'B' and sizes()[0] == [80, 50, 60], 'exactly the name is taken back'
+        # another project closes the dialog: its name and its files are of the project before
+        press('[data-action="export-menu"]')
+        p.wait('!!document.getElementById("export-name")', timeout=10)
+        cmd('new_document', {'name': 'D'})
+        p.wait('!document.querySelector("#modal-root .modal")', timeout=10)
+        assert p.js('corecad.doc.meta.name') == 'D'
+        print('PASS reviewed: a number on the model against the next press, Tab, an agent meanwhile, a value only looked at; '
+              'the other part\'s measures; a place that is no number; Export\'s name')
+
     if part in (None, 'left'):
         for name, (w, h, touch) in (('left_phone', (390, 844, True)), ('left_desktop', (1280, 800, False))):
             press = device(w, h, touch)
             left(press, name, touch)
+        reviewed(device(1280, 800, False))
+        # a low window that is not a phone: the end of the agent's steps can be reached by scrolling
+        for w, h in ((844, 390), (1280, 480), (761, 600)):
+            device(w, h, False)
+            for sel in ('#agent-start .start-close', '#agent-start [data-action="start-copy"]', '#agent-start [data-action="start-copy-address"]', '#welcome [data-plane="YZ"]'):
+                p.js(f'document.querySelector({json.dumps(sel)}).scrollIntoView({{ block: "nearest" }})')
+                time.sleep(.2)
+                assert p.js(f'{SEEN}({json.dumps(sel)})'), (w, h, sel, 'can be scrolled into sight')
+        print('PASS the start screen in low windows: every control of it can be reached')
 
     if part in (None, 'low'):
         # a phone on its side: half of 390 px is no room for a form, so the panel stays at the side

@@ -205,7 +205,8 @@ let editor = null,
   restTimer = 0,
   dimLabels = [], // the numbers drawn on the model in the last frame: [{ box, d }]
   drawnNumbers = [], // every value drawn in the last frame: [{ text, kind }]
-  dimEdit = null, // { d, input }: a number being typed over
+  dimEdit = null, // { d, input, text0 }: a number being typed over
+  dimPending = null, // while a number typed on the model is tried and kept: what is pressed meanwhile waits for it
   selectedDim = null, // { feature, key }: the number that was clicked
   numbersFor = null, // the feature that was clicked in the history: its numbers are shown on the model
   hotDim = null, // { feature, key }: the number the mouse is on
@@ -705,8 +706,9 @@ function drawNumbers(ctx) {
   // (as long, along the same line or about the same middle) is left out. With Dimensions on, the 60 measured on a
   // chosen face stood beside the 60 that can be typed over, and looked like it (t1515).
   const driven = [],
-    same = (a, b) =>
-      driven.some(([p, q]) => {
+    same = (a, b, part) =>
+      driven.some(([p, q, of]) => {
+        if (of !== part) return false; // another part's 40 is not this one's, however alike
         const u = VM.sub(b, a),
           v = VM.sub(q, p),
           lu = VM.len(u),
@@ -715,7 +717,8 @@ function drawNumbers(ctx) {
         return lu > 1e-9 && Math.abs(lu - lv) <= near && (Math.abs(VM.dot(u, v)) >= lu * lv * (1 - 1e-9) || VM.len(VM.sub(VM.add(a, b), VM.add(p, q))) <= 2 * near);
       });
   for (const d of shownDimensions()) {
-    if (d.edit && d.unit !== '°' && d.line.length >= 2) driven.push(d.line.length === 4 ? [d.line[1], d.line[2]] : [d.line[0], d.line[1]]);
+    if (d.edit && d.unit !== '°' && d.line.length >= 2)
+      driven.push([...(d.line.length === 4 ? [d.line[1], d.line[2]] : [d.line[0], d.line[1]]), featureById(viewDoc(), d.feature)?.part]);
     const picked = is(selectedDim, d),
       hot = is(hotDim, d),
       style = d.edit ? INK.driving : INK.reference,
@@ -837,7 +840,7 @@ function drawMeasured(ctx, labels, said = () => false) {
   const sized = (p, style, at) => {
     let drawn = 0;
     for (const span of spansOf(p.body, p.kind, p.index, cam)) {
-      if (said(span.a, span.b)) {
+      if (said(span.a, span.b, p.body.part)) {
         drawn++; // a number that drives the model says it, where it can be changed
         continue;
       }
@@ -953,6 +956,22 @@ function checkMeasureNote() {
 }
 /** A number on the model was clicked: it is the chosen one, and if it drives the model it can be typed over. */
 function editDimension({ box, d }) {
+  if (dimPending) {
+    // The number typed just before is still being tried. This one opens when the model has it, as it is then: read
+    // now, a box's Y would hold the X of before, and put it back (t1515).
+    const tried = dimPending;
+    selectedDim = { feature: d.feature, key: d.key };
+    tried.then(() => {
+      view.dirty();
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const now = dimLabels.find((l) => l.d.feature === d.feature && l.d.key === d.key);
+          if (now && !dimEdit && !dimPending && !modal && !draft && !mover && !editor && selectedDim?.feature === d.feature && selectedDim.key === d.key) editDimension(now);
+        })
+      );
+    });
+    return;
+  }
   closeDimEdit();
   selectedDim = { feature: d.feature, key: d.key };
   view.dirty();
@@ -992,6 +1011,9 @@ function editDimension({ box, d }) {
   ok.textContent = '✓';
   ok.title = 'Apply this value · Enter';
   ok.setAttribute('aria-label', 'Apply this value');
+  // Not a stop for Tab: Enter is this button, and leaving the field applies the value and takes the button away,
+  // which left the focus on nothing.
+  ok.tabIndex = -1;
   ok.style.left = input.style.left;
   ok.style.top = input.style.top;
   ok.classList.toggle('before', box.x + box.w / 2 + 96 > id('viewport').clientWidth);
@@ -1001,7 +1023,7 @@ function editDimension({ box, d }) {
     if (dimEdit?.input === input && !dimEdit.busy) applyDimEdit();
   });
   id('viewport').append(input, ok);
-  dimEdit = { d, input, ok, busy: false };
+  dimEdit = { d, input, ok, busy: false, text0: input.value };
   input.focus();
   input.select();
 }
@@ -1012,24 +1034,47 @@ function closeDimEdit() {
   open?.ok?.remove();
 }
 /** left: the field was left by a press beside it; what cannot be kept is then let go, with its reason. */
-async function applyDimEdit(left = false) {
-  const { d, input } = dimEdit,
+function applyDimEdit(left = false) {
+  const tried = tryDimEdit(left).finally(() => {
+    if (dimPending === tried) dimPending = null;
+  });
+  return (dimPending = tried);
+}
+async function tryDimEdit(left) {
+  const { d, input, text0 } = dimEdit,
     text = input.value.trim(),
-    value = parseNumber(text);
+    value = parseNumber(text),
+    opened = store.state.opened;
   if (!text) {
     toast('Enter a number, arithmetic such as 60/2, or a formula of named numbers.');
     return;
   }
-  if (d.formula ? text === d.formula : value !== null && Math.abs(value - d.value) < 1e-9) {
+  // Left as it stood: nothing is changed. The field shows six decimals, and a 100/3 only looked at was rounded to them.
+  if (input.value === text0) {
+    closeDimEdit();
+    return;
+  }
+  dimEdit.busy = true;
+  // After the commands asked before this one, an agent's too: the number is read again when they are done.
+  for (let last; last !== asked; ) await (last = asked);
+  if (dimEdit?.input !== input) return;
+  // The number as it is now. What was read when the field opened may be old: an agent, or the number typed just
+  // before, has changed the feature since, and a box's size is written whole, so the old Y and Z would come back.
+  const now = opened === store.state.opened ? shownDimensions().find((x) => x.edit && x.feature === d.feature && x.key === d.key) : null;
+  if (!now) {
+    toast('The model was changed meanwhile, and this number is no longer there: nothing was changed.');
+    closeDimEdit();
+    return;
+  }
+  if (now.formula ? text === now.formula : value !== null && Math.abs(value - now.value) < 1e-9) {
     closeDimEdit();
     return;
   }
   // Through the command set: tried first, kept only if the model can be built with it, one undo step.
   // What is not a number is a formula of named numbers, which the command works out.
-  dimEdit.busy = true;
   quietShown = true;
   const seen = modelInPicture();
-  const r = await api.run(d.edit.command, d.edit.args(value ?? text));
+  const r = await api.run(now.edit.command, now.edit.args(value ?? text));
   quietShown = false;
   if (r.ok) requestAnimationFrame(() => keepGrownInSight(seen));
   if (dimEdit?.input !== input) return;
@@ -4926,6 +4971,9 @@ store.subscribe((state) => {
   id('project-name').title = (state.doc.meta.description ? state.doc.meta.description + '\n\n' : '') + 'Click to rename this project and say what it is';
   document.title = state.doc.meta.name === 'Untitled' || asItCame(state) ? PAGE_TITLE : state.doc.meta.name + ' — CoreCAD';
   renderSaveState(state);
+  // Export's name is the project's: it follows a name given meanwhile (by an agent), unless it was typed over there.
+  const exportName = id('export-name');
+  if (exportName && exportName.value === exportName.defaultValue && exportName.defaultValue !== state.doc.meta.name) exportName.value = exportName.defaultValue = state.doc.meta.name;
   if (exampleCut && state.doc.meta.id !== example.meta.id) {
     // the example was opened cut: the project that comes after it is whole
     exampleCut = false;
@@ -4935,6 +4983,8 @@ store.subscribe((state) => {
   if (notesProject !== (state.opened ?? 0)) {
     // another project: no note of the last one is chosen, being placed or open
     notesProject = state.opened ?? 0;
+    closeDimEdit(); // its number is of the project before
+    if (modal && $('#modal-root .export-formats')) closeModal(); // and so is what Export offers, and its name
     selectedNote = null;
     numberEdit = null;
     numberCloseAfterPointer = null;
@@ -5498,6 +5548,11 @@ function laterSteps(doc, f) {
   return `${listed} come after ${f.name} and are not shown while ${f.name} is edited: they come back with Apply or Cancel.`;
 }
 function beginFeature(type, existing = null) {
+  if (dimPending) {
+    // a number typed on the model is still being tried: the step begins from the project that has it (t1515)
+    dimPending.then(() => beginFeature(type, existing && featureById(store.state.doc, existing.id)));
+    return;
+  }
   if (editor || draft || mover) return;
   colouring = false;
   if (anim) stopAnimation(true);
@@ -5775,8 +5830,10 @@ function renderFeaturePanel() {
     )}`;
   id('panel').innerHTML =
     head(f.name, draft.isNew ? 'NEW' : 'EDIT') +
-    `<div class="panel-body">${body}<div id="preview-state" class="preview-state">Preparing preview…</div><div id="preview-error" class="panel-error" hidden></div></div><div class="panel-actions"><button data-action="cancel-feature" title="Discard this feature edit · Esc">Cancel</button><button id="apply-feature" class="primary" data-action="apply-feature" title="Apply this feature and rebuild later history" disabled>Apply</button></div>`;
+    `<div class="panel-body">${body}<div id="preview-state" class="preview-state">Preparing preview…</div><div id="preview-error" class="panel-error" role="alert" hidden></div></div><div class="panel-actions"><button data-action="cancel-feature" title="Discard this feature edit · Esc">Cancel</button><button id="apply-feature" class="primary" data-action="apply-feature" title="Apply this feature and rebuild later history" disabled>Apply</button></div>`;
   id('panel').hidden = false;
+  draft.formError = ''; // the fields are written anew from the step
+  draft.lastField = null;
   for (const input of id('panel').querySelectorAll('input,select'))
     input.addEventListener(
       input.tagName === 'SELECT' || input.type === 'checkbox' ? 'change' : 'input',
@@ -5883,12 +5940,14 @@ function unused(key, off) {
 function readFeatureForm(e) {
   if (!draft) return;
   const f = draft.feature;
-  draft.paramError = '';
+  draft.paramError = draft.formError = '';
   // a value on its way: what is wrong with it is said when the typing rests (updatePreviewState)
   draft.typed = e?.type === 'input' ? { at: Date.now(), field: e.target } : null;
+  if (e?.target?.matches?.('input:not([type=checkbox])')) draft.lastField = e.target; // the one what is wrong is about
+  const NO_NUMBER = 'Enter a finite number or arithmetic expression.';
   const number = (key) => {
     const v = parseNumber(id(key).value);
-    if (v === null) draft.paramError = 'Enter a finite number or arithmetic expression.';
+    if (v === null) draft.paramError = draft.formError = NO_NUMBER;
     return v;
   };
   if (f.type === 'extrude') {
@@ -5929,6 +5988,8 @@ function readFeatureForm(e) {
     if (draft.newPart) {
       const pos = ['prim-px', 'prim-py', 'prim-pz'].map((k) => parseNumber(id(k).value));
       if (!pos.includes(null)) draft.newPart = { ...draft.newPart, pos };
+      // a place that is no number is refused like a size: Apply kept the place of before without a word
+      else draft.formError = NO_NUMBER;
     }
   }
   if (f.type === 'combine') {
@@ -5959,7 +6020,8 @@ let typingTimer = null;
 function schedulePreview(delay = 130) {
   clearTimeout(previewTimer);
   if (!draft) return;
-  draft.paramError = validateFeature(draft.feature)[0] ?? '';
+  // what the form itself could not read (formError) stands until the form is read again: the feature does not hold it
+  draft.paramError = validateFeature(draft.feature)[0] || draft.formError || '';
   draft.valid = false;
   updatePreviewState();
   // A size that cannot be (an empty field, a 0 on the way to 0.5): the picture stays as it was, and the panel says
@@ -5992,8 +6054,21 @@ function updatePreviewState() {
   if (left > 0) typingTimer = setTimeout(updatePreviewState, left + 20);
   draft.valid = fresh && !busy && !wrong && ['ok', 'warning'].includes(r?.status);
   id('apply-feature').disabled = !draft.valid;
-  id('preview-error').hidden = !message;
-  id('preview-error').textContent = message;
+  // Said where a screen reader hears it (role="alert"), once: the same words are not written, and read out, again.
+  // The field they are about, when it is the form that refuses, is the one typed in last.
+  const said = id('preview-error'),
+    about = message && draft.paramError && draft.lastField?.isConnected ? draft.lastField : null;
+  said.hidden = !message;
+  if (said.textContent !== message) said.textContent = message;
+  for (const el of id('panel').querySelectorAll('[aria-invalid]'))
+    if (el !== about) {
+      el.removeAttribute('aria-invalid');
+      el.removeAttribute('aria-errormessage');
+    }
+  if (about && !about.hasAttribute('aria-invalid')) {
+    about.setAttribute('aria-invalid', 'true');
+    about.setAttribute('aria-errormessage', 'preview-error');
+  }
   id('preview-state').textContent = waits
     ? waits
     : left > 0
@@ -6633,6 +6708,21 @@ function duplicatePart(linked) {
     toast(e.message);
   }
 }
+// A press that leaves a number typed on the model applies it, which takes a moment (dimPending). What that press, or
+// the next, clicks is clicked when the number is in the project: Box pressed straight from the field began from the
+// project as it was before, and its Apply put that back (t1515). Presses on the model itself go by modelClick.
+document.addEventListener(
+  'click',
+  (e) => {
+    const target = e.target;
+    if (!dimPending || !e.isTrusted || !(target instanceof Element) || target === view.canvas) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    // the same click again, as it was (where, which keys, mouse or finger): an icon inside a button has no click()
+    dimPending.then(() => target.isConnected && target.dispatchEvent(new PointerEvent('click', e)));
+  },
+  true
+);
 const actions = {
   connect: openConnect,
   // on a phone the tree of parts is a drawer (style.css, under 760 px)
@@ -7228,9 +7318,12 @@ const actions = {
         </div>`) + section2d,
       cancelButton,
       (a) => {
-        const name = id('export-name')?.value.trim(),
+        // Only a name changed here renames the project. Left as it stood it is not written: the dialog would put the
+        // name it opened with back over one an agent has given since (t1515).
+        const field = id('export-name'),
+          name = field?.value.trim(),
           doc = store.state.doc;
-        if (a !== 'cancel' && name && name !== doc.meta.name) store.commit({ ...doc, meta: { ...doc.meta, name } }, 'Rename project');
+        if (a !== 'cancel' && name && field.value !== field.defaultValue && name !== doc.meta.name) store.commit({ ...doc, meta: { ...doc.meta, name } }, 'Rename project');
         if (a === 'bom') return openBom();
         const only = id('export-only')?.checked ? id('export-only').value : null;
         closeModal();
@@ -7396,6 +7489,9 @@ const actions = {
       true
     ),
 };
+// While a number typed on the model is tried (dimPending), a command waits for it and is done then: Undo pressed
+// straight from the field took back the step before the number, and a tool began from the project without it (t1515).
+for (const [name, act] of Object.entries(actions)) actions[name] = (...a) => (dimPending ? void dimPending.then(() => actions[name](...a)) : act(...a));
 function openBom() {
   showModal(
     'Parts list / BOM',
@@ -9026,6 +9122,13 @@ const api = createCommands({
   activeSheet: (id) => id === openSheet ? sheetPage : 1,
   drawingShown: (drawingId) => showSheet(drawingId),
 });
+// The command asked last, the page's or an agent's. A number typed on the model waits for it, and is read again when
+// it is done (tryDimEdit): worked out before, it would write over what that command changed.
+let asked = Promise.resolve();
+{
+  const run = api.run;
+  api.run = (...a) => (asked = run(...a));
+}
 // The bridge to an MCP client (src/api/bridge.js). It connects only when the person chooses to.
 // BRIDGE_LIVE: the relay at vibedit.app is deployed (since 2026-11-25). Set it to false if the relay
 // is ever taken down: the Connect button is then only shown with ?connect in the address (or ?bridge=

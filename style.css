@@ -3977,6 +3977,20 @@ main {
     display: none;
   }
 }
+/* A low window that is not a phone (a laptop with the browser's panes open, a phone on its side): the start screen
+   scrolls there too, down to the status bar, and fades out where there is more. With the way by hand first, the
+   end of the agent's steps (its close button, its links) was under the edge and could not be reached (t1515). */
+@media (min-width: 761px) and (max-height: 760px) {
+  .welcome:not(.no-agent) {
+    overflow-y: auto;
+    scrollbar-width: thin;
+    pointer-events: auto;
+    bottom: 0;
+    padding-bottom: 30px;
+    -webkit-mask-image: linear-gradient(to bottom, light-dark(#000, #f0f0f0) calc(100% - 26px), transparent);
+    mask-image: linear-gradient(to bottom, light-dark(#000, #f0f0f0) calc(100% - 26px), transparent);
+  }
+}
 /* Short windows (landscape phones, split panes): keep the example note below the cut bar without overlap. */
 @media (min-width: 561px) and (max-width: 1350px) and (max-height: 520px) {
   #sectionbar {

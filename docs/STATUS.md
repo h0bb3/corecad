@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `b556422763`
+`main` is what is published. The page is build `402e2b7799`
 (`src/version.js` names the build).
 
 What it does:
@@ -3006,6 +3006,35 @@ pressing the right one; a face that was chosen keeps its colour after the part i
 changed, though it is no longer chosen (its note is gone, and Export asks for a
 face); and a new project still opens on the agent's headline, which is the page's
 own choice of what it is for.
+
+A reviewer of another model family then read the three changes as code and tried
+them, and found what the pictures and the blind round could not show. All of it is
+mended:
+
+- **A number typed on the model was lost by what was pressed straight after it.**
+  Leaving the field applies the number, which takes a moment. Y typed straight
+  after X put the old X back; Box pressed from the field began from the project
+  without the number, and its Apply dropped it; Undo took back the step before.
+  What is pressed while a number is being applied now waits for it.
+- **An agent changing the box while its X was typed lost the agent's Y and Z.** The
+  number is now put into the box as it is when it is applied. When the number is
+  gone by then, nothing is changed, and the page says so.
+- **A number only looked at was rounded.** The field shows six decimals; a box of
+  100/3 left as it stood became 33.333333. A field left as it stood changes nothing.
+- **Export put an old project name back.** Opened as "Untitled" and left alone
+  while an agent renamed the project, it renamed it back on the way to the file.
+  Only a name changed in the field renames now; the field follows the project
+  until then, and another project closes the dialog.
+- **The measures of another part of the same size were left out** with Dimensions
+  on, as if the typed numbers of the first part said them.
+- **In a low window that is not a phone the end of the agent's steps could not be
+  reached** (its close button, "Copy for your agent"), now that the way by hand
+  comes first. The start screen scrolls there too.
+- **A place that is no number was kept as the place of before**, without a word
+  (an older gap). It is refused like a size.
+- **Tab from the number's field left the focus on nothing**, and what the form
+  refuses was not said to a screen reader. The button for Enter is no stop for Tab;
+  the words are an alert, and the field they are about is marked.
 
 `tools/e2e_byhand.py --part left` holds all of this, at 390 × 844 with a finger and
 at 1280 × 800 with a mouse.
