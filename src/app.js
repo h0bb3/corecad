@@ -5678,7 +5678,7 @@ function renderFeaturePanel() {
       '<div id="targets"></div>';
   }
   if (f.type === 'hole')
-    body = `<p id="face-prompt">${f.face ? HOLE_MOVES : 'Click a flat face where the hole should start. A click near its middle is the middle.'}</p><div class="fields">${field(
+    body = `<p id="face-prompt">${f.face ? HOLE_MOVES : 'Click a flat face where the hole should start. Click near its middle to centre it.'}</p><div class="fields">${field(
       'hole-x',
       'Centre X',
       fmt(f.at[0], 4),

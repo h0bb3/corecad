@@ -483,7 +483,7 @@ def run(p, base, part):
         time.sleep(1.2)
         p.wait(IDLE, timeout=60)
         assert state() == 'Waiting for a flat face.' and error() == '' and status() == 'Ready', (state(), error(), status())
-        assert 'near its middle is the middle' in p.js("document.getElementById('face-prompt').textContent"), 'where the hole lands is said before the click'
+        assert 'near its middle to centre it' in p.js("document.getElementById('face-prompt').textContent"), 'where the hole lands is said before the click'
         assert p.js("document.getElementById('apply-feature').disabled")
         p.screenshot(SHOTS / f'e2e_byhand_{name}_hole_waits.png')
         mid = p.js('corecad.screen([0, 0, 20])')

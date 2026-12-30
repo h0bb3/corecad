@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `cbb4539559`
+`main` is what is published. The page is build `d4644514f9`
 (`src/version.js` names the build).
 
 What it does:
@@ -2996,7 +2996,7 @@ What the two found, and what was done about it:
 - **The filled 3MF button looked like a format already chosen**, with a save button
   to come. The dialog now says "Choose a format to save the file:".
 - **That a click near the middle of a face is the middle was said after the click.**
-  The Hole panel now says it before.
+  The Hole panel now says it before ("Click near its middle to centre it.").
 - **On the desktop the way by hand stood last, under the agent's steps.** It now
   comes before them there too.
 
