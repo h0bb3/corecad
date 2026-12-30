@@ -769,14 +769,27 @@ def run(p, base, part):
         press('#undo')
         settle()
         assert sizes()[0] == [65, 35, 20] and field() is None, ('an emptied number, and Undo pressed', sizes())
+        # a number that was refused and left as it stands is let go by the press on the next number, which opens: the
+        # canvas under that press does not get it, and so does not take the focus from the new field
+        open_dim('size.0')
+        p.type('-3')
+        p.key('Enter')
+        p.wait('document.getElementById("toast").textContent.length > 0 && !document.documentElement.classList.contains("dim-wait")', timeout=30)
+        d = dim('size.1')
+        p.click(d['x'], d['y'])
+        time.sleep(0.3)
+        assert field() == '35' and sizes()[0] == [65, 35, 20], ('a refused X, and then Y', field(), sizes())
+        p.key('Escape')
         # keys while a number is tried do nothing: Undo, Move, a tool. Commands asked before it make the trial long.
         # The next number, opened meanwhile and left as it stood, is done at once: the first is still tried, and held
         tried = 'document.documentElement.classList.contains("dim-wait")'
-        queue = "(() => { for (const y of [31, 32, 33, 34, 35]) corecad.run('edit_feature', { id: 'f1', size: [65, y, 20] }); return 1; })()"
+        def queue(x):  # commands asked before the number: they leave the box as it is, and take five builds
+            p.js("(() => { for (const y of [31, 32, 33, 34, 35]) corecad.run('edit_feature', { id: 'f1', size: [%d, y, 20] }); return 1; })()" % x)
+
         other = dim('size.1')
         open_dim('size.0')
         p.type('66')
-        p.js(queue)
+        queue(65)
         p.click(other['x'], other['y'])
         assert field() is not None and p.js(tried), 'Y is open while X is tried'
         p.key('Enter')
@@ -793,11 +806,11 @@ def run(p, base, part):
         p.click(first['x'], first['y'])
         p.wait('!!document.getElementById("dim-input")', timeout=5)
         p.type('70')
-        p.js(queue)
+        queue(66)
         p.click(other['x'], other['y'])
         p.click(first['x'], first['y'])
         assert field() == '66', ('opened again at once, as it still is', field())
-        p.wait(f'!{tried}', timeout=60)
+        p.wait(f'!{tried} && document.getElementById("dim-input")?.value === "70"', timeout=60)
         now = dim('size.0')
         at = p.js("(() => { const r = document.getElementById('dim-input').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
         assert field() == '70' and sizes()[0] == [70, 35, 20], ('the field follows the number that was tried', field(), sizes())

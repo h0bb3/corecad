@@ -1105,7 +1105,9 @@ for (const type of [...DIM_OWN, 'auxclick', 'dragstart', 'drop'])
       } else if ((type === 'pointerup' || type === 'pointercancel') && dimTaken.get(e.pointerId) === Infinity) {
         dimTaken.set(e.pointerId, performance.now() + 120); // the click a finger's tap is given afterwards comes within this
       }
-      if (!dimShield()) return;
+      // the press that was taken just now is taken though nothing is tried (an emptied or refused number was left):
+      // under it lies what it would have pressed, and the canvas, which takes the focus from the number it opened
+      if (!(type === 'pointerdown' && dimTaken.has(e.pointerId)) && !dimShield()) return;
       if (own && dimEdit === edit && DIM_OWN.includes(type)) return;
       // Stop is pressed, or chosen with Enter or Space: nothing else is let through there, no other key and no drop
       if (stop && (DIM_PRESS.includes(type) || (type === 'keydown' && ['Enter', ' ', 'Tab'].includes(e.key)))) return;
@@ -1117,7 +1119,9 @@ for (const type of [...DIM_OWN, 'auxclick', 'dragstart', 'drop'])
         // effect, its own included: an arrow moves a slider, with Ctrl too, and that writes to the project.
         const k = e.key.toLowerCase(),
           mod = e.ctrlKey || e.metaKey;
-        if ((k === 'tab' && !mod && !e.altKey) || (mod && !e.altKey && BROWSER_KEYS.includes(k)) || ['f5', 'f11', 'f12'].includes(k)) return;
+        // (on a slider Page Up and Page Down move it, with Ctrl too, when the browser leaves them to the page)
+        const slider = t instanceof HTMLInputElement && t.type === 'range' && k.startsWith('page');
+        if ((k === 'tab' && !mod && !e.altKey) || (mod && !e.altKey && !slider && BROWSER_KEYS.includes(k)) || ['f5', 'f11', 'f12'].includes(k)) return;
       }
       e.preventDefault();
     },
