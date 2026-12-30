@@ -498,6 +498,9 @@ def run(p, base, part):
             p.key('a', modifiers=2)
             p.type('abc')
             press('#box-x')
+            time.sleep(.4)
+            # with nothing typed yet: the focus on the width does not undo that the place is brought clear
+            assert 'finite number' in error() and p.js(gap) >= 0, ('the place is clear of what is wrong when it is left', error(), p.js(gap))
             p.type('60')
             assert val('box-x') == '60', ('the tap that leaves the place selects the width', val('box-x'))
             p.wait("!document.getElementById('preview-error').hidden", timeout=5)  # typing took the words away for a moment
@@ -985,6 +988,36 @@ def run(p, base, part):
             press = device(w, h, touch)
             left(press, name, touch)
         reviewed(device(1280, 800, False))
+        # A narrow window with a mouse, whose button is down for a while: the form, where what is wrong stands over
+        # its lower edge, does not move under the press that leaves the refused field, and that press selects the
+        # field it is on (moved before the release, a 60 typed there was 560).
+        press = device(390, 844, False)
+        press('[data-action="box"]')
+        ready()
+        press('#prim-px')
+        p.key('a', modifiers=2)
+        p.type('5')
+        ready()
+        press('#box-x')
+        p.key('a', modifiers=2)
+        p.type('abc')
+        p.js("(document.getElementById('prim-px').scrollIntoView({ block: 'nearest' }), 1)")
+        time.sleep(.2)
+        scrolled = "document.querySelector('#panel .panel-body').scrollTop"
+        before = p.js(scrolled)
+        p.move(*p.centre('#prim-px'))
+        p.down()
+        time.sleep(.25)
+        held = p.js(scrolled)
+        p.up()
+        time.sleep(.4)
+        assert held == before, ('the form stays while the button is down', before, held)
+        p.type('60')
+        assert p.js("document.getElementById('prim-px').value") == '60', ('the press selected the place', p.js("document.getElementById('prim-px').value"))
+        gap = p.js("(() => { const e = document.getElementById('preview-error'); return e.hidden ? null : e.getBoundingClientRect().top - document.getElementById('prim-px').getBoundingClientRect().bottom; })()")
+        assert gap is None or gap >= 0, ('and the place is clear of what is wrong', gap)
+        p.key('Escape')
+        print('PASS a narrow window with a mouse: the form does not move under a press')
         # a low window that is not a phone: the end of the agent's steps can be reached by scrolling
         for w, h in ((844, 390), (1280, 480), (761, 600)):
             device(w, h, False)

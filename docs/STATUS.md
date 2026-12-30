@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `43c0495d3c`
+`main` is what is published. The page is build `d66d74394d`
 (`src/version.js` names the build).
 
 What it does:

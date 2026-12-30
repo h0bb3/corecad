@@ -1063,7 +1063,8 @@ function closeDimEdit() {
 // the listeners below, which stop what comes after them.
 let pressUnderWay = false;
 window.addEventListener('pointerdown', () => (pressUnderWay = true), true);
-for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, () => (pressUnderWay = false), true);
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => (pressUnderWay = false), true);
+window.addEventListener('blur', (e) => e.target === window && (pressUnderWay = false)); // the window's own, not a field's
 const dimTaken = new Map(); // pointerId → until when: the presses taken whole (Infinity while they are held)
 /** While a number is tried, and for the moment after a taken press was let go (its click comes then). A press still
  *  held when the trial is over holds nothing else up: the keys work again, and its own release is taken. */
@@ -6139,26 +6140,32 @@ function schedulePreview(delay = 130) {
 }
 /**
  * On the phone's sheet what is wrong stands at the lower edge of the form (sticky), over what lies there: the field
- * it is about, or the one being typed in, is brought clear of it. Under it the field could not be read, and a tap on
- * it met the words instead (t1515).
+ * it is about (aria-invalid), and the one being typed in, are brought clear of it. Under it the field could not be
+ * read, and a tap on it met the words instead (t1515).
  */
 let errorTimer = 0;
-function clearOfError(field) {
-  const said = id('preview-error'),
-    body = said?.parentElement;
+function clearOfError() {
+  let tries = 0;
   clearTimeout(errorTimer);
-  if (!said || said.hidden || !(field instanceof Element) || !body.contains(field)) return;
   // Not in the middle of a press. The words come when a field is left, which is the press on the next one: moved
   // between its down and its click, the form took the click somewhere else, and a 60 typed over a 40 was 4060. A
   // finger's tap gives its mouse events and click in one go, so the turn after it is past them; a mouse is waited for.
   errorTimer = setTimeout(function later() {
-    if (pressUnderWay) return void (errorTimer = setTimeout(later, 60));
-    if (said.hidden || !body.contains(field) || getComputedStyle(said).position !== 'sticky') return;
-    const over = (field.closest('.field') ?? field).getBoundingClientRect().bottom + 6 - said.getBoundingClientRect().top;
-    if (over > 0) body.scrollTop += over;
+    const said = id('preview-error'),
+      body = said?.parentElement;
+    if (!said || said.hidden || getComputedStyle(said).position !== 'sticky') return;
+    if (pressUnderWay && tries++ < 100) return void (errorTimer = setTimeout(later, 60));
+    // which fields: read now, not when it was asked for, since asking again (the focus moves) is one and the same wish
+    const focused = body.contains(document.activeElement) && document.activeElement.matches('input, select, textarea') ? document.activeElement : null,
+      edge = said.getBoundingClientRect().top,
+      under = (el) => (el.closest('.field') ?? el).getBoundingClientRect().bottom + 6 - edge,
+      over = Math.max(0, ...[...body.querySelectorAll('[aria-invalid]'), focused].filter(Boolean).map(under)),
+      // not so far that the field being typed in leaves at the upper edge
+      room = focused ? Math.max(under(focused), focused.getBoundingClientRect().top - body.getBoundingClientRect().top) : Infinity;
+    if (over > 0) body.scrollTop += Math.min(over, room);
   }, 0);
 }
-document.addEventListener('focusin', (e) => e.target instanceof Element && e.target.closest('#panel .panel-body') && clearOfError(e.target));
+document.addEventListener('focusin', (e) => e.target instanceof Element && e.target.closest('#panel .panel-body') && clearOfError());
 function updatePreviewState() {
   if (!draft || !id('apply-feature')) return;
   const fresh = store.state.build?.tag === JSON.stringify(draft.feature),
@@ -6185,7 +6192,7 @@ function updatePreviewState() {
   const news = !!message && (said.hidden || said.textContent !== message);
   said.hidden = !message;
   if (said.textContent !== message) said.textContent = message;
-  if (news) clearOfError(about[0] ?? document.activeElement);
+  if (news) clearOfError();
   for (const el of id('panel').querySelectorAll('[aria-invalid]'))
     if (!about.includes(el)) {
       el.removeAttribute('aria-invalid');
