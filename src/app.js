@@ -6132,6 +6132,19 @@ function schedulePreview(delay = 130) {
     });
   }, delay);
 }
+/**
+ * On the phone's sheet what is wrong stands at the lower edge of the form (sticky), over what lies there: the field
+ * it is about, or the one being typed in, is brought clear of it. Under it the field could not be read, and a tap on
+ * it met the words instead (t1515).
+ */
+function clearOfError(field) {
+  const said = id('preview-error'),
+    body = said?.parentElement;
+  if (!said || said.hidden || !(field instanceof Element) || !body.contains(field) || getComputedStyle(said).position !== 'sticky') return;
+  const over = (field.closest('.field') ?? field).getBoundingClientRect().bottom + 6 - said.getBoundingClientRect().top;
+  if (over > 0) body.scrollTop += over;
+}
+document.addEventListener('focusin', (e) => clearOfError(e.target));
 function updatePreviewState() {
   if (!draft || !id('apply-feature')) return;
   const fresh = store.state.build?.tag === JSON.stringify(draft.feature),
@@ -6155,8 +6168,10 @@ function updatePreviewState() {
       message && draft.paramError
         ? [...id('panel').querySelectorAll('.input-unit > input:not([readonly]):not(:disabled)')].filter((el) => el.offsetParent && parseNumber(el.value) === null)
         : [];
+  const news = !!message && (said.hidden || said.textContent !== message);
   said.hidden = !message;
   if (said.textContent !== message) said.textContent = message;
+  if (news) clearOfError(about[0] ?? document.activeElement);
   for (const el of id('panel').querySelectorAll('[aria-invalid]'))
     if (!about.includes(el)) {
       el.removeAttribute('aria-invalid');

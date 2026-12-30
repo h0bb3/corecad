@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `e42361554b`
+`main` is what is published. The page is build `734808d5a8`
 (`src/version.js` names the build).
 
 What it does:
@@ -3023,6 +3023,9 @@ mended:
   afterwards; the second look found that such a press was lost when what it was on
   had been drawn anew, and that a Move, a drag in the list of parts and a joint
   went past it. A third look found the keys that still came through.
+- **On the phone the warning lay over the field it was about** (the picture
+  check of the published page): a place typed as «abc» was hidden under the
+  words, and a tap on it met them. The field is brought clear of them.
 - **An agent changing the box while its X was typed lost the agent's Y and Z.** The
   number is now put into the box as it is when it is applied. When the number is
   gone by then, nothing is changed, and the page says so.

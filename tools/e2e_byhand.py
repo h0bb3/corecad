@@ -472,6 +472,24 @@ def run(p, base, part):
         press('#box-y')
         p.type('40')
         ready()
+        if touch:
+            # On the sheet what is wrong stands at the lower edge of the form. The field it is about is brought clear
+            # of it: under it the «abc» was not read, and a tap on the field met the words instead.
+            gap = "(() => document.getElementById('preview-error').getBoundingClientRect().top - document.getElementById('prim-px').getBoundingClientRect().bottom)()"
+            p.js("(document.getElementById('prim-px').scrollIntoView({ block: 'nearest' }), 1)")
+            time.sleep(.2)
+            press('#prim-px')
+            p.type('abc')
+            p.wait("!document.getElementById('preview-error').hidden", timeout=5)
+            time.sleep(.3)
+            assert 'finite number' in error() and p.js(gap) >= 0, ('the place that is no number is clear of what is wrong', error(), p.js(gap))
+            press('#box-x')
+            press('#prim-px')
+            assert p.js('document.activeElement.id') == 'prim-px', ('a tap on the field is a tap on it', p.js('document.activeElement.id'))
+            p.key('a', modifiers=2)
+            p.type('0')
+            ready()
+            assert error() == '', error()
         press('#apply-feature')
         closed()
         # the part and its first step no longer read as the same thing
@@ -505,6 +523,9 @@ def run(p, base, part):
             time.sleep(.3)
             where = p.js("(() => { const e = document.getElementById('preview-error').getBoundingClientRect(), b = document.querySelector('#panel .panel-body').getBoundingClientRect(); return { top: e.top, bottom: e.bottom, from: b.top, to: b.bottom, text: document.getElementById('preview-error').textContent }; })()")
             assert 'whole body' in where['text'] and where['top'] >= where['from'] and where['bottom'] <= where['to'] + 1, where
+            # and not over the field it is about: that one is read, and a tap on it is a tap on it
+            gap = "(() => document.getElementById('preview-error').getBoundingClientRect().top - document.getElementById('%s').getBoundingClientRect().bottom)()"
+            assert p.js(gap % 'hole-diameter') >= 0, ('the diameter is clear of what is wrong', p.js(gap % 'hole-diameter'))
             p.key('a', modifiers=2)
         else:
             press('#hole-diameter')
