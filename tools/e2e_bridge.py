@@ -262,6 +262,7 @@ def run(p, relay_port=None):
     mcp = Mcp(address)
     hello = mcp.start()
     assert hello['serverInfo']['name'] == 'corecad' and 'get_state' in hello['instructions'], hello
+    assert hello['instructions'] == p.js("import('./src/api/bridge.js').then(m => m.INSTRUCTIONS)"), 'truncated MCP instructions'
     tools = mcp.request('tools/list')['tools']
     names = [t['name'] for t in tools]
     assert names[0] == 'corecad_status' and {'get_state', 'add_sketch', 'extrude', 'fillet', 'screenshot', 'add_part', 'combine', 'move_part'} <= set(names) and not {'add_box', 'hole'} & set(names) and len(names) == 1 + p.js('corecad.tools.length'), names

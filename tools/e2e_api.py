@@ -814,6 +814,40 @@ def run(p, url='index.html?test=1'):
     undo_to(untouched)
     step('revolve: a ring, part of a turn and the other way, about a side of the outline, a groove cut; its angle on the model')
 
+    # ---- a shared size for a case and lid, using the dimension ids returned with the shapes
+    call('new_document', name='Case')
+    call('set_number', name='length', value=80)
+    for name in ['Tray', 'Lid']:
+        pid = part(name)
+        start = call('add_sketch')['id']
+        fails('add_to_sketch', 'set_dimension', shapes=[dict(type='rectangle', width='length', height=60)])
+        s = call('add_to_sketch', shapes=[dict(type='rectangle', width=80, height=60)])
+        width, height = s['sketch']['dimensions']
+        assert [width['value'], height['value']] == [80, 60]
+        call('set_dimension', sketch=start, dimension=width['id'], value='length')
+        assert feature(start)['dimension_formulas'] == {width['id']: 'length'}
+        call('extrude', distance=30 if name == 'Tray' else 2)
+        if name == 'Tray':
+            call('shell', faces='top', thickness=2)
+        else:
+            call('move_part', part=pid, position=[0, 70, 0])
+    grown = call('set_number', name='length', value=100)
+    assert not grown['problems'] and len(grown['changed']) == 2
+    assert [b['volume'] for b in grown['bodies']] == [100 * 60 * 30 - 96 * 56 * 28, 100 * 60 * 2]
+    assert [p['box'] for p in call('get_state')['parts']] == [[[0, 0, 0], [100, 60, 30]], [[0, 70, 0], [100, 130, 2]]]
+    step('one number lengthens a case and its lid, checked by volume and world bounds')
+
+    # A sketch on the front of a translated part. The plane axes and origin remain local.
+    bracket = block('Holder', [180, 20, 12], position=[10, 160, 0])
+    face = call('add_sketch', plane={'part': bracket, 'side': 'front'})
+    assert face['sketch']['frame'] == dict(origin=[0, -10, 0], x=[1, 0, 0], y=[0, 0, 1], normal=[0, -1, 0])
+    call('add_to_sketch', shapes=[dict(type='circle', center=[x, 6], diameter=4.5) for x in (-75, 75)])
+    call('extrude', operation='cut', through_all=True)
+    call('chamfer', edges=dict(part=bracket, kind='circle', on='front'), distance=2.25)
+    holes = call('inspect_holes', part=bracket)
+    assert holes['count'] == 2 and holes['groups'][0]['countersink']['diameter_mm'] == 9, holes
+    step('front sketch local to a moved part and two 90 degree countersinks')
+
     # ---- shell: a tray and a drawer hollowed out of blocks; the inside named and built on
     call('new_document', name='Trays')
     tray = block('Tray', [60, 40, 20])
@@ -830,6 +864,7 @@ def run(p, url='index.html?test=1'):
     assert len(faces) == 11, len(faces)
     floor = next(f for f in faces if f.get('normal') == [0, 0, 1] and abs(f['center'][2] - 2) < 1e-6)
     s2 = call('add_sketch', plane={'part': tray, 'face': floor['face']})
+    assert s2['sketch']['frame'] == dict(origin=[0, 0, 2], x=[1, 0, 0], y=[0, 1, 0], normal=[0, 0, 1])
     call('add_to_sketch', sketch=s2['id'], shapes=[{'type': 'circle', 'center': [0, 0], 'diameter': 10}])
     post = call('extrude', sketch=s2['id'], distance=5)
     near(vol(post, tray), 11712 + math.pi * 25 * 5, 1e-2, 'a post that stands on the floor inside')
@@ -845,6 +880,7 @@ def run(p, url='index.html?test=1'):
     assert f['thickness'] == 3 and f['opened'] == 1 and f['formulas'] == {'thickness': 'wall * 1.5'}, f
     call('set_number', name='wall', value=1)
     near(vol(call('get_state'), tray), 60 * 40 * 20 - 57 * 37 * 18.5 + math.pi * 25 * 5, 1e-2, 'the wall follows its number')
+    assert call('get_sketch', sketch=s2['id'])['frame']['origin'] == [0, 0, 1.5]
     # two faces opened: a drawer
     drawer = block('Drawer', [60, 40, 20], position=[100, 0, 0])
     d = call('shell', faces=[{'part': drawer, 'side': 'top'}, {'part': drawer, 'side': 'front'}], thickness=2)

@@ -18,13 +18,14 @@ import { dimensionFrom } from '../sketch/measure.js';
 
 const TIE = 1e-6; // ends closer than this are meant to be one corner
 
+const formulaHint = ' Give numbers in add_to_sketch. For a rectangle or circle, apply a formula afterwards with set_dimension and an id from sketch.dimensions.';
 const pair = (v, what) => {
   if (!Array.isArray(v) || v.length !== 2 || !v.every(Number.isFinite))
-    throw Error(`${what} must be [x, y] in millimetres.`);
+    throw Error(`${what} must be [x, y] in millimetres.` + (Array.isArray(v) && v.some((x) => typeof x === 'string') ? formulaHint : ''));
   return v;
 };
 const size = (v, what) => {
-  if (!Number.isFinite(v) || v <= 1e-6) throw Error(`${what} must be a positive number of millimetres.`);
+  if (!Number.isFinite(v) || v <= 1e-6) throw Error(`${what} must be a positive number of millimetres.` + (typeof v === 'string' ? formulaHint : ''));
   return v;
 };
 

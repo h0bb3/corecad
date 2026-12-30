@@ -23,6 +23,12 @@ This describes the existing routine. It grants no permission of its own, and an 
 
   Ask the ringmaster once, with the context needed to decide.
 
+## Blind MCP trials (t1516)
+
+- The relay keeps only the first 4000 UTF-16 code units of the tab's `INSTRUCTIONS`. Keep the overview in `src/api/bridge.js` short and specifics in the tools. `test/api-shapes.test.html` checks the limit and `tools/e2e_bridge.py` compares the actual initialize reply with the page module.
+- A blind reviewer gets a fresh signed-out tab's private address from Connect via a private file outside the repository and a brief, with no source or docs. Give each a separate browser profile and an isolated download directory. Say explicitly that saving to the test browser is allowed. Count `tools/call` in the client's log, including relay-only `corecad_status`. Compare with the tab's calls before independent checks. Keep addresses out of logs, images and reports. Use the screenshot tool on the model, never a picture of Connect. Disconnect and discard the test profiles afterwards.
+- `sketch.frame` comes from the kernel result at that step in history in the part's own coordinates. A later feature can remove the original face. Never reconstruct it from the final solid. `get_state` reports sketch formulas by dimension id under `dimension_formulas`. A sketch offset belongs in the feature's separate `formulas`.
+
 ## Tools by hand, and on a phone (t1499)
 
 - On a phone held upright (`sheetView` in `src/app.js`, `(max-width: 760px) and (min-height: 521px)`, the same in `style.css`) `#panel` is a sheet along the lower edge, and `keepClearOfPanel()` frames what is shown in the room over it. `--panel` on `#viewport` is the sheet's height: `.toast` and the Print bed bar stand over it. A low window keeps the panel at the side. The sheet's rules are written `.panel > …` to win over the rules for dialogs later in the file, and the rules that narrow a bar beside a dialog are in a `not all and …` block that leaves the sheet out.

@@ -8,7 +8,7 @@ in the order the work was done.
 
 CoreCAD is live at [corecad.vibedit.app](https://corecad.vibedit.app/)
 (since 2026-12-23; before that at h0bb3.github.io/corecad):
-`main` is what is published. The page is build `5a9b55637f`
+`main` is what is published. The page is build `7f09c85c0a`
 (`src/version.js` names the build).
 
 What it does:
@@ -2957,3 +2957,60 @@ repeats of a size (5).
 
 `tools/e2e_byhand.py --part left` holds all thirteen, at 390 × 844 with a finger and
 at 1280 × 800 with a mouse.
+
+## A first project over MCP, tried blind (2026-12-30)
+
+Two fresh agents (t1516) each started with a private Connect address for an
+empty tab on the published build `b712a6bd1d` and the same brief. They could
+read the MCP handshake, tools and replies only. Make a tablet bracket
+180 × 20 × 12 mm with an 8 mm deep slot and two countersunk holes, then an
+80 × 60 × 30 mm case with 2 mm walls, a lid and four M3 bosses. Change the
+length to 100 mm, check that the lid follows, lay out the parts and export
+STL and 3MF.
+
+| First run | tools/call | Refused | add_to_sketch | export | Bracket, case, lid at 100 mm (mm³) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Claude | 264 | 9 | 1 | 8 | 31922.871, 33828.744, 12700.395 |
+| Codex | 163 | 6 | 0 | 6 | 30208.590, 33609.208, 12767.897 |
+
+The client logs count every tool call including the relay's `corecad_status`
+(one for Claude, two for Codex). The tab counted 263 and 161 respectively.
+Negotiation, tools/list and the subsequent independent checks are excluded.
+Claude also reported HTTP 403 at initialize and tools/list with the default
+Python client name. Both clients reached the relay. They used their own HTTP
+clients, so the Claude app's custom connector remains unverified.
+
+Both finished. Claude read the last two bracket dimensions as height and
+depth, Codex as depth and height. Both left 2.5 mm pilot holes for tapping
+and 3.4 mm clearance holes in the lid. Claude replaced a thin lip after a
+thickness check. Codex corrected the position of the inverted lid. With
+`get_state` and `inspect_holes` we checked the models, changed the shared
+length back to 80 and restored 100. Both lids followed and all three volumes
+returned to their original values. Each print had three closed meshes at
+Z = 0, checked by reading both native downloads. No physical print was made.
+
+Five findings led to changes in the existing tools, with no change to the
+relay, commands or arguments.
+
+1. Both introductions ended mid-sentence. The relay passes 4000 code units.
+   The page used 6448. The shorter introduction leaves detail to tools/list.
+2. A named diameter in a circle was refused without explaining how to bind it.
+   The tool and error now point to numeric shapes followed by `set_dimension`.
+   The shape description explains the order of the dimensions and why zero
+   coordinates have no distance. `get_state` shows sketch bindings by id.
+3. A sketch on the front identified only its body. The reply now gives the
+   actual origin and axes in the part, including after a rebuild. Extrude
+   describes the direction of a cut on a face and on an offset plane.
+4. The angle of a chamfer was guessed. The tool now explains the equal
+   distances and how to size and check a 90° countersink.
+5. The visible assembly affected the suggested print direction, and both
+   agents tried to fit files inside the inline limit. The instructions cover
+   placement, visibility and browser downloads. A refusal now says how
+   large the file was and what to change.
+
+The isolation brief contributed to the retries. We clarified that browser
+downloads in the disposable profile were allowed. Codex had already made
+local files from GLB and took five more calls for the direct exports. A
+connected client's download reply cannot confirm a file reached disk. The
+64 KiB limit remains. There is still one call per dimension binding and
+no automatic arrangement of parts.

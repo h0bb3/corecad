@@ -27,35 +27,18 @@
 
 const DEFAULT_URL = 'wss://vibedit.app/CoreCAD/ws';
 
-export const INSTRUCTIONS =
-  'CoreCAD is a parametric CAD program open in the user\'s browser tab; these tools work in that tab, on the model the user sees. ' +
-  'The relay sees complete links passed through MCP. With cloud work on, the host stores the model and private cloud exports unencrypted. A resting address keeps its copy. The tab requests deletion of its copy when you disconnect, choose New address, sign out or turn off cloud work. If the cloud service is down, the deletion waits until it is back. Another tab with the same address can upload its local project under it again, except after a delete under Your cloud copies. ' +
-  'While the tab is away, there is no live selection. Screenshots render on the server, export with download returns a private fileId (required over 64 KiB), and list_shared/save_shared use a supplied link. ' +
-  'Units are millimetres, Z is up. Start with get_state. A project is made of parts; each part has its own history of features and its own place. ' +
-  'The project, each part and group and each feature has a description: what it is, what it is for and why it is made so, as comments are in code. Read them in get_state before changing a model; write one for each thing you make (edit_document, edit_part, edit_feature with "description"), and keep them true when you change it: they are how the next agent, or the user, knows what the model is meant to do. ' +
-  'There is one way to do each thing, and a solid is made in these steps: add_part (an empty part), add_sketch (an empty sketch on a plane of it, or on a flat face), add_to_sketch (shapes), then extrude, revolve, sweep (along a path sketch) or loft (through sketches at offsets); fillet and chamfer its edges, shell hollows it, mirror makes a half whole. ' +
-  'A box is a rectangle extruded, a cylinder a circle extruded, a hole a circle cut from its face, a ball a half disc revolved. ' +
-  'A thread is one tooth revolved with a rise (one feature for all its turns, never a stack of slices): draw the tooth beside the axis line so that it reaches a little into the body, and give revolve a rise and 360 degrees for each turn. ' +
-  'A new part stands at the origin: edit_part names it, move_part places it, copy_part repeats it (linked: the copy follows the original), combine joins another part to it or cuts one out of it. ' +
-  'add_group makes a container (a place and no shape: moving, turning, hiding, colouring or exporting it does that to what is in it); move_part puts parts into it. ' +
-  'A mechanism is made with joints: put the moving part under what it moves on (move_part with parent), then add_joint: "revolute" turns it about an axis (a door, a lid, a lever, a wheel), "slider" slides it along one (a button, a piston, a drawer), the axis taken from a hole, a pin, an edge or a face; edit_joint moves it within its limits; follow_joint makes joints move together (gears, a rack), pin_part closes a loop (a crank and its rod). ' +
-  'Everything stays editable: set_dimension changes a sketch, edit_feature a feature, and what is built on it follows; a size given as a formula of named numbers (set_number: wall, clearance) follows them. ' +
-  'Every change answers with the bodies\' volumes and any problems: read them, and use screenshot to look at the result (set_view turns the camera). ' +
-  'A command that cannot be built changes nothing and says why. Changes are undo steps in the user\'s page (undo). ' +
-  'When the user says "this", "here" or "that": they have clicked something in the page or hold their mouse on it. get_selection tells what; ' +
-  'and the word "this" can be given wherever a command takes a face, edges, a part or a feature id. ' +
-  'measure tells how big something is and how far apart two things are; check_interference reports any overlapping solids in the assembled model with their overlap volume in mm³ and world bounds; check_clearance finds parts closer to each other than a printing gap, with the least distance in mm and the nearest points; check_thickness measures local wall thickness for 3D printing and reports thin areas per part; check_draft measures draft angles against a mould\'s pull direction and reports walls that are too steep and undercuts; recommend_orientation ranks the six ways to lay the model on a 3D printer\'s plate by overhang, plate contact and height. ' +
-  'inspect_section measures area, perimeter, loops and extents through the visible solids. Use export with section for the same cut. ' +
-  'inspect_holes lists every cylindrical hole with diameter, depth, axis, position and the metric screw it is near, for a drill table. ' +
-  'center_of_mass checks whether the visible assembly balances on its base and reports its mass and signed margin in mm. ' +
-  'get_bom lists visible parts with sizes, colors and material totals at 100% infill. Set a part’s material with edit_part. ' +
-  'The person can also mark a part, a face, an edge or a point and write a note on it, a speech bubble in the page: when they say "fix what I marked", "my note" or "the notes", list_notes gives each with its text, the part, what it marks and the point (in space and in the part\'s own frame, mm), and "use" to give to a command; get_state says how many are open. When you have done what one asks, edit_note replies in its thread with what you did and resolves it. add_note puts a note of your own on the model, to show the person something there. ' +
-  'To look inside a model, set_section cuts it open along a plane and set_xray draws it see-through; both change the picture, not the model, and screenshot shows them. ' +
-  'The user has the same in the page, and get_selection says how they are looking ("looking"): what they point at may be inside. ' +
-  'import brings in a STEP solid, a closed STL mesh as a faceted solid in mm, or the parts of another CoreCAD project with their histories. ' +
-  'Where the page has shared folders (list_shared is among the tools), projects are kept by link: list_shared looks, open_shared and save_shared open and save, and import with a link brings a shared file in as a linked import, kept as its file has it until update_import. A link is a key: pass on only links made for that (share_link). ' +
-  'set_color colours a part or single faces. For Blender and 3D viewers, export as "glb" with named parts and face colours. For printing, export as "3mf": every part is then an object of its own in the slicer, with its name and colours. For laser cutting or 2.5D CNC, export a flat face, sketch or section as 1:1 mm "dxf" or "svg". ' +
-  'CoreCAD is updated often: get_state says under "app" when a newer one is published, and reload_app loads it.';
+// The relay keeps the first 4000 UTF-16 code units. Leave the tool catalogue to tools/list.
+export const INSTRUCTIONS = `CoreCAD is open in the user's browser. These tools act on the model they see. Start with get_state. Units are mm and degrees, Z up. The relay adds corecad_status to the tools of the tab.
+Read the descriptions of the project, parts, groups and features before changing them. For each thing you make, write what it is for and why (description in edit_document, edit_part or edit_feature). Keep descriptions current.
+Each part has its own history and placement. To make a solid, use add_part, add_sketch, add_to_sketch, then extrude, revolve, sweep or loft. A box starts with a rectangle, a cylinder with a circle. Use shell to open a face and leave walls. For holes, sketch circles on a face and extrude with operation "cut". For a thread, revolve one tooth overlapping the body with a rise and 360 degrees per turn.
+For sizes shared across parts, set_number defines a project variable. In add_to_sketch give numeric sizes and coordinates. Then use set_dimension with an id from the returned sketch.dimensions and a formula such as "length - 5". Dimension ids belong to one sketch. See get_state for dimension_formulas. Bind the dimensions that must follow a change, including the positions of matching holes. Extrusion distances and move_part components accept formulas directly. Change the variable with set_number and check changed, then the bodies in get_state.
+Use edit_part to name, move_part to place, copy_part to repeat (linked copies follow the original). Use combine between parts. Use move_part with parent for groups and before add_joint. For coupled joints see follow_joint and pin_part.
+Read status, problems, body boxes and volumes (mm³) after changes. A refusal leaves the model alone. A successful edit can still break later features. Use undo if needed. For a picture use set_view then screenshot. Use set_section or set_xray to look inside.
+For "this" or "here", get_selection says what the person clicked or points at. "this" can stand for a selected or pointed face, edges, part or feature. For marks on the model use list_notes, then edit_note to reply or resolve.
+For printing, recommend_orientation ranks all visible solids as a single print without moving them. Hide any separate assembly before checking print copies. Use move_part to lay parts apart with minimum Z = 0. Check parts[].box in get_state (also for linked copies), check_interference and check_thickness. Export as 3mf for named objects or stl for a mesh. For print files start with download: true. Inline MCP exports over 64 KiB are refused. In a connected tab this starts a browser download and returns the filename and byte count. The client cannot retrieve that download over MCP.
+The relay sees complete links passed through MCP. Share only links meant for that (share_link). With cloud work on, the host stores the model and private cloud exports unencrypted. A resting address keeps its copy. Disconnect, New address, sign-out or turning off cloud work requests deletion of the tab's copy. Deletion waits if the service is down. Another tab with the same address can upload again except after deletion under Your cloud copies.
+While away there is no live selection. Screenshots render on the server, export with download returns a private fileId, and list_shared/save_shared need a supplied link.
+Check get_state.app for updates. reload_app loads the published build and clears undo history.`;
 
 /** Where the relay is. ?bridge=ws://localhost:… overrides it, for development only: never another host. */
 export function relayUrl(search = location.search) {
@@ -85,7 +68,7 @@ export function toContent(answer) {
   const r = answer.result,
     prefix = 'data:image/png;base64,';
   if (r?.format && r.filename && !r.downloaded && r.bytes > 65536 && (r.text || r.base64))
-    return toContent({ ok: false, error: 'The inline export limit is 64 KiB. Ask for download: true.' });
+    return toContent({ ok: false, error: `This export is ${r.bytes} bytes. The inline export limit is 64 KiB. Repeat export with the same arguments plus "download": true. The connected browser saves the file. While away you get a private fileId.` });
   if (r && typeof r.png === 'string' && r.png.startsWith(prefix)) {
     const { png, ...rest } = r;
     return { content: [{ type: 'image', data: png.slice(prefix.length), mimeType: 'image/png' }, { type: 'text', text: JSON.stringify(rest) }] };

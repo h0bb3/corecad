@@ -90,14 +90,14 @@ const VEC = (description) => ({ type: 'array', items: { type: 'number' }, descri
 const SHAPES_ARG = {
   type: 'array',
   description:
-    'Shapes in sketch coordinates (mm): ' +
+    'Use numbers for all sketch coordinates and sizes (mm). For formulas use set_dimension afterwards. Shapes: ' +
     '{ "type": "rectangle", "corner": [x, y] or "center": [x, y], "width", "height" }; ' +
     '{ "type": "circle", "center": [x, y], "diameter" or "radius" }; ' +
     '{ "type": "line", "from": [x, y], "to": [x, y] }; ' +
     '{ "type": "polyline", "points": [[x, y], ...], "closed": true }; ' +
     '{ "type": "arc", "center", "from", "to" } (counter-clockwise from "from" to "to"); ' +
     '{ "type": "point", "at": [x, y] }. ' +
-    'Rectangles and circles get driving dimensions and are located from the origin; the others are pinned where given ("fix": false leaves one free). Any shape may have "construction": true. Ends that meet are joined.',
+    'Each rectangle adds width then height, each circle diameter or radius. Then come the nonzero X and Y distances of the corner or center from the origin, in that order. Distances are positive even on the negative side. A zero coordinate gets a constraint instead. Other shapes are pinned ("fix": false leaves one free). Any shape may have "construction": true. Ends that meet are joined.',
   items: { type: 'object' },
 };
 const DESCRIPTION_ARG = (what) =>
@@ -115,7 +115,7 @@ export const MAX_IMPORT = 20e6;
 export const READS = new Set(['get_state', 'get_selection', 'list_notes', 'measure', 'check_interference', 'check_clearance', 'check_thickness', 'check_draft', 'recommend_orientation', 'inspect_holes', 'inspect_section', 'center_of_mass', 'get_bom', 'get_document', 'get_sketch', 'list_faces', 'list_edges', 'get_drawing', 'export', 'screenshot', 'set_view', 'set_section', 'set_xray', ...SHARE_READS]);
 
 export const TOOLS = [
-  tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), the features with their status and main numbers, the bodies with volume (mm³) and bounding box in space, which part is current, and whether the page is in the middle of an edit. Start here.'),
+  tool('get_state', 'The model at a glance: the parts (each with its place, its parent, and its own history of features), features with status and main sizes (sketch dimension_formulas by id, see get_sketch for details), bodies with volume (mm³) and box [[xmin,ymin,zmin],[xmax,ymax,zmax]] in world mm, which part is current, and whether the page is in the middle of an edit. Start here.'),
   tool('get_selection', 'While away returns no live selection. What the person has clicked in the page and what their mouse last rested on: faces and edges with where they are in space, the part each is on, the point that was clicked ("point" in space, "at" in the face\'s own coordinates) and which features made a face. Call it when they say "this", "here" or "that" about the model. The word "this" can then be given wherever a command takes a face, edges, a part or a feature id. It also says how they are looking at the model ("looking"): which way the camera faces, whether the model is cut open and where (set_section), and whether it is drawn see-through (set_xray); "alone" is there when they have only one part in the view. What they point at may be inside the model.'),
   tool(
     'measure',
@@ -153,7 +153,7 @@ export const TOOLS = [
   ),
   tool(
     'recommend_orientation',
-    'Compares the six ways to lay the visible solids on a 3D printer\'s build plate (+Z, -Z, +X, -X, +Y or -Y of the project pointing up) and ranks them, best first: least overhanging area, then most flat contact with the plate, then lowest. Areas within 5 mm² of the best one left, and heights within 0.05 mm, are ties. Each has overhang_area_mm2 (faces that lean out more than angle_deg from vertical, without those on the plate), overhang_share of all downward-facing area, plate_contact_mm2, height_mm and footprint_mm; fits_print_bed too while Print bed is open in the page. A geometric guide only: strength along the layers, surface finish and whether supports can be reached are not weighed. All visible solids are judged as one print, faces between parts included: use Show alone in the page for one part. The parts are measured where the project has them: a paused Animate does not count, a Move or dialog still open in the page does. Optionally shows the best direction in the 3D view. Never modifies or turns the model.',
+    'Compares the six ways to lay the visible solids on a 3D printer\'s build plate (+Z, -Z, +X, -X, +Y or -Y of the project pointing up) and ranks them, best first: least overhanging area, then most flat contact with the plate, then lowest. Areas within 5 mm² of the best one left, and heights within 0.05 mm, are ties. Each has overhang_area_mm2 (faces that lean out more than angle_deg from vertical, without those on the plate), overhang_share of all downward-facing area, plate_contact_mm2, height_mm and footprint_mm; fits_print_bed too while Print bed is open in the page. A geometric guide only: strength along the layers, surface finish and whether supports can be reached are not weighed. All visible solids are judged as one print, including faces between parts. If you have both an assembly and print copies, hide the assembly with edit_part before checking the copies. Restore visibility afterwards. The parts are measured where the project has them: a paused Animate does not count, a Move or dialog still open in the page does. Optionally shows the best direction in the 3D view. Never modifies or turns the model.',
     {
       angle_deg: numb(`The steepest overhang the printer makes without support, in degrees from vertical (default ${DEFAULT_OVERHANG_ANGLE}; ${MIN_OVERHANG_ANGLE}–${MAX_OVERHANG_ANGLE}).`),
       show: bool('true: show Overhangs in the 3D view along the best direction, with the list open (angle_deg in whole degrees). false: hide it. Left out: compare without changing the view.'),
@@ -192,22 +192,22 @@ export const TOOLS = [
     },
     ['name']
   ),
-  tool('get_sketch', 'One sketch in full: its lines, circles, arcs and points with coordinates and the ids of their points, its dimensions and constraints with their ids, its degrees of freedom (0 = fully constrained), and its closed regions (what extrude can use).', { sketch: SKETCH_ARG }),
+  tool('get_sketch', 'One sketch in full: its lines, circles, arcs and points with coordinates and the ids of their points, its dimensions and constraints with their ids, its local frame (origin, x, y, normal in part coordinates), degrees of freedom (0 = fully constrained) and closed regions (what extrude can use).', { sketch: SKETCH_ARG }),
   tool('list_faces', 'The faces of a body (or of every body): index, kind (plane, cylinder, …), centre, area, the outward normal of flat faces, radius of round ones, and which side of the body a flat face is ("top", …). Coordinates are in space, where the part stands.', { body: BODY_ARG, part: PART_ARG }),
   tool('list_edges', 'The edges of a body (or of every body) that can be filleted or chamfered: index, kind, end points, middle, length, the two faces it lies between. Optionally only those matching a description. Coordinates are in space.', { body: BODY_ARG, part: PART_ARG, edges: EDGES_ARG }),
   tool(
     'add_sketch',
-    'Makes an empty sketch on an origin plane of a part or on a flat face of a body; add_to_sketch puts shapes into it. It becomes the next step of that part\'s history. Sketch coordinates are millimetres in the plane; on XY and on top faces they are the part\'s x and y (the world\'s, when the part has not been moved or turned). Returns the sketch as get_sketch does.',
+    'Makes an empty sketch on an origin plane of a part or on a flat face of a body; add_to_sketch puts shapes into it. It becomes the next step of that part\'s history. The reply gives sketch.frame in part coordinates. A sketch point [u,v] is origin + u*x + v*y in mm, even on a face. On XY use [X,Y], XZ [X,Z], YZ [Y,Z]. list_faces uses world coordinates.',
     {
       plane: { description: `"XY" (the ground; default), "XZ", "YZ", or a flat face: ${FACE_ARG.description}` },
       part: str('For an origin plane: the part the sketch goes into, by id or name (add_part makes one). Left out: the current part.'),
       offset: amount('For an origin plane: how far it is moved along its normal, the way the sketch faces (XY: up; XZ: towards -y, the front; YZ: towards +x), in mm. The sections of a loft are sketches at different offsets.'),
     }
   ),
-  tool('add_to_sketch', 'Adds shapes to a sketch. Features built on the sketch are rebuilt.', { sketch: SKETCH_ARG, shapes: SHAPES_ARG }, ['shapes']),
+  tool('add_to_sketch', 'Adds one or more shapes to a sketch and rebuilds later features. Give numeric sizes and coordinates, even when using named numbers. To link a size, take its id from sketch.dimensions in this reply and call set_dimension with that id and the formula.', { sketch: SKETCH_ARG, shapes: SHAPES_ARG }, ['shapes']),
   tool(
     'set_dimension',
-    'Changes the value of a driving dimension of a sketch; the sketch follows and everything built on it is rebuilt. Ids are in get_sketch.',
+    'Changes the value of a driving dimension of a sketch; the sketch follows and everything built on it is rebuilt. Use the dimension id from add_to_sketch (sketch.dimensions) or get_sketch (dimensions). Give the sketch id too when working across sketches.',
     { sketch: SKETCH_ARG, dimension: str('The dimension\'s id, such as "c9"; or "this": the number the person has clicked on the model (see get_selection).'), value: amount('Millimetres, or degrees for an angle.') },
     ['dimension', 'value']
   ),
@@ -236,10 +236,10 @@ export const TOOLS = [
       sketch: SKETCH_ARG,
       profiles: { description: 'Which regions: "outer" (default: every outline with its holes left open), "all" (holes filled too), or an array of region indices from get_sketch or of points [x, y] inside the regions meant.' },
       distance: amount('How far, in mm, along the sketch plane\'s normal (a cut on a face goes into the body).'),
-      through_all: bool('For cut and intersect: through everything, instead of a distance.'),
+      through_all: bool('For cut and intersect, continue from the sketch through all bodies of this part in the extrusion direction. Use instead of distance.'),
       operation: str('Default: "new" when the sketch\'s part has no body yet, otherwise "join". Only the bodies of that part are joined or cut: other parts are combined with combine.', { enum: ['new', 'join', 'cut', 'intersect'] }),
       distance2: amount('A second distance, against the direction (two-sided extrusion).'),
-      flip: bool('Reverse the direction.'),
+      flip: bool('true goes against sketch.frame.normal. Defaults to true for a cut on a face and false otherwise, including on an offset origin plane.'),
     }
   ),
   tool(
@@ -289,7 +289,7 @@ export const TOOLS = [
     ['format']
   ),
   tool('fillet', 'Rounds edges of a body with a radius.', { edges: EDGES_ARG, radius: amount('Millimetres.') }, ['edges', 'radius']),
-  tool('chamfer', 'Bevels edges of a body by a distance.', { edges: EDGES_ARG, distance: amount('Millimetres.') }, ['edges', 'distance']),
+  tool('chamfer', 'Bevels edges by equal distances on both faces. For a 90° countersink on a bore perpendicular to a flat face, chamfer the circular rim by (head diameter - bore diameter) / 2. Check the rims with list_edges first and the result with inspect_holes.', { edges: EDGES_ARG, distance: amount('Millimetres.') }, ['edges', 'distance']),
   tool(
     'shell',
     'Hollows a body out: the faces named are opened (taken away), and every other face gets a wall of the thickness on its inside; the outside stays as it is. A box with its top opened is a tray, with its top and front opened a drawer. The inside of each face can be named later: list_faces shows the new faces, and a sketch, a fillet or a colour takes them like any other.',
@@ -443,7 +443,7 @@ export const TOOLS = [
   tool('cancel_edit', 'Closes a sketch or a feature dialog that is open in the page without keeping its changes. The commands that change the model need this to be closed.'),
   tool(
     'export',
-    'The model, a drawing or a 2D profile as a file. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "glb": binary glTF 2.0 for Blender and 3D viewers, one named node per visible part with part and face colours, in metres with Y up. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. "dxf" and "svg" with "drawing": one sheet at paper size in mm with views at their stated scales, dimensions and title block. Without "drawing": 1:1 mm 2D contours (outer outline and inner holes) of a flat face, sketch or section for laser cutting, vinyl cutting, waterjet or 2.5D CNC (ASCII DXF R12 on OUTER and HOLES layers; SVG with true mm width/height/viewBox, hairline strokes, no background). Hidden parts are left out of 3D formats. Returned as text (step, dxf, svg) or base64 (3mf, glb, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
+    'The model, a drawing or a 2D profile as a file. For STL and 3MF prefer download: true. MCP refuses inline files over 64 KiB, including ZIPs. "3mf": for slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Cura): every part an object of its own, with its name, its colour and its painted faces, where it stands. "glb": binary glTF 2.0 for Blender and 3D viewers, one named node per visible part with part and face colours, in metres with Y up. "stl": a plain mesh; an STL file cannot tell objects apart, so everything is one mesh unless per_part is asked for. "step": exact geometry for other CAD, parts named and coloured. "pdf": a drawing (add_drawing), a page for each of its sheets at its true size, to print at 100 %. "dxf" and "svg" with "drawing": one sheet at paper size in mm with views at their stated scales, dimensions and title block. Without "drawing": 1:1 mm 2D contours (outer outline and inner holes) of a flat face, sketch or section for laser cutting, vinyl cutting, waterjet or 2.5D CNC (ASCII DXF R12 on OUTER and HOLES layers; SVG with true mm width/height/viewBox, hairline strokes, no background). Hidden parts are left out of 3D formats. Returned as text (step, dxf, svg) or base64 (3mf, glb, stl, pdf), or sent to the browser\'s downloads. (The project itself is get_document.)',
     {
       format: str('Default "step".', { enum: ['3mf', 'glb', 'step', 'stl', 'pdf', 'dxf', 'svg'] }),
       drawing: str('Drawing id such as "d1" or name. For "pdf" the default is the newest drawing. For "svg" or "dxf" supply this instead of face, sketch or section to export a drawing sheet.'),
@@ -453,7 +453,7 @@ export const TOOLS = [
       face: { description: `For "dxf" or "svg": a flat face of a solid to export at 1:1 mm scale. ${FACE_ARG.description}` },
       sketch: str('For "dxf" or "svg": a sketch to export at 1:1 mm scale, by feature id such as "f1", or "this" (the selected or currently open sketch).'),
       section: { type: 'object', properties: SECTION_ARGS, additionalProperties: false, description: 'For "dxf" or "svg", give { "plane": "XY", "at": 5 } or {} for the active cut. Same visible solids and curve approximations as inspect_section.' },
-      download: bool('true: browser download, or a private fileId while away. GET the same MCP endpoint with X-CoreCAD-File: <fileId>. Required over 64 KiB.'),
+      download: bool('true saves in the connected browser and returns metadata only. Only while away, it returns a private fileId for GET at the same MCP endpoint with X-CoreCAD-File: <fileId>. Required over 64 KiB via MCP.'),
     }
   ),
   tool(
@@ -1248,7 +1248,9 @@ export function createCommands(app) {
   const partOutcome = (pid, more = {}) => ({ part: partRows().find((x) => x.id === pid) ?? null, ...more, problems: problems(), bodies: bodyRows() });
 
   function sketchInfo(f) {
-    const ix = indexSketch(f),
+    // Use the plane when this sketch was built. A later cut can remove the face altogether.
+    const frame = resultOf(f.id)?.frame,
+      ix = indexSketch(f),
       at = (id) => {
         const p = ix.point(id);
         return [round(p.x), round(p.y)];
@@ -1263,6 +1265,7 @@ export function createCommands(app) {
       id: f.id,
       name: f.name,
       part: f.part,
+      ...(frame ? { frame: { origin: round(frame.o, 6), x: round(frame.x, 6), y: round(frame.y, 6), normal: round(frame.n, 6) } } : {}),
       plane: f.plane.kind === 'base' ? f.plane.base : { face_of_body: f.plane.ref.body },
       ...(f.plane.offset ? { offset: round(f.plane.offset) } : {}),
       degrees_of_freedom: analyseSketch(f).dof,
@@ -1290,6 +1293,7 @@ export function createCommands(app) {
 
   function summary(f) {
     if (f.type === 'sketch') {
+      const formulas = f.constraints.filter((c) => c.formula).map((c) => [c.id, c.formula]);
       let regions = 0;
       try {
         regions = findRegions(f).length;
@@ -1299,6 +1303,7 @@ export function createCommands(app) {
       return {
         plane: f.plane.kind === 'base' ? f.plane.base : { face_of_body: f.plane.ref.body },
         ...(f.plane.offset ? { offset: f.plane.offset } : {}),
+        ...(formulas.length ? { dimension_formulas: Object.fromEntries(formulas) } : {}),
         entities: f.entities.length,
         regions,
         degrees_of_freedom: analyseSketch(f).dof,
@@ -2388,6 +2393,7 @@ export function createCommands(app) {
       return stateInfo();
     },
     async get_sketch(a) {
+      await settled();
       return sketchInfo(sketchOf(a.sketch));
     },
     async list_faces(a) {

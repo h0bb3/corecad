@@ -16,6 +16,14 @@ const xy = (s, id) => { const p = indexSketch(s).point(id); return [p.x, p.y]; }
 const ends = (s, id) => { const e = indexSketch(s).entity(id); return [xy(s, e.a), xy(s, e.b)]; };
 const dims = s => s.constraints.filter(c => c.value !== undefined);
 
+test('formulas in shapes point to the returned driving dimensions', async () => {
+  for (const shape of [
+    { type: 'rectangle', width: 'length', height: 60 },
+    { type: 'circle', center: ['length - 5', 5], diameter: 3 },
+    { type: 'circle', diameter: 'bore' },
+  ]) await throws(() => addShapes(createSketch(), [shape]), /set_dimension.*sketch\.dimensions/);
+});
+
 test('a corner rectangle is fully constrained, where it was asked for', () => {
   const r = addShapes(createSketch(), [{ type: 'rectangle', corner: [0, 0], width: 60, height: 40 }]);
   eq(r.analysis.dof, 0);
@@ -189,6 +197,10 @@ test('the bridge: answers as MCP content; a screenshot as a picture', () => {
     { content: [{ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }, { type: 'text', text: '{"width":4,"height":3}' }] });
   eq(toContent({ ok: true, result: undefined }).content[0].text, 'null');
   eq(toContent(undefined).isError, true);
+  const inline = bytes => toContent({ ok: true, result: { format: 'stl', filename: 'test.stl', bytes, base64: 'abcd' } });
+  ok(!inline(65536).isError);
+  const refused = inline(65537);
+  ok(refused.isError && /65537.*64 KiB.*"download": true/.test(refused.content[0].text));
 });
 
 test('the bridge: the address for the client, and where the relay is', () => {
@@ -235,6 +247,7 @@ test('the bridge: it knows what is being done for an agent, and what was done la
     const socket = sockets.at(-1);
     socket.onopen();
     eq(socket.sent[0].type, 'hello');
+    ok(socket.sent[0].instructions.length <= 4000, 'the relay must pass the complete instructions');
     socket.onmessage({ data: JSON.stringify({ type: 'ready' }) });
     eq([bridge.state.status, bridge.state.busy, bridge.state.running, bridge.state.recent], ['on', 0, null, []]);
     socket.onmessage({ data: JSON.stringify({ type: 'call', id: 1, name: 'extrude', arguments: { distance: 5 } }) });

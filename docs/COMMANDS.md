@@ -118,6 +118,12 @@ it is not a reason to add shortcuts.
 - Units are millimetres (degrees for angles). Sketch coordinates are in the
   sketch's plane; on XY and on top faces they are the part's x and y (the
   world's, as long as the part has not been moved or turned).
+- For a sketch on any plane, read `sketch.frame` from `add_sketch` or
+  `frame` from `get_sketch` when the sketch has built. The point [u, v]
+  lies at `origin + u*x + v*y` in the part. On a front face that is local
+  X and Z for an unturned block. An extrusion goes along `normal` unless
+  flipped. A cut defaults to flipped on a face and unflipped on an origin
+  plane, even one given an offset. This also applies to `through_all`.
 
 ## Parts
 
@@ -634,6 +640,15 @@ await corecad.run('set_number', { name: 'tail', value: 30 });
 // { number: { name: 'tail', value: 30, used_by: [...] }, changed: [{ feature: 'f1', dimension: 'c5', value: 30, was: 20 }, ...], ... }
 ```
 
+- In `add_to_sketch`, use numbers for shape sizes and coordinates. For
+  example, draw the case and lid each with a rectangle 80 mm wide. Create
+  `length` with `set_number` and value 80. For each rectangle take the width
+  id from the reply's `sketch.dimensions` and call `set_dimension` with
+  that sketch id, dimension id and `value: "length"`. Bind matching
+  positions such as `"length - 5"` too. Nonzero offsets from the origin
+  have positive distances. A zero offset gives a constraint. The sketch
+  row in `get_state` lists `dimension_formulas` keyed by id when present.
+  One `set_number` with value 100 now changes both parts.
 - **A named number** is a number or a formula of other named numbers: `+`,
   `-`, `*`, `/` and brackets, no functions. Its name is letters, digits and
   `_`, beginning with a letter or `_`; names that differ only in capitals
@@ -1476,6 +1491,13 @@ names a code, Claude is given the address that ends in that code, and each
 tool call runs here as `corecad.run(name, args)`. A screenshot arrives as a
 picture; every other answer as JSON text; a refused command as an error with
 its sentence.
+
+For a print, place the parts with `move_part`, checking that their world
+boxes in `get_state` start at Z = 0. Check the gaps between them.
+Use `download: true` for print files. MCP refuses inline exports over
+64 KiB, even for one part or a zip. In a connected browser the reply
+confirms the download was requested and gives the filename and byte
+count. Only while away does a private file id allow retrieval over MCP.
 
 ### When the tools a client sees are not the tools the tab has
 
