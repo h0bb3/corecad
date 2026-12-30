@@ -833,11 +833,18 @@ def run(p, base, part):
         assert sizes()[0] == [65, 35, 20] and field() is None, ('an emptied number, and Undo pressed', sizes())
         # a key straight after such a press is the person's: only what the pointer does is taken for a moment after it
         shown = 'document.getElementById("dimensions").classList.contains("on")'
+        # (the press and the key are given in the page, in one go: apart, they may come later than that moment)
         open_dim('size.0')
         p.key('Backspace')
-        p.click('#undo')
-        p.key('d')
-        assert not p.js(shown) and sizes()[0] == [65, 35, 20], ('D straight after the press that left a number', p.js(shown), sizes())
+        p.js("""(() => {
+          const at = document.getElementById('undo'), r = at.getBoundingClientRect();
+          const o = { bubbles: true, cancelable: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+          at.dispatchEvent(new PointerEvent('pointerdown', { ...o, buttons: 1 }));
+          at.dispatchEvent(new PointerEvent('pointerup', o));
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', code: 'KeyD', bubbles: true, cancelable: true }));
+          return 1;
+        })()""")
+        assert field() is None and not p.js(shown) and sizes()[0] == [65, 35, 20], ('D straight after the press that left a number', field(), p.js(shown), sizes())
         p.key('d')
         assert p.js(shown)
         # a number that was refused and left as it stands is let go by the press on the next number, which opens: the
